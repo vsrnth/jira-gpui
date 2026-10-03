@@ -2976,6 +2976,99 @@ fn idle_comment_action_is_intrinsic_and_bounded_inside_composer(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
+fn issue_comment_split_button_and_menu_are_compact_and_operable(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::component::init);
+    let issue = sample_issues().into_iter().next().expect("sample issue");
+    let mut dashboard = Dashboard::from_sample_data();
+    dashboard.mobile_detail_open = true;
+    dashboard.selected_issue = Some(issue.id.clone());
+    dashboard.detail_state = DetailState::Loaded(detail_view_from_issue(&issue));
+    let window = cx.open_window(gpui_kit::size(px(1_200.), px(900.)), |_, _| dashboard);
+    let dashboard_entity = window.root(cx).expect("dashboard root");
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+
+    let group = visual
+        .debug_bounds("issue-detail-comment-button-group")
+        .expect("comment split button should be laid out");
+    let primary = visual
+        .debug_bounds("issue-detail-add-comment")
+        .expect("primary comment action should be laid out");
+    let divider = visual
+        .debug_bounds("issue-detail-comment-split-divider")
+        .expect("split button divider should be laid out");
+    let caret = visual
+        .debug_bounds("issue-detail-add-comment-menu")
+        .expect("comment menu trigger should be laid out");
+    assert!(primary.size.height >= px(30.) && primary.size.height <= px(40.));
+    assert_eq!(
+        primary.origin.y, caret.origin.y,
+        "split actions should align vertically"
+    );
+    assert_eq!(
+        primary.size.height, caret.size.height,
+        "split actions should have matching heights"
+    );
+    assert!(primary.origin.x >= group.origin.x);
+    assert_eq!(primary.origin.x + primary.size.width, divider.origin.x);
+    assert_eq!(divider.origin.x + divider.size.width, caret.origin.x);
+    assert_eq!(
+        caret.origin.x + caret.size.width,
+        group.origin.x + group.size.width
+    );
+
+    visual.simulate_click(
+        gpui_kit::point(
+            caret.origin.x + caret.size.width / 2.,
+            caret.origin.y + caret.size.height / 2.,
+        ),
+        Default::default(),
+    );
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(dashboard_entity.read_with(&visual, |dashboard, _| dashboard.comment_options_open));
+    let menu = visual
+        .debug_bounds("issue-comment-options-menu")
+        .expect("comment options menu should be visible");
+    assert!(
+        menu.size.width >= px(220.) && menu.size.width <= px(270.),
+        "menu should have restrained width: {menu:?}"
+    );
+    let write = visual
+        .debug_bounds("issue-comment-options-write")
+        .expect("Write comment menu row should be visible");
+    let toggle = visual
+        .debug_bounds("issue-comment-options-toggle-comments")
+        .expect("comments toggle row should be visible");
+    assert!(
+        write.origin.x >= menu.origin.x
+            && write.origin.x + write.size.width <= menu.origin.x + menu.size.width
+    );
+    assert!(
+        toggle.origin.x >= menu.origin.x
+            && toggle.origin.x + toggle.size.width <= menu.origin.x + menu.size.width
+    );
+    assert!(write.size.height >= px(28.) && write.size.height <= px(40.));
+    assert!(toggle.size.height >= px(28.) && toggle.size.height <= px(40.));
+
+    visual.simulate_click(
+        gpui_kit::point(
+            toggle.origin.x + toggle.size.width / 2.,
+            toggle.origin.y + toggle.size.height / 2.,
+        ),
+        Default::default(),
+    );
+    visual.run_until_parked();
+    assert!(
+        dashboard_entity.read_with(&visual, |dashboard, _| {
+            !dashboard.issue_comments_open && !dashboard.comment_options_open
+        }),
+        "menu action should toggle comments and close the menu"
+    );
+}
+
+#[gpui_kit::test]
 fn mobile_comment_confirmation_actions_are_intrinsic_and_non_overlapping(
     cx: &mut gpui_kit::TestAppContext,
 ) {

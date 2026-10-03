@@ -853,6 +853,39 @@ final class JiraDeskUITests: XCTestCase {
         add(screenshot)
     }
 
+    func testIssueCommentSplitControlGeometry() throws {
+        try launchFixture(scenario: "issues")
+        let issueRow = try require(app.descendants(matching: .any)["issue-row-DESK-184"], "issue-row-DESK-184")
+        issueRow.click()
+        let detail = try require(app.descendants(matching: .any)["issue-detail"], "selected issue detail")
+        XCTAssertTrue(waitForSemanticText("Issue detail for DESK-184", in: detail))
+        let actionBar = try require(app.descendants(matching: .any)["issue-detail-action-bar"], "issue action bar")
+        let addComment = try require(app.buttons["issue-detail-add-comment"], "Add comment action")
+        let commentCaret = try require(app.buttons["issue-detail-add-comment-menu"], "comment menu trigger")
+        for (identifier, control) in [
+            ("issue-detail-add-comment", addComment),
+            ("issue-detail-add-comment-menu", commentCaret),
+        ] {
+            assertFiniteBounded(control.frame, name: identifier)
+            XCTAssertTrue(actionBar.frame.contains(control.frame), "\(identifier) should stay inside the action bar")
+        }
+        XCTAssertEqual(addComment.frame.minY, commentCaret.frame.minY, accuracy: 1.5, "split actions should align")
+        XCTAssertEqual(addComment.frame.height, commentCaret.frame.height, accuracy: 1.5, "split actions should share a height")
+        XCTAssertLessThanOrEqual(abs(addComment.frame.maxX - commentCaret.frame.minX), 1.5, "split actions should meet without a gap")
+        XCTAssertLessThanOrEqual(
+            max(addComment.frame.maxX, commentCaret.frame.maxX) - min(addComment.frame.minX, commentCaret.frame.minX),
+            420,
+            "joined split control should remain compact"
+        )
+
+        // The local AX fixture does not expose this Popover's menu subtree; menu-row bounds and
+        // comments-toggle behavior are covered by the focused Rust VisualTestContext regression.
+        let fixtureScreenshot = XCTAttachment(screenshot: app.screenshot())
+        fixtureScreenshot.name = "issue-comment-split-control"
+        fixtureScreenshot.lifetime = .keepAlways
+        add(fixtureScreenshot)
+    }
+
     func testRichContent() throws {
         try launchFixture(scenario: "rich-content")
         let richFixtureRow = try require(app.descendants(matching: .any)["issue-row-DESK-184"], "rich-content issue-row-DESK-184")

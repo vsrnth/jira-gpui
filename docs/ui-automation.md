@@ -203,6 +203,7 @@ tools/macos-ui-automation/run.sh --suite
 tools/macos-ui-automation/run.sh --scenario onboarding
 tools/macos-ui-automation/run.sh --scenario onboarding-busy
 tools/macos-ui-automation/run.sh --scenario issues
+tools/macos-ui-automation/run.sh --scenario comment-split
 tools/macos-ui-automation/run.sh --scenario relationships
 tools/macos-ui-automation/run.sh --scenario rich-content
 tools/macos-ui-automation/run.sh --scenario updates

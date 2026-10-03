@@ -1388,6 +1388,7 @@ impl Dashboard {
                     .custom(comment_button_variant)
                     .bg(gpui_kit::rgb(0x2563eb))
                     .with_size(Size::Medium)
+                    .rounded(gpui_kit::component::button::ButtonRounded::None)
                     .dropdown_caret(true)
                     .label("")
                     .disabled(!readonly && !comment_composer_available)
@@ -1396,12 +1397,19 @@ impl Dashboard {
             .child(if readonly {
                 v_flex()
                     .id("issue-comment-options-menu")
+                    .debug_selector(|| "issue-comment-options-menu".to_owned())
                     .role(gpui_kit::accesskit::Role::Menu)
                     .aria_label("Comment options")
+                    .w(px(252.))
+                    .gap_1()
+                    .p_1()
                     .child(
                         Button::new("issue-comment-options-open-issue")
-                            .compact()
-                            .label("Open issue in Issues")
+                            .ghost()
+                            .w_full()
+                            .label("")
+                            .child(div().w_full().text_left().child("Open issue in Issues"))
+                            .accessibility_label("Open issue in Issues")
                             .accessibility_id("issue-comment-options-open-issue")
                             .debug_selector(|| "issue-comment-options-open-issue".to_owned())
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1418,12 +1426,19 @@ impl Dashboard {
                 };
                 v_flex()
                     .id("issue-comment-options-menu")
+                    .debug_selector(|| "issue-comment-options-menu".to_owned())
                     .role(gpui_kit::accesskit::Role::Menu)
                     .aria_label("Comment options")
+                    .w(px(252.))
+                    .gap_1()
+                    .p_1()
                     .child(
                         Button::new("issue-comment-options-write")
-                            .compact()
-                            .label("Write comment")
+                            .ghost()
+                            .w_full()
+                            .label("")
+                            .child(div().w_full().text_left().child("Write comment"))
+                            .accessibility_label("Write comment")
                             .accessibility_id("issue-comment-options-write")
                             .debug_selector(|| "issue-comment-options-write".to_owned())
                             .disabled(!comment_composer_available)
@@ -1438,8 +1453,11 @@ impl Dashboard {
                     )
                     .child(
                         Button::new("issue-comment-options-toggle-comments")
-                            .compact()
-                            .label(toggle_label)
+                            .ghost()
+                            .w_full()
+                            .label("")
+                            .child(div().w_full().text_left().child(toggle_label))
+                            .accessibility_label(toggle_label)
                             .accessibility_id("issue-comment-options-toggle-comments")
                             .debug_selector(|| "issue-comment-options-toggle-comments".to_owned())
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1466,6 +1484,8 @@ impl Dashboard {
                     .accessibility_id("issue-detail-comment-button-group")
                     .items_center()
                     .gap_0()
+                    .rounded_md()
+                    .overflow_hidden()
                     .child(
                         Button::new("issue-detail-add-comment")
                             .debug_selector(|| "issue-detail-add-comment".to_owned())
@@ -1473,6 +1493,7 @@ impl Dashboard {
                             .custom(comment_button_variant)
                             .bg(gpui_kit::rgb(0x2563eb))
                             .with_size(Size::Medium)
+                            .rounded(gpui_kit::component::button::ButtonRounded::None)
                             .label("Add comment")
                             .disabled(!readonly && !comment_composer_available)
                             .tooltip(if readonly {
@@ -1493,6 +1514,14 @@ impl Dashboard {
                                     cx.notify();
                                 }
                             })),
+                    )
+                    .child(
+                        div()
+                            .id("issue-detail-comment-split-divider")
+                            .debug_selector(|| "issue-detail-comment-split-divider".to_owned())
+                            .w(px(1.))
+                            .h_8()
+                            .bg(gpui_kit::rgb(0x93b4ff)),
                     )
                     .child(comment_options),
             )
