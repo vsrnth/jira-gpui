@@ -2,7 +2,7 @@
 
 ## Tool execution and Codemode
 
-- For all future work in this repository, use Codemode (`functions.exec`) for tool execution and orchestration whenever the needed tools are available through it.
+- For all future work in this repository, use Codemode (`codemode`) for tool execution and orchestration whenever the needed tools are available through it.
 - Batch independent tool calls in one Codemode execution and keep dependent steps sequential.
 - Tools not exposed through Codemode, such as collaboration tools, may be called directly as required by their API.
 
