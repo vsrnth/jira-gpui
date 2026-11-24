@@ -25,6 +25,53 @@ final class JiraDeskUITests: XCTestCase {
         }
     }
 
+    func testNshOnboardingFixture() throws {
+        try launchNshFixture(scenario: "onboarding")
+        let window = try require(app.windows.firstMatch, "NSH fixture window")
+        XCTAssertTrue(app.staticTexts["Jira Desk"].waitForExistence(timeout: 5))
+
+        let siteGroup = try require(app.groups["onboarding-site"], "Jira site input group")
+        let emailGroup = try require(app.groups["onboarding-email"], "Atlassian email input group")
+        let tokenGroup = try require(app.groups["onboarding-token"], "scoped API token input group")
+        let site = try require(siteGroup.descendants(matching: .textField).firstMatch, "Jira site text field")
+        let email = try require(emailGroup.descendants(matching: .textField).firstMatch, "Atlassian email text field")
+        let token = try require(tokenGroup.secureTextFields.firstMatch, "scoped API token field")
+        let connect = try require(app.buttons["connect-to-jira"], "connect-to-jira")
+        XCTAssertFalse(connect.isEnabled, "the fixture connection action must remain inert")
+        XCTAssertGreaterThan(site.frame.width, 180)
+        XCTAssertGreaterThan(email.frame.width, 180)
+        XCTAssertGreaterThan(token.frame.width, 180)
+        for (element, name) in [(site, "site"), (email, "email"), (token, "token"), (connect, "connect")] {
+            assertFiniteBounded(element.frame, name: "NSH onboarding \(name)")
+            XCTAssertTrue(window.frame.contains(element.frame), "\(name) must remain inside the native window")
+        }
+        for (element, name) in [(siteGroup, "site group"), (emailGroup, "email group"), (tokenGroup, "token group")] {
+            assertFiniteBounded(element.frame, name: "NSH onboarding \(name)")
+            XCTAssertTrue(window.frame.contains(element.frame))
+        }
+    }
+
+    func testNshWorkspaceFixture() throws {
+        try launchNshFixture(scenario: "workspace")
+        let window = try require(app.windows.firstMatch, "NSH fixture window")
+        let issues = try require(app.buttons["nav-issues"], "Issues navigation button")
+        let activity = try require(app.buttons["nav-updates"], "Activity navigation button")
+        let settings = try require(app.buttons["nav-settings"], "Settings navigation button")
+        XCTAssertEqual(issues.elementType, .button)
+        assertFiniteBounded(issues.frame, name: "NSH workspace navigation")
+        XCTAssertTrue(window.frame.contains(issues.frame))
+
+        activity.click()
+        XCTAssertTrue(activity.isSelected, "Activity navigation should be selected")
+        let updates = try require(app.buttons["nav-team"], "Team tracker navigation after Activity selection")
+        assertFiniteBounded(updates.frame, name: "NSH Activity navigation")
+        XCTAssertTrue(window.frame.contains(updates.frame))
+        settings.click()
+        XCTAssertTrue(settings.isSelected, "Settings navigation should be selected")
+        assertFiniteBounded(settings.frame, name: "NSH Settings navigation")
+        XCTAssertTrue(window.frame.contains(settings.frame))
+    }
+
     func testOnboarding() throws {
         try launchFixture(scenario: "onboarding")
         let hostWindow = try require(app.windows.firstMatch, "fixture host window")
@@ -2173,6 +2220,38 @@ final class JiraDeskUITests: XCTestCase {
             waitForAXValue(["true", "1"], in: teamTrackerCategory),
             "Team header configuration should select the Team tracker Settings category"
         )
+    }
+
+    private func launchNshFixture(scenario: String) throws {
+        let productsDirectory = Bundle(for: JiraDeskUITests.self).bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appURL = productsDirectory.appendingPathComponent("Jira Desk UI Automation.app", isDirectory: true)
+        let dataURL = productsDirectory.appendingPathComponent("Jira Desk UI Automation Data", isDirectory: true)
+        let stateURL = productsDirectory.appendingPathComponent("Jira Desk UI Automation State", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: appURL.path) else {
+            XCTFail("NSH fixture app is missing beside the XCTest runner: \(appURL.path)")
+            throw NSError(domain: "JiraDeskUITests", code: 12)
+        }
+        app = XCUIApplication(url: appURL)
+        app.launchArguments = ["--fixture", scenario]
+        app.launchEnvironment = [
+            "HOME": dataURL.path,
+            "XDG_DATA_HOME": dataURL.path,
+            "XDG_STATE_HOME": stateURL.path,
+            "JIRA_BASE_URL": "",
+            "JIRA_CLOUD_ID": "",
+            "JIRA_SITE_ID": "",
+            "JIRA_EMAIL": "",
+            "JIRA_API_TOKEN": "",
+        ]
+        app.launch()
+        guard app.wait(for: .runningForeground, timeout: 8) else {
+            XCTFail("Jira Desk NSH fixture did not reach the foreground")
+            throw NSError(domain: "JiraDeskUITests", code: 13)
+        }
     }
 
     private func launchFixture(scenario: String) throws {

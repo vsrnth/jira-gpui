@@ -42,7 +42,7 @@ case "$version" in
     ''|*[!A-Za-z0-9._-]*) printf '%s\n' "VERSION contains unsupported characters" >&2; exit 1 ;;
 esac
 
-binary="$project_root/target/release/jira-gpui"
+binary="$project_root/target/release/jira-nsh"
 icon_source="$project_root/assets/app-icon/target-target-svgrepo-com.svg"
 apprun="$project_root/packaging/appimage/AppRun"
 desktop="$project_root/packaging/appimage/dev.jiradesk.JiraDesk.desktop"
@@ -87,10 +87,10 @@ grep -Fqx "  <launchable type=\"desktop-id\">$app_id.desktop</launchable>" "$met
 }
 
 if [ "$skip_build" -eq 0 ]; then
-    (cd "$project_root" && cargo build --release --locked -p jira-gpui)
+    (cd "$project_root" && cargo build --release --locked -p jira-nsh)
 fi
 [ -f "$binary" ] && [ -x "$binary" ] || {
-    printf '%s\n' "Missing executable release binary: $binary" >&2
+    printf '%s\n' "Missing executable Native Shell release binary: $binary" >&2
     exit 1
 }
 ldd_output=$(ldd "$binary") || {
@@ -126,7 +126,10 @@ work_dir=$(mktemp -d "${TMPDIR:-/tmp}/jira-desk-appimage.XXXXXXXX")
 cleanup() { rm -rf -- "$work_dir"; }
 trap cleanup EXIT HUP INT TERM
 appdir="$work_dir/JiraDesk.AppDir"
+staged_binary="$work_dir/jira-gpui"
 icon="$work_dir/dev.jiradesk.JiraDesk.png"
+cp -- "$binary" "$staged_binary"
+chmod 755 "$staged_binary"
 if ! command -v magick >/dev/null 2>&1; then
     printf '%s\n' "ImageMagick's magick command is required to render the AppImage root PNG icon" >&2
     exit 1
@@ -166,7 +169,7 @@ cp -- "$license" "$appdir/usr/share/licenses/jira-gpui/LICENSE"
 
 APPIMAGE_EXTRACT_AND_RUN=1 "$LINUXDEPLOY" \
     --appdir "$appdir" \
-    --executable "$binary" \
+    --executable "$staged_binary" \
     --desktop-file "$desktop" \
     --icon-file "$icon" \
     --custom-apprun "$apprun" \

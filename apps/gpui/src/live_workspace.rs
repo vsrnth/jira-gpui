@@ -32,7 +32,9 @@ const ISSUE_PAGE_SIZE: usize = 1_000;
 const MAX_CACHED_ISSUES: usize = 10_000;
 const MAX_FEED_EVENTS: usize = 500;
 
+#[path = "live_workspace/media.rs"]
 mod media;
+#[path = "live_workspace/partition.rs"]
 mod partition;
 
 use partition::{PartitionSpec, PrimaryPartitionSpecBuilder, TeamPartitionSpecBuilder};

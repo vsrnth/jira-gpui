@@ -3,7 +3,8 @@
 ## Supported Linux artifact
 
 Linux x86_64 on native Wayland is supported and distributed as an AppImage.
-The GPUI build enables Wayland and does not support X11 as a runtime target.
+The shipped `jira-nsh` application uses Native Shell's GTK 4 backend and needs
+GTK 4.14 or newer to build. X11 is not a supported runtime target.
 The AppImage build instructions and host-library notes live in
 [`packaging/appimage/README.md`](../packaging/appimage/README.md). Linux-only
 release behavior includes per-user desktop registration, Wayland title-bar
@@ -11,8 +12,8 @@ controls, Freedesktop notifications, and XDG portal/runtime smoke checks.
 
 ## Supported macOS artifact
 
-Native macOS arm64 and x86_64 are supported and packaged as a DMG. A native
-macOS host can build the local DMG with the system packaging tools and the
+Native macOS 14 or later on arm64 and x86_64 is supported and packaged as a
+DMG. A native macOS host can build the local DMG with the system packaging tools and the
 instructions in [`packaging/macos/README.md`](../packaging/macos/README.md):
 
 ```sh
@@ -23,15 +24,16 @@ The script selects the host architecture from `uname`, builds and validates a
 signed `Jira Desk.app`, and writes a compressed read-only DMG plus adjacent
 SHA-256 checksum under `dist/`. Use `--skip-build` only with an existing native
 release binary built for that host. This procedure does not cross-compile and
-macOS validation is independent of Linux AppImage validation. macOS uses native
-GPUI support, the native keyring feature, native file picker behavior, and
+macOS validation is independent of Linux AppImage validation. macOS uses the
+Native Shell platform, native keyring support, native file picker behavior, and
 `~/Library/Application Support/dev.jiradesk.JiraDesk` plus
-`~/Library/Logs/dev.jiradesk.JiraDesk`; the Freedesktop notification adapter
-and test are unavailable, while in-app feed and feedback remain available.
+`~/Library/Logs/dev.jiradesk.JiraDesk`; the app ID, bundle name, and local state
+paths remain `dev.jiradesk.JiraDesk` across the Native Shell port.
 
 ## Linux AppImage build and inspection
 
-Build from Linux with the required Wayland development libraries:
+Build on Linux with GTK 4.14 or newer and the required Wayland development
+libraries:
 
 ```bash
 VERSION=0.1.4-local \
@@ -47,11 +49,14 @@ existing AppImage or checksum. It produces an AppImage and adjacent SHA-256
 checksum. Inspecting an extracted AppImage is supported without FUSE; see the
 packaging README for the exact commands.
 
-The packaging script rejects drift in the launcher-neutral `Exec=jira-gpui`
-template, named icon, AppStream ID, and desktop launchable ID. On a real
+The packaging script builds Cargo package `jira-nsh` and stages its native
+binary under the established `jira-gpui` executable basename. It rejects drift
+in the launcher-neutral `Exec=jira-gpui` template, named icon, AppStream ID,
+and desktop launchable ID. On a real
 AppImage launch, the application installs an idempotent per-user desktop entry
-and icon using the absolute current `APPIMAGE` path before creating the GPUI
-window; registration failures are best-effort and do not block startup.
+and icon using the absolute current `APPIMAGE` path before creating the Native
+Shell window; registration failures are best-effort and do not block startup. The
+stable executable basename also preserves existing Linux desktop registration.
 Extracted AppDir smoke runs should verify that registration is skipped when
 `APPIMAGE` is absent. The embedded desktop template retains the named
 `Icon=dev.jiradesk.JiraDesk`; a stable PNG remains available for named
@@ -61,8 +66,8 @@ path. Icon-content changes therefore change GNOME Shell's cache key; old
 managed variants are not automatically deleted, and no desktop-cache updater
 is assumed.
 
-The icon build invokes ImageMagick's `magick` command. Ubuntu 22.04 ships
-ImageMagick 6, so CI must install the compatibility launcher described in
+The icon build invokes ImageMagick's `magick` command. Ubuntu 24.04 ships
+ImageMagick 6, so CI installs the compatibility launcher described in
 [`packaging/appimage/README.md`](../packaging/appimage/README.md), or run the
 packaging job on Ubuntu 24.04 (where the expected command is available). This
 is a packaging prerequisite, not an application runtime dependency.
@@ -113,7 +118,7 @@ cargo clippy --workspace --lib --bins --locked -- -D warnings
 git diff --check
 ```
 
-For a focused GPUI pass on either supported native host:
+The shipped app is `jira-nsh`; for the GPUI reference crate on either supported native host:
 
 ```bash
 RUST_FONTCONFIG_DLOPEN=1 cargo test -p jira-gpui --lib
@@ -226,7 +231,7 @@ notifications.
 ### macOS runtime smoke
 
 On a native macOS host, smoke the same core dashboard, sync, detail, confirmed
-write, cancellation, and in-app feedback paths. Verify native GPUI window
+write, cancellation, and in-app feedback paths. Verify native desktop window
 behavior, native keyring save/load, the native file picker for an explicit
 attachment download, and application data/log locations under
 `~/Library/Application Support/dev.jiradesk.JiraDesk` and

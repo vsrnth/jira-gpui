@@ -226,6 +226,35 @@ the fixture cannot dispatch its disabled Confirm action; and `virtualized`
 covers scrolling, filtering, variable row measurement, and update expansion.
 These scenarios are local-only and never contact Jira or dispatch writes.
 
+### Native NSH shell fixtures
+
+The NSH runner has separate fixture coverage for its onboarding and workspace
+shell. These tests are opt-in and local-only; they are not part of CI. The
+fixtures bypass environment configuration, keychain access, user cache,
+network clients, and Jira writes.
+
+Run both native macOS AppKit scenarios through XCUITest:
+
+```bash
+tools/macos-ui-automation/run.sh --nsh-suite
+```
+
+Run one fixture with `--nsh-scenario nsh-onboarding` or
+`--nsh-scenario nsh-workspace`. The runner launches the app with
+`--fixture onboarding` or `--fixture workspace` and isolated data/state paths.
+The tests assert AppKit control roles and identifiers, navigation selection,
+and bounded window geometry.
+
+NSH also has headless fixture tests for semantic identity, inert onboarding,
+navigation, and a narrow 390-point layout:
+
+```bash
+cargo test -p jira-nsh --features ui-automation
+```
+
+The runtime accepts fixture arguments only when built with the explicit
+`ui-automation` feature; regular application launches ignore them.
+
 Validate the XCUITest project, plist, and scheme without launching the host:
 
 ```bash

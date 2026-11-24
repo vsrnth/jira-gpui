@@ -22,7 +22,7 @@ concurrency:
 jobs:
   appimage:
     name: Linux x86_64 Wayland CI and AppImage
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: 0
@@ -33,7 +33,19 @@ jobs:
           ref: ${{ inputs.release_tag || github.ref }}
           persist-credentials: false
 
-      - name: Install Wayland build dependencies
+      - name: Resolve checked-out Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rust_version=$(sed -nE 's/^channel = "([^"]+)"/\1/p' rust-toolchain.toml | head -n 1)
+          if [[ ! "$rust_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Unsupported pinned Rust toolchain: $rust_version" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$rust_version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Native Shell Linux build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
@@ -42,9 +54,11 @@ jobs:
             cmake \
             desktop-file-utils \
             imagemagick \
+            librsvg2-bin \
             jq \
             libfontconfig1-dev \
             libfreetype6-dev \
+            libgtk-4-dev \
             libstdc++-12-dev \
             libssl-dev \
             libwayland-dev \
@@ -56,7 +70,7 @@ jobs:
             libzstd-dev \
             pkg-config \
             wayland-protocols
-          # Jammy ships ImageMagick 6, whose CLI exposes convert/identify
+          # Ubuntu's ImageMagick 6 CLI exposes convert/identify
           # instead of ImageMagick 7's single `magick` entry point.
           sudo tee /usr/local/bin/magick >/dev/null <<'EOF'
           #!/bin/sh
@@ -69,13 +83,17 @@ jobs:
           EOF
           sudo chmod 755 /usr/local/bin/magick
           magick identify -version
+          pkg-config --modversion gtk4
+          pkg-config --atleast-version=4.14 gtk4
 
-      - name: Install Rust 1.95.0
+      - name: Install checked-out Rust toolchain
         shell: bash
+        env:
+          RUST_VERSION: ${{ steps.rust-toolchain.outputs.version }}
         run: |
           set -euo pipefail
-          rustup toolchain install 1.95.0 --profile minimal --component clippy --component rustfmt
-          rustup default 1.95.0
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --component rustfmt
+          rustup default "$RUST_VERSION"
           rustc --version
           cargo --version
 
@@ -89,6 +107,12 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
+
+          if [ -f apps/nsh/Cargo.toml ]; then
+            package=jira-nsh
+          else
+            package=jira-gpui
+          fi
 
           source_sha="$(git rev-parse --verify HEAD)"
           if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -152,7 +176,7 @@ jobs:
 
           if [ -z "$version" ]; then
             version=$(cargo metadata --no-deps --format-version 1 \
-              | jq -er '[.packages[] | select(.name == "jira-gpui") | .version] | if length == 1 then .[0] else error("expected exactly one jira-gpui package") end')
+              | jq -er --arg package "$package" '[.packages[] | select(.name == $package) | .version] | if length == 1 then .[0] else error("expected exactly one selected application package") end')
           fi
 
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]; then
@@ -164,6 +188,7 @@ jobs:
           printf 'build_appimage=%s\n' "$build_appimage" >> "$GITHUB_OUTPUT"
           printf 'source_sha=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'package=%s\n' "$package" >> "$GITHUB_OUTPUT"
 
       - name: Cache Cargo registry and git dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -171,27 +196,27 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-v2-${{ runner.os }}-${{ runner.arch }}-rust-1.95.0-${{ hashFiles('Cargo.lock') }}
+          key: cargo-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-v2-${{ runner.os }}-${{ runner.arch }}-rust-1.95.0-
+            cargo-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-
 
       - name: Cache Cargo debug build output
         if: ${{ steps.appimage-version.outputs.run_ci == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/debug
-          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-1.95.0-ci-debug-${{ hashFiles('Cargo.lock') }}-${{ steps.appimage-version.outputs.source_sha }}
+          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-ci-debug-${{ hashFiles('Cargo.lock') }}-${{ steps.appimage-version.outputs.source_sha }}
           restore-keys: |
-            cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-1.95.0-ci-debug-${{ hashFiles('Cargo.lock') }}-
+            cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-ci-debug-${{ hashFiles('Cargo.lock') }}-
 
       - name: Cache Cargo release build output
         if: ${{ steps.appimage-version.outputs.build_appimage == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
-          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-1.95.0-release-release-${{ hashFiles('Cargo.lock') }}-${{ steps.appimage-version.outputs.source_sha }}
+          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-release-${{ hashFiles('Cargo.lock') }}-${{ steps.appimage-version.outputs.source_sha }}
           restore-keys: |
-            cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-1.95.0-release-release-${{ hashFiles('Cargo.lock') }}-
+            cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-release-${{ hashFiles('Cargo.lock') }}-
 
       - name: Validate desktop and AppStream metadata
         run: |
@@ -212,20 +237,26 @@ jobs:
         if: ${{ steps.appimage-version.outputs.run_ci == 'true' }}
         run: cargo clippy --workspace --lib --bins --locked -- -D warnings
 
-      - name: Verify Wayland feature is enabled
+      - name: Verify Native Shell Linux backend and GTK version
         shell: bash
         run: |
           set -euo pipefail
-          feature_tree=$(cargo tree --target x86_64-unknown-linux-gnu -e features --locked)
+          feature_tree=$(cargo tree -p "${{ steps.appimage-version.outputs.package }}" --target x86_64-unknown-linux-gnu -e features --locked)
           printf '%s\n' "$feature_tree"
-          if ! grep -Fq 'gpui-pre-linux feature "wayland"' <<<"$feature_tree"; then
-            echo 'gpui-pre-linux Wayland feature must be enabled' >&2
+          if [ "${{ steps.appimage-version.outputs.package }}" = jira-nsh ]; then
+            if ! grep -Fq 'nsh-platform-linux v0.6.1' <<<"$feature_tree"; then
+              echo 'Native Shell Linux backend must be enabled' >&2
+              exit 1
+            fi
+            pkg-config --atleast-version=4.14 gtk4
+          elif ! grep -Fq 'gpui-pre-linux feature "wayland"' <<<"$feature_tree"; then
+            echo 'GPUI Wayland feature must be enabled for this historical source ref' >&2
             exit 1
           fi
 
       - name: Build release binary
         if: ${{ steps.appimage-version.outputs.build_appimage == 'true' }}
-        run: cargo build --release --locked -p jira-gpui
+        run: cargo build --release --locked -p "${{ steps.appimage-version.outputs.package }}"
 
       - name: Download and verify AppImage tools
         if: ${{ steps.appimage-version.outputs.build_appimage == 'true' }}
@@ -255,9 +286,9 @@ jobs:
             "$TOOL_DIR/appimagetool" \
             'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'
           download_and_verify \
-            'https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64' \
+            'https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64' \
             "$TOOL_DIR/runtime-x86_64" \
-            '1cc49bcf1e2ccd593c379adb17c9f85a36d619088296504de95b1d06215aebbf'
+            '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'
 
       - name: Build AppImage
         if: ${{ steps.appimage-version.outputs.build_appimage == 'true' }}

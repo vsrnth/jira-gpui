@@ -1,0 +1,1054 @@
+//! Native Shell app root, sign-in flow, workspace services, and navigation.
+use std::{rc::Rc, sync::Arc};
+
+use jira_application::{
+    CancellationToken, DefaultPollingPolicy, JiraCommentWritePort, JiraIssueEditPort,
+    JiraIssueWatchPort, JiraReadPort,
+};
+use jira_domain::{AccountId, EventId, IssueId};
+use nsh_base::{button, checkbox, input};
+use nsh_core::prelude::*;
+
+use crate::{
+    config::{
+        LiveSession, StartupSelection, live_session_from_manual_configuration,
+        startup_from_environment,
+    },
+    credential_store::{
+        DeleteOutcome, SavedCredentials, delete_saved_credentials, load_saved_credentials,
+        save_credentials,
+    },
+    issues,
+    live_workspace::{CachedWorkspace, LiveWorkspace},
+    local_data::{
+        PersistedTeamMember, load_preferences, normalize_issue_jql_scope, normalize_team_members,
+        save_preferences,
+    },
+    sample_data, secondary,
+    workspace::{AppearancePreference, WorkspaceActions, WorkspaceContext},
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Section {
+    Issues,
+    Updates,
+    Team,
+    Settings,
+}
+
+#[component]
+pub fn App() -> impl IntoElement {
+    let context = WorkspaceContext::new();
+    let owner = Owner::current();
+    let section = signal(Section::Issues);
+    let base_url = signal(String::new());
+    let email = signal(String::new());
+    let api_token = signal(String::new());
+    let remember_credentials = signal(true);
+    let onboarding_busy = signal(false);
+    let onboarding_error = signal(String::new());
+    let fixture = fixture_argument();
+
+    let fixture_mode = cfg!(feature = "ui-automation") && fixture.is_some();
+    let actions = make_actions(context, owner, section, fixture_mode);
+    context.actions.set(actions);
+    start_automatic_refresh(context, owner);
+
+    if fixture_mode && fixture.as_deref() == Some("workspace") {
+        load_workspace_fixture(context);
+    } else if !fixture_mode {
+        match startup_from_environment() {
+            StartupSelection::Live(session) => {
+                context
+                    .status
+                    .set("Opening cached Jira workspace…".to_owned());
+                start_session(context, owner, session);
+            }
+            StartupSelection::ConfigurationError(error) => {
+                onboarding_error.set(error.to_string());
+            }
+            StartupSelection::Preview => {
+                check_saved_login(context, owner, onboarding_busy, onboarding_error);
+            }
+        }
+    }
+
+    let connect = {
+        move || {
+            if onboarding_busy.get() {
+                return;
+            }
+            let base = base_url.get().trim().to_owned();
+            let account_email = email.get().trim().to_owned();
+            let token = api_token.get();
+            if !valid_connection_fields(&base, &account_email, &token) {
+                onboarding_error.set("Enter a Jira site, valid Atlassian email, and a non-empty scoped API token without whitespace.".to_owned());
+                return;
+            }
+            onboarding_busy.set(true);
+            onboarding_error.set(String::new());
+            api_token.set(String::new());
+            context
+                .status
+                .set("Verifying Jira credentials and configuring your connection…".to_owned());
+            let remember = remember_credentials.get();
+            let saved = remember
+                .then(|| SavedCredentials::new(base.clone(), account_email.clone(), token.clone()));
+            spawn_owned(owner, async move {
+                match live_session_from_manual_configuration(base, account_email, token).await {
+                    Ok(session) => match open_session(session, context, owner).await {
+                        Ok(()) => {
+                            if let Some(saved) = saved {
+                                match saved {
+                                    Ok(saved) => {
+                                        if let Err(error) = save_credentials(saved).await {
+                                            context.status.set(format!("Connected. Could not save your Jira login securely ({error}); sign in again next time."));
+                                        }
+                                    }
+                                    Err(error) => context.status.set(format!("Connected. Could not save your Jira login securely ({error}); sign in again next time.")),
+                                }
+                            }
+                        }
+                        Err(copy) => {
+                            context.status.set(copy.clone());
+                            onboarding_error.set(copy);
+                            onboarding_busy.set(false);
+                        }
+                    },
+                    Err(error) => {
+                        onboarding_error.set(format!(
+                            "{error} Re-enter your scoped API token and try again."
+                        ));
+                        context.status.set(String::new());
+                        onboarding_busy.set(false);
+                    }
+                }
+            });
+        }
+    };
+
+    let content = dynamic(move || {
+        if context.configured.get() {
+            workspace_shell(context, section).into_element()
+        } else {
+            onboarding(
+                context,
+                base_url,
+                email,
+                api_token,
+                remember_credentials,
+                onboarding_busy,
+                onboarding_error,
+                connect,
+                !fixture_mode,
+            )
+            .into_element()
+        }
+    });
+
+    view()
+        .test_id("jira-desk-root")
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .bg(move || nsh_base::theme().background)
+        .text_color(move || nsh_base::theme().foreground)
+        .child(content)
+}
+
+fn fixture_argument() -> Option<String> {
+    if !cfg!(feature = "ui-automation") {
+        return None;
+    }
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--fixture" {
+            return args.next();
+        }
+        if let Some(value) = arg.strip_prefix("--fixture=") {
+            return Some(value.to_owned());
+        }
+    }
+    None
+}
+
+fn valid_connection_fields(site: &str, email: &str, token: &str) -> bool {
+    let email_ok = email.split_once('@').is_some_and(|(local, domain)| {
+        !local.trim().is_empty() && domain.contains('.') && !domain.chars().any(char::is_whitespace)
+    });
+    !site.trim().is_empty()
+        && email_ok
+        && !token.trim().is_empty()
+        && !token.chars().any(char::is_whitespace)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn onboarding(
+    context: WorkspaceContext,
+    base_url: Signal<String>,
+    email: Signal<String>,
+    api_token: Signal<String>,
+    remember: Signal<bool>,
+    busy: Signal<bool>,
+    error: Signal<String>,
+    connect: impl Fn() + 'static,
+    connection_enabled: bool,
+) -> impl IntoElement {
+    let busy_copy = move || {
+        if busy.get() {
+            "Connecting to Jira…"
+        } else {
+            "Connect to Jira"
+        }
+    };
+    view()
+        .test_id("onboarding-screen")
+        .flex_1()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .p_6()
+        .child(
+            view()
+                .test_id("onboarding-card")
+                .flex_col()
+                .gap_3()
+                .w_full()
+                .max_w(px(520.0))
+                .p_6()
+                .rounded_lg()
+                .border_1()
+                .border_color(move || nsh_base::theme().border)
+                .child(text("Jira Desk").text_size(px(28.0)).font_weight(FontWeight::BOLD))
+                .child(text("Your assigned and watched Jira issues, with local updates and team tracking."))
+                .child(text("Have your Jira Cloud site, Atlassian email, and scoped API token ready.").text_size(px(13.0)))
+                .child(input().test_id("onboarding-site").label("Jira site").placeholder("your-team or https://your-team.atlassian.net").w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || base_url.get()).on_change(move |value: &str| base_url.set(value.to_owned())))
+                .child(input().test_id("onboarding-email").label("Atlassian email").placeholder("you@example.com").w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || email.get()).on_change(move |value: &str| email.set(value.to_owned())))
+                .child(input().test_id("onboarding-token").label("Scoped API token").placeholder("Paste your scoped Jira API token").masked(true).w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || api_token.get()).on_change(move |value: &str| api_token.set(value.to_owned())))
+                .child(text("Needs read:jira-user, read:jira-work, and write:jira-work scopes.").text_size(px(12.0)))
+                .child(checkbox().test_id("remember-credentials").indicator_class(Some("h-4 w-4 rounded-sm border border-input bg-background checked:bg-primary checked:border-primary".into())).checked(move || remember.get()).child(text("Remember securely in system keyring")).on_change(move |checked: &bool| remember.set(*checked)))
+                .child(text("Credentials stay in the system keyring, never in app data. Jira writes always require explicit confirmation.").text_size(px(12.0)))
+                .child(button().test_id("connect-to-jira").disabled(move || busy.get() || !connection_enabled).disabled_style(|style| style.bg(rgb(0x9ca3af)).text_color(rgb(0xffffff))).w_full().px_4().py_2().rounded_md().bg(move || nsh_base::theme().primary).text_color(move || nsh_base::theme().primary_foreground).items_center().justify_center().child(text(busy_copy)).on_press(move |_: &()| connect()))
+                .child(text(move || error.get()).test_id("onboarding-error").text_color(rgb(0xb42318)))
+                .child(text(move || context.status.get()).test_id("onboarding-status").text_size(px(12.0))),
+        )
+}
+
+fn workspace_shell(context: WorkspaceContext, section: Signal<Section>) -> impl IntoElement {
+    let site_label = context.site_label;
+    let user = context.authenticated_user;
+    let nav_button = |label: &'static str,
+                      selected_section: Section,
+                      section: Signal<Section>,
+                      id: &'static str| {
+        button()
+            .test_id(id)
+            .selected(move || section.get() == selected_section)
+            .child(text(label))
+            .on_press(move |_: &()| section.set(selected_section))
+    };
+    view()
+        .test_id("workspace-shell")
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(
+            view()
+                .test_id("shell-header")
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .py_3()
+                .border_b_1()
+                .border_color(move || nsh_base::theme().border)
+                .child(text("Jira Desk").font_weight(FontWeight::BOLD))
+                .child(text(move || site_label.get()).flex_1())
+                .child(
+                    text(move || user.get().map(|user| user.display_name).unwrap_or_default())
+                        .text_size(px(12.0)),
+                )
+                .child(
+                    button()
+                        .test_id("refresh-jira")
+                        .disabled(move || context.is_syncing.get())
+                        .child(text("Refresh Jira"))
+                        .on_press(move |_: &()| (context.actions.get().refresh)()),
+                ),
+        )
+        .child(
+            view()
+                .test_id("shell-nav")
+                .flex_row()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .border_b_1()
+                .border_color(move || nsh_base::theme().border)
+                .children([
+                    nav_button("Issues", Section::Issues, section, "nav-issues").into_element(),
+                    nav_button("Activity", Section::Updates, section, "nav-updates").into_element(),
+                    nav_button("Team tracker", Section::Team, section, "nav-team").into_element(),
+                    nav_button("Settings", Section::Settings, section, "nav-settings")
+                        .into_element(),
+                ]),
+        )
+        .child(dynamic(move || match section.get() {
+            Section::Issues => issues::issues_screen(context).into_element(),
+            Section::Updates => secondary::render_updates(context),
+            Section::Team => secondary::render_team(context),
+            Section::Settings => secondary::render_settings(context),
+        }))
+        .child(
+            text(move || context.status.get())
+                .test_id("workspace-status")
+                .text_size(px(12.0))
+                .px_4()
+                .py_2(),
+        )
+}
+
+fn load_workspace_fixture(context: WorkspaceContext) {
+    context
+        .site_label
+        .set("jira.example.atlassian.net · fixture".to_owned());
+    let users = sample_data::sample_users();
+    let issues = sample_data::sample_issues();
+    let events = sample_data::sample_updates();
+    context.authenticated_user.set(users.first().cloned());
+    context.users.set(users);
+    context.cached.set(CachedWorkspace { issues, events });
+    context.configured.set(true);
+    context
+        .status
+        .set("Fixture workspace · no network or Jira credentials".to_owned());
+}
+
+fn check_saved_login(
+    context: WorkspaceContext,
+    owner: Owner,
+    busy: Signal<bool>,
+    error: Signal<String>,
+) {
+    spawn_owned(owner, async move {
+        match load_saved_credentials().await {
+            Ok(None) => context.status.set(String::new()),
+            Ok(Some(saved)) => {
+                busy.set(true);
+                context.status.set("Verifying saved Jira login…".to_owned());
+                let (site, email, token) = saved.into_parts();
+                match live_session_from_manual_configuration(site, email, token).await {
+                    Ok(session) => {
+                        if let Err(copy) = open_session(session, context, owner).await {
+                            error.set(copy.clone());
+                            context.status.set(copy);
+                            busy.set(false);
+                        }
+                    }
+                    Err(problem) => {
+                        error.set(format!("{problem} Enter your credentials to continue."));
+                        context.status.set(String::new());
+                        busy.set(false);
+                    }
+                }
+            }
+            Err(problem) => {
+                context.status.set(format!(
+                    "Saved Jira login unavailable: {problem}. Enter your credentials to continue."
+                ));
+            }
+        }
+    });
+}
+
+fn start_session(context: WorkspaceContext, owner: Owner, session: LiveSession) {
+    spawn_owned(owner, async move {
+        if let Err(copy) = open_session(session, context, owner).await {
+            context.status.set(copy);
+        }
+    });
+}
+
+fn spawn_owned(owner: Owner, future: impl std::future::Future<Output = ()> + 'static) {
+    owner.run(|| {
+        spawn(future);
+    });
+}
+
+async fn open_session(
+    mut session: LiveSession,
+    context: WorkspaceContext,
+    owner: Owner,
+) -> Result<(), String> {
+    let generation = context.generation.get();
+    let user = crate::config::ensure_authenticated_user(
+        session.authenticated_user.take(),
+        session.jira.as_ref(),
+        &session.site_id,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    session.authenticated_user = Some(user.clone());
+    let preferences = load_preferences().unwrap_or_default();
+    let scope = normalize_issue_jql_scope(preferences.issue_jql_scope.clone()).unwrap_or(None);
+    let saved_team = normalize_team_members(preferences.team_members.clone()).unwrap_or_default();
+    if context.generation.get() != generation {
+        return Ok(());
+    }
+    let authenticated_account = Some(user.account_id.clone());
+    let read: Arc<dyn JiraReadPort> = session.jira.clone();
+    let comment: Arc<dyn JiraCommentWritePort> = session.jira.clone();
+    let editor: Arc<dyn JiraIssueEditPort> = session.jira.clone();
+    let watcher: Arc<dyn JiraIssueWatchPort> = session.jira.clone();
+    let workspace = LiveWorkspace::initialize_with_writers_and_scope(
+        session.site_id.clone(),
+        authenticated_account,
+        read,
+        comment,
+        editor,
+        session.cache.clone(),
+        scope,
+    )
+    .await
+    .map_err(|_| "Local Jira workspace could not be opened.".to_owned())?;
+    let workspace = Arc::new(workspace.with_watch_writer(watcher));
+    let team_accounts = saved_team
+        .iter()
+        .filter_map(|member| AccountId::new(member.account_id.clone()).ok())
+        .collect();
+    workspace
+        .configure_team_members(team_accounts)
+        .await
+        .map_err(|_| "Saved team settings could not be loaded.".to_owned())?;
+    let mut cached = workspace
+        .load_cached_for_authenticated_account()
+        .await
+        .map_err(|_| "Cached Jira issues could not be loaded.".to_owned())?;
+    let mut team_cached = workspace
+        .load_cached_team()
+        .await
+        .map_err(|_| "Cached team issues could not be loaded.".to_owned())?;
+    // The first interactive load is a reconciliation refresh; subsequent scheduled syncs use
+    // the incremental cursor through `refresh_automatically`.
+    if let Ok(refreshed) = workspace.refresh(&CancellationToken::new()).await {
+        cached = refreshed.cached;
+        if !workspace.team_members().is_empty()
+            && let Ok(refreshed_team) = workspace.refresh_team(&CancellationToken::new()).await
+        {
+            team_cached = refreshed_team.cached;
+        }
+    }
+    if context.generation.get() != generation {
+        return Ok(());
+    }
+    context.preferences.set(preferences);
+    context.scope.set(workspace.jql_scope());
+    context.team_members.set(
+        workspace
+            .team_members()
+            .into_iter()
+            .map(|account| account.to_string())
+            .collect(),
+    );
+    context.users.set(vec![user]);
+    context.set_session(session, workspace, cached, team_cached);
+    context
+        .status
+        .set("Connected · local cache ready".to_owned());
+    let _ = owner;
+    Ok(())
+}
+
+fn make_actions(
+    context: WorkspaceContext,
+    owner: Owner,
+    section: Signal<Section>,
+    inert: bool,
+) -> WorkspaceActions {
+    let refresh_context = context;
+    let refresh = Rc::new(move || refresh_workspace(refresh_context, owner, false, false));
+    let team_context = context;
+    let refresh_team = Rc::new(move || refresh_workspace(team_context, owner, true, false));
+    let open_context = context;
+    let open_issue = Rc::new(move |issue_id: IssueId| {
+        open_context.selected_issue.set(Some(issue_id));
+        section.set(Section::Issues);
+    });
+    let scope_context = context;
+    let save_scope = Rc::new(move |scope: Option<String>| save_scope(scope_context, owner, scope));
+    let team_context = context;
+    let save_team =
+        Rc::new(move |identifiers: Vec<String>| save_team(team_context, owner, identifiers));
+    let search_context = context;
+    let search_users = Rc::new(move |query: String| search_users(search_context, owner, query));
+    let read_context = context;
+    let mark_all_read = Rc::new(move || update_read_state(read_context, owner, None, true));
+    let read_context = context;
+    let mark_read = Rc::new(move |ids: Vec<EventId>, read: bool| {
+        update_read_state(read_context, owner, Some(ids), read)
+    });
+    let notification_context = context;
+    let test_notification = Rc::new(move || test_notification(notification_context, owner));
+    let forget_context = context;
+    let forget_saved_login = Rc::new(move || forget_saved_login(forget_context, owner));
+    let logout_context = context;
+    let logout = Rc::new(move || logout_context.clear_session());
+    let appearance_context = context;
+    let set_appearance = Rc::new(move |preference| {
+        appearance_context.appearance.set(preference);
+        set_color_scheme(match preference {
+            AppearancePreference::System => Appearance::System,
+            AppearancePreference::Light => Appearance::Light,
+            AppearancePreference::Dark => Appearance::Dark,
+        });
+    });
+
+    let mut actions = WorkspaceActions {
+        refresh,
+        refresh_team,
+        open_issue,
+        save_scope,
+        save_team,
+        search_users,
+        mark_all_read,
+        mark_read,
+        test_notification,
+        forget_saved_login,
+        logout,
+        set_appearance,
+    };
+    if inert {
+        actions.refresh = Rc::new(|| {});
+        actions.refresh_team = Rc::new(|| {});
+        actions.save_scope = Rc::new(|_| {});
+        actions.save_team = Rc::new(|_| {});
+        actions.search_users = Rc::new(|_| {});
+        actions.mark_all_read = Rc::new(|| {});
+        actions.mark_read = Rc::new(|_, _| {});
+        actions.test_notification = Rc::new(|| {});
+        actions.forget_saved_login = Rc::new(|| {});
+        actions.logout = Rc::new(|| {});
+    }
+    actions
+}
+
+fn refresh_workspace(context: WorkspaceContext, owner: Owner, team: bool, automatic: bool) {
+    let Some(workspace) = context.workspace.get() else {
+        return;
+    };
+    if context.is_syncing.get() {
+        return;
+    }
+    context.is_syncing.set(true);
+    context.status.set(
+        if team {
+            "Refreshing team issues…"
+        } else {
+            "Refreshing Jira issues…"
+        }
+        .to_owned(),
+    );
+    let generation = context.generation.get();
+    spawn_owned(owner, async move {
+        let cancellation = CancellationToken::new();
+        let result = if team && automatic {
+            workspace.refresh_team_automatically(&cancellation).await
+        } else if team {
+            workspace.refresh_team(&cancellation).await
+        } else if automatic {
+            workspace.refresh_automatically(&cancellation).await
+        } else {
+            workspace.refresh(&cancellation).await
+        };
+        if context.generation.get() != generation {
+            return;
+        }
+        match result {
+            Ok(result) => {
+                if team {
+                    context.team_cached.set(result.cached);
+                } else {
+                    context.cached.set(result.cached);
+                }
+                context.status.set("Jira refresh complete".to_owned());
+            }
+            Err(_) => context
+                .status
+                .set("Jira refresh failed; cached issues remain available".to_owned()),
+        }
+        context.is_syncing.set(false);
+    });
+}
+
+fn save_scope(context: WorkspaceContext, owner: Owner, scope: Option<String>) {
+    let Some(workspace) = context.workspace.get() else {
+        return;
+    };
+    let generation = context.generation.get();
+    context
+        .status
+        .set("Saving scope and refreshing issues…".to_owned());
+    spawn_owned(owner, async move {
+        if workspace.set_jql_scope(scope.clone()).await.is_err() {
+            if context.generation.get() == generation {
+                context
+                    .status
+                    .set("Jira scope could not be saved".to_owned());
+            }
+            return;
+        }
+        let cached = workspace.load_cached_for_authenticated_account().await;
+        if context.generation.get() != generation {
+            return;
+        }
+        match cached {
+            Ok(cached) => {
+                context.scope.set(scope.clone());
+                context.cached.set(cached);
+                let mut preferences = context.preferences.get();
+                preferences.issue_jql_scope = scope.clone();
+                let _ = save_preferences(&preferences);
+                context.preferences.set(preferences);
+                context
+                    .status
+                    .set("Jira scope saved; cached results updated".to_owned());
+                refresh_workspace(context, owner, false, false);
+            }
+            Err(_) => context
+                .status
+                .set("Jira scope was saved, but cached issues could not be loaded".to_owned()),
+        }
+    });
+}
+
+fn search_users(context: WorkspaceContext, owner: Owner, query: String) {
+    let Some(workspace) = context.workspace.get() else {
+        return;
+    };
+    let query = query.trim().to_owned();
+    if query.is_empty() {
+        return;
+    }
+    context.is_searching_users.set(true);
+    let generation = context.generation.get();
+    spawn_owned(owner, async move {
+        let cancellation = CancellationToken::new();
+        let result = workspace.search_users(query, 20, &cancellation).await;
+        if context.generation.get() != generation {
+            return;
+        }
+        match result {
+            Ok(users) => {
+                context.team_search_results.set(users.clone());
+                context.users.set(users);
+                context.status.set("Jira user search complete".to_owned());
+            }
+            Err(_) => context.status.set("Jira user search failed".to_owned()),
+        }
+        context.is_searching_users.set(false);
+    });
+}
+
+fn save_team(context: WorkspaceContext, owner: Owner, identifiers: Vec<String>) {
+    let Some(workspace) = context.workspace.get() else {
+        return;
+    };
+    let generation = context.generation.get();
+    context.status.set("Saving team membership…".to_owned());
+    spawn_owned(owner, async move {
+        let mut members = Vec::new();
+        for entry in identifiers {
+            let identifier = entry.trim().to_owned();
+            if identifier.is_empty() {
+                continue;
+            }
+            let user = if identifier.contains('@') {
+                match workspace
+                    .search_users(identifier.clone(), 20, &CancellationToken::new())
+                    .await
+                {
+                    Ok(users) => {
+                        let active = users
+                            .into_iter()
+                            .filter(|user| user.active)
+                            .collect::<Vec<_>>();
+                        match active.as_slice() {
+                            [user] => Some(user.clone()),
+                            [] => {
+                                if context.generation.get() == generation {
+                                    context.status.set(format!(
+                                        "No active Jira user matched {identifier:?}; team settings were not changed"
+                                    ));
+                                }
+                                return;
+                            }
+                            _ => {
+                                if context.generation.get() == generation {
+                                    context.status.set(format!(
+                                        "More than one active Jira user matched {identifier:?}; team settings were not changed"
+                                    ));
+                                }
+                                return;
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        if context.generation.get() == generation {
+                            context.status.set(format!(
+                                "Jira user search failed for {identifier:?}; team settings were not changed"
+                            ));
+                        }
+                        return;
+                    }
+                }
+            } else {
+                context
+                    .team_search_results
+                    .get()
+                    .into_iter()
+                    .chain(context.users.get())
+                    .find(|user| user.account_id.as_str() == identifier && user.active)
+            };
+            let Some(user) = user else {
+                if context.generation.get() == generation {
+                    context.status.set(format!(
+                        "Could not resolve {identifier:?} to an active Jira account ID; team settings were not changed"
+                    ));
+                }
+                return;
+            };
+            members.push(PersistedTeamMember {
+                identifier,
+                account_id: user.account_id.to_string(),
+                display_name: user.display_name,
+            });
+        }
+        if context.generation.get() != generation {
+            return;
+        }
+        if members.len() > crate::local_data::MAX_TEAM_MEMBERS {
+            context
+                .status
+                .set("Team is too large; reduce it to the configured member limit".to_owned());
+            return;
+        }
+        let accounts = members
+            .iter()
+            .filter_map(|member| AccountId::new(member.account_id.clone()).ok())
+            .collect();
+        if workspace.configure_team_members(accounts).await.is_err() {
+            if context.generation.get() == generation {
+                context
+                    .status
+                    .set("Team settings could not be saved".to_owned());
+            }
+            return;
+        }
+        if context.generation.get() != generation {
+            return;
+        }
+        context.team_members.set(
+            members
+                .iter()
+                .map(|member| member.account_id.clone())
+                .collect(),
+        );
+        let mut preferences = context.preferences.get();
+        preferences.team_members = members;
+        let _ = save_preferences(&preferences);
+        context.preferences.set(preferences);
+        match workspace.load_cached_team().await {
+            Ok(cached) => {
+                context.team_cached.set(cached);
+                context.status.set("Team membership saved".to_owned());
+                refresh_workspace(context, owner, true, false);
+            }
+            Err(_) => context
+                .status
+                .set("Team membership saved; team cache could not be loaded".to_owned()),
+        }
+    });
+}
+
+fn update_read_state(
+    context: WorkspaceContext,
+    owner: Owner,
+    ids: Option<Vec<EventId>>,
+    read: bool,
+) {
+    let Some(workspace) = context.workspace.get() else {
+        return;
+    };
+    let generation = context.generation.get();
+    spawn_owned(owner, async move {
+        let result = match ids {
+            None => workspace.mark_all_read().await,
+            Some(ids) => workspace.mark_read(&ids, read).await,
+        };
+        if context.generation.get() != generation {
+            return;
+        }
+        match result {
+            Ok(result) => {
+                context.cached.set(result.cached);
+                context.status.set("Update feed saved locally".to_owned());
+            }
+            Err(_) => context
+                .status
+                .set("Update read state could not be saved locally".to_owned()),
+        }
+    });
+}
+
+fn test_notification(context: WorkspaceContext, owner: Owner) {
+    let Some(workspace) = context.workspace.get() else {
+        return;
+    };
+    context
+        .status
+        .set("Sending local desktop notification…".to_owned());
+    let generation = context.generation.get();
+    let diagnostics = crate::diagnostics::DiagnosticsSink::from_environment();
+    diagnostics.desktop_notification_test_started();
+    spawn_owned(owner, async move {
+        let status = match workspace.test_desktop_notification().await {
+            Ok(receipt) => {
+                diagnostics.desktop_notification_test_result(
+                    crate::diagnostics::DesktopNotificationTestResult::Accepted {
+                        notification_id: receipt.notification_id(),
+                    },
+                );
+                let acceptance = if cfg!(target_os = "linux") {
+                    "Accepted by the desktop service · notification ID"
+                } else {
+                    "Accepted by Notification Center · local receipt"
+                };
+                format!("{acceptance} {}", receipt.notification_id())
+            }
+            Err(error) => {
+                let kind = crate::diagnostics::DiagnosticErrorKind::from(error.kind());
+                diagnostics.desktop_notification_test_result(
+                    crate::diagnostics::DesktopNotificationTestResult::Failed(kind),
+                );
+                format!(
+                    "Desktop notification failed · error category {}",
+                    notification_error_category(kind)
+                )
+            }
+        };
+        if context.generation.get() != generation {
+            return;
+        }
+        context.status.set(status);
+    });
+}
+
+fn notification_error_category(error: crate::diagnostics::DiagnosticErrorKind) -> &'static str {
+    use crate::diagnostics::DiagnosticErrorKind;
+    match error {
+        DiagnosticErrorKind::Authentication => "authentication",
+        DiagnosticErrorKind::Authorization => "authorization",
+        DiagnosticErrorKind::RateLimited => "rate_limited",
+        DiagnosticErrorKind::Offline => "offline",
+        DiagnosticErrorKind::Cancelled => "cancelled",
+        DiagnosticErrorKind::InvalidInput => "invalid_input",
+        DiagnosticErrorKind::NotFound => "not_found",
+        DiagnosticErrorKind::Upstream => "upstream",
+        DiagnosticErrorKind::Storage => "storage",
+        DiagnosticErrorKind::Notification => "notification",
+        DiagnosticErrorKind::Internal => "internal",
+        DiagnosticErrorKind::UnknownOutcome => "unknown_outcome",
+    }
+}
+
+fn forget_saved_login(context: WorkspaceContext, owner: Owner) {
+    context.status.set("Removing saved Jira login…".to_owned());
+    spawn_owned(owner, async move {
+        let copy = match delete_saved_credentials().await {
+            Ok(DeleteOutcome::Deleted) => "Saved Jira login removed".to_owned(),
+            Ok(DeleteOutcome::Absent) => "No saved Jira login was present".to_owned(),
+            Err(_) => "Saved Jira login could not be removed".to_owned(),
+        };
+        context.status.set(copy);
+    });
+}
+
+// Refreshes quietly on an interval after the shell mounts. The operation is read-only and uses
+// the local incremental cursor; Jira writes remain behind explicit user-confirmed actions.
+fn start_automatic_refresh(context: WorkspaceContext, owner: Owner) {
+    spawn_owned(owner, async move {
+        let policy = DefaultPollingPolicy;
+        let mut delay = policy.next_delay_after_success();
+        let mut failures = 0_u32;
+        let mut observed_generation = context.generation.get();
+        let mut paused_generation = None;
+        loop {
+            timer(delay).await;
+            let generation = context.generation.get();
+            if generation != observed_generation {
+                observed_generation = generation;
+                paused_generation = None;
+                failures = 0;
+                delay = policy.next_delay_after_success();
+            }
+            if !context.configured.get() {
+                delay = policy.next_delay_after_success();
+                continue;
+            }
+            if paused_generation == Some(generation) {
+                delay = policy.next_delay_after_success();
+                continue;
+            }
+            let Some(workspace) = context.workspace.get() else {
+                continue;
+            };
+            if context.is_syncing.get() {
+                continue;
+            }
+            context.is_syncing.set(true);
+            context.status.set("Automatic refresh…".to_owned());
+            let result = workspace
+                .refresh_automatically(&CancellationToken::new())
+                .await;
+            if context.generation.get() != generation {
+                context.is_syncing.set(false);
+                continue;
+            }
+            if result.is_ok()
+                && !workspace.team_members().is_empty()
+                && let Ok(team) = workspace
+                    .refresh_team_automatically(&CancellationToken::new())
+                    .await
+                && context.generation.get() == generation
+            {
+                context.team_cached.set(team.cached);
+            }
+            if context.generation.get() != generation {
+                context.is_syncing.set(false);
+                continue;
+            }
+            match result {
+                Ok(result) => {
+                    failures = 0;
+                    context.cached.set(result.cached);
+                    context.status.set("Jira refresh complete".to_owned());
+                    delay = policy.next_delay_after_success();
+                }
+                Err(error) => {
+                    let Some(next) =
+                        policy.next_delay_after_failure(&error, failures.saturating_add(1))
+                    else {
+                        context
+                            .status
+                            .set("Automatic refresh paused after a non-retryable error".to_owned());
+                        paused_generation = Some(generation);
+                        delay = policy.next_delay_after_success();
+                        context.is_syncing.set(false);
+                        continue;
+                    };
+                    failures = failures.saturating_add(1);
+                    delay = next;
+                    context.status.set(
+                        "Automatic refresh failed; retry will use the scheduled backoff".to_owned(),
+                    );
+                }
+            }
+            context.is_syncing.set(false);
+        }
+    });
+}
+
+#[cfg(all(test, feature = "ui-automation"))]
+#[component]
+fn FixtureOnboardingRoot() -> impl IntoElement {
+    let context = WorkspaceContext::new();
+    onboarding(
+        context,
+        signal(String::new()),
+        signal(String::new()),
+        signal(String::new()),
+        signal(true),
+        signal(false),
+        signal(String::new()),
+        || {},
+        false,
+    )
+}
+
+#[cfg(all(test, feature = "ui-automation"))]
+#[component]
+fn FixtureWorkspaceRoot() -> impl IntoElement {
+    let context = WorkspaceContext::new();
+    let owner = Owner::current();
+    let section = signal(Section::Issues);
+    context
+        .actions
+        .set(make_actions(context, owner, section, true));
+    load_workspace_fixture(context);
+    workspace_shell(context, section)
+}
+
+#[cfg(all(test, feature = "ui-automation"))]
+mod ui_automation_tests {
+    use super::*;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+
+    #[test]
+    fn onboarding_has_semantic_identity_and_fits_a_narrow_window() {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<FixtureOnboardingRoot>()))
+            .expect("fixture app starts headlessly");
+        app.wait_for("id:onboarding-screen")
+            .expect("onboarding is visible");
+        assert!(app.screen().texts().contains(&"Jira Desk"));
+        assert!(
+            app.screen()
+                .matches("label:Jira site")
+                .expect("Jira site accessibility label selector is valid")
+        );
+        assert!(
+            app.press("id:connect-to-jira").is_err(),
+            "fixture connect stays disabled"
+        );
+
+        let card = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.test_id.as_deref() == Some("onboarding-card"))
+            .expect("onboarding card has a stable test id");
+        assert!(
+            card.bounds.size.width.0 <= 390.0,
+            "card fits the headless phone width"
+        );
+        assert!(!card.hidden);
+    }
+
+    #[test]
+    fn fixture_workspace_navigation_preserves_screen_identity_and_width() {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<FixtureWorkspaceRoot>()))
+            .expect("fixture app starts headlessly");
+        app.wait_for("id:workspace-shell")
+            .expect("workspace shell is visible");
+        app.press("id:nav-updates")
+            .expect("activity navigation works");
+        app.wait_for("id:updates-screen")
+            .expect("activity screen is visible");
+        app.press("id:nav-settings")
+            .expect("settings navigation works");
+        app.wait_for("id:settings-screen")
+            .expect("settings screen is visible");
+
+        let shell = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.test_id.as_deref() == Some("workspace-shell"))
+            .expect("workspace shell has a stable test id");
+        assert!(
+            shell.bounds.size.width.0 <= 390.0,
+            "shell fits the headless phone width"
+        );
+        assert!(!shell.hidden);
+    }
+}

@@ -1,0 +1,1380 @@
+//! Jira issue list, exact-key lookup, detail, comment and attachment UI.
+
+mod filter;
+mod media;
+mod rich_content;
+mod writes;
+
+use std::sync::Arc;
+
+use jira_application::{CancellationToken, IssueLocator, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS};
+use jira_domain::{Issue, IssueDetail, IssueId, User};
+use nsh_base::{button, input};
+use nsh_core::element::ImageSrc;
+use nsh_core::prelude::*;
+
+use crate::{live_workspace::LiveWorkspace, workspace::WorkspaceContext};
+
+use self::filter::{StatusFilter, filter_issues, normalized_issue_key};
+use self::writes::{AssigneeState, TransitionState, WatchState, consume_watch};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DetailState {
+    issue_id: Option<IssueId>,
+    detail: Option<IssueDetail>,
+    loading: bool,
+    error: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum CommentPostState {
+    Idle,
+    Confirming {
+        issue_id: IssueId,
+        issue_key: String,
+        body: String,
+    },
+    Posting {
+        issue_id: IssueId,
+    },
+    Error {
+        issue_id: IssueId,
+        message: String,
+        unknown: bool,
+    },
+}
+
+/// The issue list and selected issue detail surface.
+pub fn issues_screen(context: WorkspaceContext) -> impl IntoElement {
+    let query = signal(String::new());
+    let status_filter = signal(StatusFilter::ALL);
+    let selected = signal(None::<IssueId>);
+    let detail = signal(DetailState {
+        issue_id: None,
+        detail: None,
+        loading: false,
+        error: None,
+    });
+    let lookup_state = signal(String::new());
+    let request_generation = signal(0_u64);
+    let request_cancellation = signal_with(None::<CancellationToken>, SignalEquals::Never);
+    let screen_owner = Owner::current();
+    let comment_text = signal(String::new());
+    let comment_state = signal(CommentPostState::Idle);
+    let comment_message = signal(String::new());
+    let download_busy = signal(false);
+    let download_message = signal(String::new());
+    let watch_state = signal_with(WatchState::Idle, SignalEquals::Never);
+    let transition_state = signal_with(TransitionState::Idle, SignalEquals::Never);
+    let assignee_state = signal_with(AssigneeState::Idle, SignalEquals::Never);
+    let assignee_query = signal(String::new());
+    let preview_images = signal_with(Vec::<(String, ImageSrc)>::new(), SignalEquals::Never);
+    // Secondary screens route issue opens through this shared signal. The local selection
+    // remains authoritative for row clicks and clears the shared hand-off after consuming it.
+    let handoff = context.selected_issue;
+    let local_selected = selected;
+    let handoff_detail = detail;
+    let handoff_workspace = context.workspace;
+    let handoff_owner = screen_owner;
+    let handoff_generation = request_generation;
+    let handoff_cancel = request_cancellation;
+    effect(move || {
+        if let Some(id) = handoff.get() {
+            if local_selected.get().as_ref() != Some(&id) {
+                open_issue_detail(
+                    id.clone(),
+                    local_selected,
+                    handoff_detail,
+                    handoff_workspace,
+                    handoff_owner,
+                    handoff_generation,
+                    handoff_cancel,
+                    watch_state,
+                    transition_state,
+                    assignee_state,
+                    comment_state,
+                    preview_images,
+                );
+            }
+            handoff.set(None);
+        }
+    });
+
+    let search = input()
+        .placeholder("Search issue key or summary")
+        .value(move || query.get())
+        .label("Issue key or summary")
+        .on_change(move |value: &str| query.set(value.to_owned()));
+
+    let issues_context = context;
+    let issues_query = query;
+    let issues_filter = status_filter;
+    let issues_selected = selected;
+    let issues_detail = detail;
+
+    view()
+        .flex_col()
+        .flex_1()
+        .gap_3()
+        .p_4()
+        .child(
+            text("Issues")
+                .text_size(px(24.0))
+                .font_weight(FontWeight(700)),
+        )
+        .child(search)
+        .child(
+            view()
+                .flex_row()
+                .gap_2()
+                .child(status_button("All", StatusFilter::ALL, status_filter))
+                .child(status_button("To do", StatusFilter::TO_DO, status_filter))
+                .child(status_button(
+                    "In progress",
+                    StatusFilter::IN_PROGRESS,
+                    status_filter,
+                ))
+                .child(status_button("Done", StatusFilter::DONE, status_filter))
+                .child(status_button(
+                    "Uncategorized",
+                    StatusFilter::UNCATEGORIZED,
+                    status_filter,
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(text(move || {
+                    format!("{} cached issues", issues_context.cached.get().issues.len())
+                }))
+                .child(
+                    button()
+                        .accessibility_label("Refresh issues")
+                        .on_press({
+                            let actions = context.actions;
+                            move || (actions.get().refresh)()
+                        })
+                        .child(text("Refresh")),
+                )
+                .child(
+                    button()
+                        .accessibility_label("Find exact Jira key")
+                        .on_press(move || {
+                            let Some(key) = normalized_issue_key(&issues_query.get()) else {
+                                lookup_state.set("Enter a valid Jira issue key.".to_owned());
+                                return;
+                            };
+                            let Some(workspace) = issues_context.workspace.get() else {
+                                lookup_state.set("Connect to Jira to find an issue.".to_owned());
+                                return;
+                            };
+                            if let Some(previous) = request_cancellation.get() {
+                                previous.cancel();
+                            }
+                            let cancellation = CancellationToken::new();
+                            request_cancellation.set(Some(cancellation.clone()));
+                            let generation = request_generation.get().wrapping_add(1);
+                            request_generation.set(generation);
+                            watch_state.set(WatchState::Idle);
+                            transition_state.set(TransitionState::Idle);
+                            assignee_state.set(AssigneeState::Idle);
+                            comment_state.set(CommentPostState::Idle);
+                            preview_images.set(Vec::new());
+                            let request_key = key.clone();
+                            issues_selected.set(None);
+                            issues_detail.set(DetailState {
+                                issue_id: None,
+                                detail: None,
+                                loading: true,
+                                error: None,
+                            });
+                            lookup_state.set(format!("Looking up {key}…"));
+                            screen_owner.run(|| {
+                                spawn(async move {
+                                    let result =
+                                        workspace.lookup_issue(request_key, &cancellation).await;
+                                    if request_generation.get() != generation {
+                                        return;
+                                    }
+                                    let state = match result {
+                                        Ok(value) => DetailState {
+                                            issue_id: Some(value.core.issue.id.clone()),
+                                            detail: Some(value),
+                                            loading: false,
+                                            error: None,
+                                        },
+                                        Err(_) => DetailState {
+                                            issue_id: None,
+                                            detail: None,
+                                            loading: false,
+                                            error: Some(
+                                                "Jira could not find that issue.".to_owned(),
+                                            ),
+                                        },
+                                    };
+                                    issues_detail.set(state.clone());
+                                    if let Some(issue_detail) = state.detail {
+                                        load_rich_images(
+                                            workspace,
+                                            issue_detail,
+                                            generation,
+                                            request_generation,
+                                            issues_detail,
+                                            preview_images,
+                                            cancellation,
+                                            screen_owner,
+                                        );
+                                    }
+                                    lookup_state.set(String::new());
+                                })
+                            });
+                        })
+                        .child(text("Find key")),
+                ),
+        )
+        .child(text(move || lookup_state.get()))
+        .child(
+            view()
+                .flex_row()
+                .flex_1()
+                .gap_3()
+                .child(view().flex_col().flex_1().gap_2().child(dynamic(move || {
+                    let query = issues_query.get();
+                    let filter = issues_filter.get();
+                    let cached = issues_context.cached.get();
+                    let rows = Arc::new(
+                        filter_issues(&cached.issues, filter, &query)
+                            .into_iter()
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                    );
+                    let row_items = rows.clone();
+                    let row_keys = rows.clone();
+                    view().child(
+                        virtual_list(rows.len(), move |position| {
+                            issue_row(
+                                row_items[position.index()].clone(),
+                                issues_selected,
+                                issues_detail,
+                                issues_context.workspace,
+                                screen_owner,
+                                request_generation,
+                                request_cancellation,
+                                watch_state,
+                                transition_state,
+                                assignee_state,
+                                comment_state,
+                                context.selected_issue,
+                                preview_images,
+                            )
+                        })
+                        .keys(move || {
+                            row_keys
+                                .iter()
+                                .map(|issue| issue.id.clone())
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                })))
+                .child(detail_panel(
+                    detail,
+                    issues_context.workspace,
+                    screen_owner,
+                    comment_text,
+                    comment_state,
+                    comment_message,
+                    download_busy,
+                    download_message,
+                    watch_state,
+                    context.authenticated_user,
+                    transition_state,
+                    assignee_state,
+                    assignee_query,
+                    request_generation,
+                    preview_images,
+                    context.actions,
+                    selected,
+                    request_cancellation,
+                )),
+        )
+}
+
+fn status_button(
+    label: &'static str,
+    value: StatusFilter,
+    state: Signal<StatusFilter>,
+) -> impl IntoElement {
+    button()
+        .accessibility_label(format!("Filter issues: {label}"))
+        .on_press(move || state.set(state.get().toggle(value)))
+        .child(text(label))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_issue_detail(
+    issue_id: IssueId,
+    selected: Signal<Option<IssueId>>,
+    detail: Signal<DetailState>,
+    workspace: Signal<Option<Arc<LiveWorkspace>>>,
+    owner: Owner,
+    request_generation: Signal<u64>,
+    request_cancellation: Signal<Option<CancellationToken>>,
+    watch_state: Signal<WatchState>,
+    transition_state: Signal<TransitionState>,
+    assignee_state: Signal<AssigneeState>,
+    comment_state: Signal<CommentPostState>,
+    preview_images: Signal<Vec<(String, ImageSrc)>>,
+) {
+    if let Some(previous) = request_cancellation.get() {
+        previous.cancel();
+    }
+    let cancellation = CancellationToken::new();
+    request_cancellation.set(Some(cancellation.clone()));
+    let generation = request_generation.get().wrapping_add(1);
+    request_generation.set(generation);
+    watch_state.set(WatchState::Idle);
+    transition_state.set(TransitionState::Idle);
+    assignee_state.set(AssigneeState::Idle);
+    comment_state.set(CommentPostState::Idle);
+    preview_images.set(Vec::new());
+    selected.set(Some(issue_id.clone()));
+    let Some(workspace) = workspace.get() else {
+        detail.set(DetailState {
+            issue_id: Some(issue_id),
+            detail: None,
+            loading: false,
+            error: Some("Connect to Jira to load issue details.".to_owned()),
+        });
+        return;
+    };
+    detail.set(DetailState {
+        issue_id: Some(issue_id.clone()),
+        detail: None,
+        loading: true,
+        error: None,
+    });
+    owner.run(|| {
+        spawn(async move {
+            let result = workspace
+                .fetch_issue_detail(IssueLocator::Id(issue_id.clone()), &cancellation)
+                .await;
+            if request_generation.get() != generation
+                || detail.get().issue_id != Some(issue_id.clone())
+            {
+                return;
+            }
+            if let Ok(value) = &result {
+                let _ = workspace.cache_detail_issue(&value.core.issue).await;
+            }
+            if request_generation.get() != generation
+                || detail.get().issue_id != Some(issue_id.clone())
+            {
+                return;
+            }
+            detail.set(match result {
+                Ok(value) => {
+                    let preview_detail = value.clone();
+                    let issue_id = value.core.issue.id.clone();
+                    detail.set(DetailState {
+                        issue_id: Some(issue_id.clone()),
+                        detail: Some(value),
+                        loading: false,
+                        error: None,
+                    });
+                    load_rich_images(
+                        workspace.clone(),
+                        preview_detail,
+                        generation,
+                        request_generation,
+                        detail,
+                        preview_images,
+                        cancellation.clone(),
+                        owner,
+                    );
+                    return;
+                }
+                Err(_) => DetailState {
+                    issue_id: Some(issue_id),
+                    detail: None,
+                    loading: false,
+                    error: Some("Could not load Jira issue details.".to_owned()),
+                },
+            });
+        })
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_rich_images(
+    workspace: Arc<LiveWorkspace>,
+    detail: IssueDetail,
+    generation: u64,
+    current_generation: Signal<u64>,
+    selected_detail: Signal<DetailState>,
+    images: Signal<Vec<(String, ImageSrc)>>,
+    cancellation: CancellationToken,
+    owner: Owner,
+) {
+    use crate::diagnostics::{
+        DiagnosticErrorKind, DiagnosticFlow, ImageFetchResult, ImageStateReason,
+    };
+    let diagnostics = crate::diagnostics::DiagnosticsSink::from_environment();
+    let load_token = diagnostics.begin_image_load();
+    let flow = DiagnosticFlow::SelectedDetail;
+    let docs = std::iter::once(detail.core.issue.rich_description.as_ref())
+        .chain(
+            detail
+                .comments
+                .iter()
+                .map(|comment| comment.rich_body.as_ref()),
+        )
+        .flatten()
+        .collect::<Vec<_>>();
+    let requests = rich_content::image_ids(&docs);
+    if requests.is_empty() {
+        return;
+    }
+    owner.run(|| {
+        spawn(async move {
+            let mut resident_bytes = 0_usize;
+            let mut resolved = Vec::new();
+            for (candidate_index, (attachment_id, _filename, mime_type, source)) in
+                requests.into_iter().enumerate()
+            {
+                if cancellation.is_cancelled() {
+                    return;
+                }
+                let candidate_ordinal = candidate_index + 1;
+                diagnostics.image_fetch_started(flow, load_token, candidate_ordinal, 0, source);
+                let request = jira_application::AttachmentImageRequest {
+                    site_id: workspace.site_id().clone(),
+                    issue_id: detail.core.issue.id.clone(),
+                    attachment_id: attachment_id.clone(),
+                    width: media::inline_image_width(),
+                    height: media::inline_image_height(),
+                    max_bytes: media::inline_image_max_bytes(),
+                };
+                let cached = workspace
+                    .cached_attachment_image(request.clone(), &cancellation)
+                    .await
+                    .ok()
+                    .flatten();
+                let image = match cached {
+                    Some(image) => Some(image),
+                    None => workspace
+                        .fetch_attachment_image(request, &cancellation)
+                        .await
+                        .ok(),
+                };
+                let Some(image) = image else {
+                    diagnostics.image_fetch_result(
+                        flow,
+                        load_token,
+                        candidate_ordinal,
+                        0,
+                        source,
+                        ImageFetchResult::Failed(DiagnosticErrorKind::Upstream),
+                    );
+                    diagnostics.image_state(
+                        flow,
+                        load_token,
+                        candidate_ordinal,
+                        0,
+                        source,
+                        ImageStateReason::Failed,
+                    );
+                    continue;
+                };
+                let (response_mime, signature, diagnostic_preflight, accepted) =
+                    media::image_diagnostic(
+                        &mime_type,
+                        &image.mime_type,
+                        &image.bytes,
+                        resident_bytes,
+                    );
+                diagnostics.image_response(
+                    flow,
+                    load_token,
+                    candidate_ordinal,
+                    0,
+                    source,
+                    response_mime,
+                    signature,
+                    image.bytes.len(),
+                    diagnostic_preflight,
+                );
+                if !accepted {
+                    diagnostics.image_fetch_result(
+                        flow,
+                        load_token,
+                        candidate_ordinal,
+                        0,
+                        source,
+                        ImageFetchResult::Failed(DiagnosticErrorKind::InvalidInput),
+                    );
+                    diagnostics.image_state(
+                        flow,
+                        load_token,
+                        candidate_ordinal,
+                        0,
+                        source,
+                        ImageStateReason::Unsupported,
+                    );
+                    continue;
+                }
+                let Some((width, height, rgba)) =
+                    media::safe_image_pixels(&image.mime_type, &image.bytes)
+                else {
+                    diagnostics.image_fetch_result(
+                        flow,
+                        load_token,
+                        candidate_ordinal,
+                        0,
+                        source,
+                        ImageFetchResult::Failed(DiagnosticErrorKind::InvalidInput),
+                    );
+                    diagnostics.image_state(
+                        flow,
+                        load_token,
+                        candidate_ordinal,
+                        0,
+                        source,
+                        ImageStateReason::Failed,
+                    );
+                    continue;
+                };
+                resident_bytes = resident_bytes.saturating_add(image.bytes.len());
+                resolved.push((attachment_id, ImageSrc::rgba(width, height, rgba)));
+                diagnostics.image_fetch_result(
+                    flow,
+                    load_token,
+                    candidate_ordinal,
+                    0,
+                    source,
+                    ImageFetchResult::Succeeded,
+                );
+                diagnostics.image_state(
+                    flow,
+                    load_token,
+                    candidate_ordinal,
+                    0,
+                    source,
+                    ImageStateReason::Ready,
+                );
+            }
+            if owner.is_live()
+                && current_generation.get() == generation
+                && selected_detail.get().issue_id.as_ref() == Some(&detail.core.issue.id)
+            {
+                images.set(resolved);
+            }
+        })
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn issue_row(
+    issue: Issue,
+    selected: Signal<Option<IssueId>>,
+    detail: Signal<DetailState>,
+    workspace: Signal<Option<Arc<LiveWorkspace>>>,
+    screen_owner: Owner,
+    request_generation: Signal<u64>,
+    request_cancellation: Signal<Option<CancellationToken>>,
+    watch_state: Signal<WatchState>,
+    transition_state: Signal<TransitionState>,
+    assignee_state: Signal<AssigneeState>,
+    comment_state: Signal<CommentPostState>,
+    handoff: Signal<Option<IssueId>>,
+    preview_images: Signal<Vec<(String, ImageSrc)>>,
+) -> impl IntoElement {
+    let issue_id = issue.id.clone();
+    let issue_key = issue.key.to_string();
+    let summary = issue.summary.clone();
+    let status = issue.status.name.clone();
+    button()
+        .accessibility_label(format!("Open {issue_key}: {summary}"))
+        .on_press(move || {
+            handoff.set(Some(issue_id.clone()));
+            open_issue_detail(
+                issue_id.clone(),
+                selected,
+                detail,
+                workspace,
+                screen_owner,
+                request_generation,
+                request_cancellation,
+                watch_state,
+                transition_state,
+                assignee_state,
+                comment_state,
+                preview_images,
+            );
+        })
+        .child(
+            view()
+                .flex_col()
+                .items_start()
+                .gap_1()
+                .child(text(issue_key).font_weight(FontWeight(700)))
+                .child(text(summary))
+                .child(text(status).text_size(px(12.0))),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn detail_panel(
+    detail: Signal<DetailState>,
+    workspace: Signal<Option<Arc<LiveWorkspace>>>,
+    owner: Owner,
+    comment_text: Signal<String>,
+    comment_state: Signal<CommentPostState>,
+    comment_message: Signal<String>,
+    download_busy: Signal<bool>,
+    download_message: Signal<String>,
+    watch_state: Signal<WatchState>,
+    authenticated_user: Signal<Option<jira_domain::User>>,
+    transitions: Signal<TransitionState>,
+    assignee: Signal<AssigneeState>,
+    assignee_query: Signal<String>,
+    request_generation: Signal<u64>,
+    preview_images: Signal<Vec<(String, ImageSrc)>>,
+    actions: Signal<crate::workspace::WorkspaceActions>,
+    selected: Signal<Option<IssueId>>,
+    request_cancellation: Signal<Option<CancellationToken>>,
+) -> impl IntoElement {
+    view().flex_col().flex_1().gap_3().child(scroll().flex_1().child(dynamic(move || {
+        let state = detail.get();
+        if state.loading {
+            return text("Loading Jira issue…").into_element();
+        }
+        if let Some(error) = state.error {
+            return text(error).into_element();
+        }
+        let Some(issue_detail) = state.detail else {
+            return text("Select an issue or find an exact Jira key.").into_element();
+        };
+        let issue = issue_detail.core.issue.clone();
+        let mut content = view()
+            .flex_col()
+            .gap_2()
+            .child(if state.issue_id.is_some() {
+                button().accessibility_label("Back to issue list").on_press(move || {
+                    if let Some(cancel) = request_cancellation.get() { cancel.cancel(); }
+                    request_generation.update(|value| *value = value.wrapping_add(1));
+                    selected.set(None);
+                    detail.set(DetailState { issue_id: None, detail: None, loading: false, error: None });
+                }).child(text("Back to issues")).into_element()
+            } else { view().into_element() })
+            .child(text(format!("{} · {}", issue.key, issue.status.name)).font_weight(FontWeight(700)))
+            .child(text(issue.summary.clone()).text_size(px(20.0)).font_weight(FontWeight(700)))
+            .child(text(format!("{} · {}", issue.project.name, issue.issue_type.name)))
+            .child(if let Some(document) = issue.rich_description.as_ref() {
+                rich_content::render_document(document, preview_images).into_element()
+            } else {
+                text(rich_content::document_text(None, issue.description_text.as_deref())).into_element()
+            })
+            .child(rich_content::render_gallery(preview_images))
+            .child(text(format!("{} comments", issue_detail.comments.len())).font_weight(FontWeight(700)))
+            .children(issue_detail.comments.iter().map(|comment| {
+                let author = comment
+                    .author
+                    .as_ref()
+                    .and_then(|author| author.display_name.clone())
+                    .unwrap_or_else(|| "Jira user".to_owned());
+                let body = comment.rich_body.as_ref().map(|doc| rich_content::render_document(doc, preview_images).into_element())
+                    .unwrap_or_else(|| text(comment.body.clone()).into_element());
+                view()
+                    .flex_col()
+                    .gap_1()
+                    .child(text(author).font_weight(FontWeight(600)))
+                    .child(body)
+            }))
+            .child(if issue.parent.is_none() && issue.linked_issues.is_empty() { view().into_element() } else {
+                view().flex_col().gap_1().child(text("Linked issues").font_weight(FontWeight(700)))
+                    .child(if let Some(parent) = issue.parent.clone() {
+                        let target = parent.id.clone();
+                        let label = format!("{} · Parent{}", parent.key,
+                            parent.summary.as_deref().map(|s| format!(" · {s}")).unwrap_or_default());
+                        button().accessibility_label(format!("Open parent issue {}", parent.key))
+                            .on_press(move || (actions.get().open_issue)(target.clone()))
+                            .child(text(label)).into_element()
+                    } else { view().into_element() })
+                    .children(issue.linked_issues.iter().map(|linked| {
+                        let target = linked.id.clone();
+                        let label = format!("{} · {}{}", linked.key, linked.relationship,
+                            linked.summary.as_deref().map(|s| format!(" · {s}")).unwrap_or_default());
+                        button().accessibility_label(format!("Open linked issue {}", linked.key))
+                            .on_press(move || (actions.get().open_issue)(target.clone()))
+                            .child(text(label))
+                    }))
+                    .into_element()
+            })
+            .child(text("Attachments").font_weight(FontWeight(700)))
+            .children(issue_detail.core.attachments.iter().cloned().map(|attachment| {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(text(format!("{} · {} bytes", attachment.filename, attachment.size_bytes)).flex_1())
+                    .child(media::download_button(
+                        owner,
+                        workspace,
+                        issue.id.clone(),
+                        attachment,
+                        download_message,
+                        download_busy,
+                    ))
+            }))
+            .child(text(move || download_message.get()));
+        content = content.child(watch_control(
+            detail,
+            workspace,
+            owner,
+            watch_state,
+            authenticated_user,
+            request_generation,
+        ));
+        content = content
+            .child(transition_control(detail, workspace, owner, transitions, request_generation))
+            .child(assignee_control(detail, workspace, owner, assignee, assignee_query, request_generation));
+
+        let target_id = issue.id.clone();
+        let target_key = issue.key.to_string();
+        let state_now = comment_state.get();
+        content = match state_now {
+            CommentPostState::Confirming { issue_id, issue_key, body } if issue_id == target_id => content
+                .child(text(format!("Post this comment to {issue_key}? {} characters · {} bytes", body.chars().count(), body.len())))
+                .child(button()
+                    .accessibility_label("Confirm post comment")
+                    .on_press(move || {
+                        let current = comment_state.get();
+                        let CommentPostState::Confirming { issue_id: confirmed_id, body, .. } = current else { return; };
+                        if confirmed_id != target_id || detail.get().issue_id != Some(confirmed_id.clone()) { return; }
+                        // Consume confirmation before starting the task; duplicate activations cannot dispatch twice.
+                        comment_state.set(CommentPostState::Posting { issue_id: confirmed_id.clone() });
+                        let Some(workspace) = workspace.get() else {
+                            comment_state.set(CommentPostState::Error { issue_id: confirmed_id, message: "Live Jira workspace is unavailable.".to_owned(), unknown: false });
+                            return;
+                        };
+                        Owner::detached().run(|| spawn(async move {
+                            match workspace.create_comment(IssueLocator::Id(confirmed_id.clone()), body, &CancellationToken::new()).await {
+                                Ok(_) => {
+                                    let refreshed = workspace.fetch_issue_detail(IssueLocator::Id(confirmed_id.clone()), &CancellationToken::new()).await;
+                                    if owner.is_live() && detail.get().issue_id == Some(confirmed_id.clone()) {
+                                        if let Ok(value) = refreshed {
+                                            detail.set(DetailState { issue_id: Some(confirmed_id.clone()), detail: Some(value), loading: false, error: None });
+                                        }
+                                        comment_text.set(String::new());
+                                        comment_state.set(CommentPostState::Idle);
+                                        comment_message.set("Comment posted.".to_owned());
+                                    }
+                                }
+                                Err(error) => {
+                                    let unknown = error.kind() == jira_application::ErrorKind::UnknownOutcome;
+                                    comment_state.set(CommentPostState::Error {
+                                        issue_id: confirmed_id,
+                                        message: if unknown { "Jira's response was unclear. Refresh the issue before trying another comment.".to_owned() } else { "Jira could not post the comment.".to_owned() },
+                                        unknown,
+                                    });
+                                }
+                            }
+                        }));
+                    })
+                    .child(text("Post now")))
+                .child(button().on_press(move || comment_state.set(CommentPostState::Idle)).child(text("Cancel"))),
+            CommentPostState::Posting { issue_id } if issue_id == target_id => content.child(text("Posting comment…")),
+            CommentPostState::Error { issue_id, message, unknown } if issue_id == target_id => {
+                let mut error_view = view().flex_col().gap_2().child(text(message));
+                if unknown {
+                    error_view = error_view.child(button().accessibility_label("Refresh issue before comment retry").on_press(move || {
+                        if detail.get().issue_id != Some(target_id.clone()) { return; }
+                        let Some(workspace) = workspace.get() else { return; };
+                        if let Some(previous) = request_cancellation.get() { previous.cancel(); }
+                        let cancellation = CancellationToken::new();
+                        request_cancellation.set(Some(cancellation.clone()));
+                        let generation = request_generation.get().wrapping_add(1);
+                        request_generation.set(generation);
+                        detail.set(DetailState { issue_id: Some(target_id.clone()), detail: None, loading: true, error: None });
+                        let task_issue_id = target_id.clone();
+                        let task_workspace = workspace.clone();
+                        let task_cancellation = cancellation.clone();
+                        owner.run(|| spawn(async move {
+                            let refreshed = task_workspace.fetch_issue_detail(IssueLocator::Id(task_issue_id.clone()), &task_cancellation).await;
+                            if !owner.is_live() || request_generation.get() != generation || detail.get().issue_id != Some(task_issue_id.clone()) { return; }
+                            match refreshed {
+                                Ok(value) => {
+                                    detail.set(DetailState { issue_id: Some(task_issue_id), detail: Some(value), loading: false, error: None });
+                                    comment_text.set(String::new());
+                                    comment_state.set(CommentPostState::Idle);
+                                    comment_message.set("Issue refreshed. Review comments before drafting another comment.".to_owned());
+                                }
+                                Err(_) => comment_state.set(CommentPostState::Error {
+                                    issue_id: task_issue_id,
+                                    message: "Could not refresh the issue. Do not repeat the comment until its outcome is known.".to_owned(),
+                                    unknown: true,
+                                }),
+                            }
+                        }));
+                    }).child(text("Refresh issue")));
+                } else {
+                    error_view = error_view.child(button().accessibility_label("Edit comment after failure").on_press(move || comment_state.set(CommentPostState::Idle)).child(text("Edit comment")));
+                }
+                content.child(error_view)
+            }
+            _ => content
+                .child(text("Add comment").font_weight(FontWeight(700)))
+                .child(input()
+                    .label("Comment text")
+                    .placeholder("Write a Jira comment")
+                    .multiline(true)
+                    .value(move || comment_text.get())
+                    .on_change(move |value: &str| {
+                        comment_text.set(value.to_owned());
+                        if matches!(comment_state.get(), CommentPostState::Error { unknown: false, .. }) {
+                            comment_state.set(CommentPostState::Idle);
+                        }
+                    }))
+                .child(button()
+                    .accessibility_label("Post comment")
+                    .on_press(move || {
+                        if detail.get().issue_id != Some(target_id.clone()) { return; }
+                        let body = comment_text.get().trim().to_owned();
+                        let chars = body.chars().count();
+                        if body.is_empty() || chars > MAX_COMMENT_CHARS || body.len() > MAX_COMMENT_BYTES {
+                            comment_message.set("Enter a comment within Jira's length limits.".to_owned());
+                            return;
+                        }
+                        comment_state.set(CommentPostState::Confirming { issue_id: target_id.clone(), issue_key: target_key.clone(), body });
+                        comment_message.set(String::new());
+                    })
+                    .child(text("Review comment")))
+                .child(text(move || comment_message.get())),
+        };
+        content.into_element()
+    })))
+}
+
+fn watch_control(
+    detail: Signal<DetailState>,
+    workspace: Signal<Option<Arc<LiveWorkspace>>>,
+    owner: Owner,
+    watch: Signal<WatchState>,
+    authenticated_user: Signal<Option<jira_domain::User>>,
+    request_generation: Signal<u64>,
+) -> impl IntoElement {
+    dynamic(move || {
+        if authenticated_user.get().is_none() {
+            return text("Sign in to manage watching for this issue.").into_element();
+        }
+        let Some(issue) = detail.get().detail.map(|detail| detail.core.issue) else {
+            return view().into_element();
+        };
+        let issue_id = issue.id.clone();
+        let issue_key = issue.key.to_string();
+        match watch.get() {
+            WatchState::Idle => {
+                let label = "Load watch status";
+                button()
+                    .accessibility_label(label)
+                    .on_press(move || {
+                        let Some(workspace) = workspace.get() else {
+                            watch.set(WatchState::Error {
+                                issue_id: issue_id.clone(),
+                                message: "Live Jira workspace is unavailable.".to_owned(),
+                                unknown: false,
+                            });
+                            return;
+                        };
+                        watch.set(WatchState::Loading {
+                            issue_id: issue_id.clone(),
+                        });
+                        let request_id = issue_id.clone();
+                        let request_key = issue_key.clone();
+                        let generation = request_generation.get();
+                        owner.run(|| {
+                            spawn(async move {
+                                let result = workspace
+                                    .watch_state(
+                                        IssueLocator::Id(request_id.clone()),
+                                        &CancellationToken::new(),
+                                    )
+                                    .await;
+                                if detail.get().issue_id != Some(request_id.clone())
+                                    || request_generation.get() != generation
+                                {
+                                    return;
+                                }
+                                watch.set(match result {
+                                    Ok(watching) => WatchState::Ready {
+                                        issue_id: request_id,
+                                        issue_key: request_key,
+                                        watching,
+                                    },
+                                    Err(_) => WatchState::Error {
+                                        issue_id: request_id,
+                                        message: "Could not load watcher status.".to_owned(),
+                                        unknown: false,
+                                    },
+                                });
+                            })
+                        });
+                    })
+                    .child(text(label))
+                    .into_element()
+            }
+            WatchState::Loading {
+                issue_id: loading_id,
+            } if loading_id == issue_id => text("Loading watch status…").into_element(),
+            WatchState::Error {
+                issue_id: error_id,
+                message,
+                ..
+            } if error_id == issue_id => view()
+                .flex_col()
+                .gap_1()
+                .child(text(message))
+                .child(
+                    button()
+                        .on_press(move || watch.set(WatchState::Idle))
+                        .child(text("Reload watch status")),
+                )
+                .into_element(),
+            WatchState::Ready {
+                issue_id: ready_id,
+                issue_key: ready_key,
+                watching,
+            } if ready_id == issue_id => {
+                let label = if watching {
+                    "Unwatch issue"
+                } else {
+                    "Watch issue"
+                };
+                button()
+                    .accessibility_label(label)
+                    .on_press(move || {
+                        watch.set(WatchState::Confirming {
+                            issue_id: issue_id.clone(),
+                            issue_key: ready_key.clone(),
+                            target: !watching,
+                        })
+                    })
+                    .child(text(label))
+                    .into_element()
+            }
+            WatchState::Confirming {
+                issue_id: confirm_id,
+                issue_key: confirm_key,
+                target,
+            } if confirm_id == issue_id => {
+                let prompt = format!(
+                    "{} {confirm_key}?",
+                    if target { "Watch" } else { "Unwatch" }
+                );
+                view()
+                        .flex_row()
+                        .gap_2()
+                        .child(text(prompt))
+                        .child(button().accessibility_label("Confirm watch change").on_press(move || {
+                            let confirmed_key = confirm_key.clone();
+                            let mut current = watch.get();
+                            let Some((write_issue, write_target)) = consume_watch(&mut current, &issue_id) else { return; };
+                            // The confirmation is consumed before dispatch, preventing repeated activation.
+                            watch.set(current);
+                            let Some(workspace) = workspace.get() else {
+                                watch.set(WatchState::Error { issue_id: write_issue, message: "Live Jira workspace is unavailable.".to_owned(), unknown: false });
+                                return;
+                            };
+                            let generation = request_generation.get();
+                            Owner::detached().run(|| spawn(async move {
+                                let result = workspace.set_issue_watching(
+                                    IssueLocator::Id(write_issue.clone()),
+                                    write_target,
+                                    &CancellationToken::new(),
+                                ).await;
+                                if owner.is_live()
+                                    && detail.get().issue_id == Some(write_issue.clone())
+                                    && request_generation.get() == generation
+                                {
+                                    watch.set(match result {
+                                        Ok(()) => WatchState::Ready { issue_id: write_issue, issue_key: confirmed_key, watching: write_target },
+                                        Err(error) => WatchState::Error {
+                                            issue_id: write_issue,
+                                            message: if error.kind() == jira_application::ErrorKind::UnknownOutcome { "Jira's watch change outcome is unknown. Refresh the watch status before another change.".to_owned() } else { "Jira could not change watcher status.".to_owned() },
+                                            unknown: error.kind() == jira_application::ErrorKind::UnknownOutcome,
+                                        },
+                                    });
+                                }
+                            }));
+                        }).child(text("Confirm")))
+                        .child(button().on_press(move || watch.set(WatchState::Idle)).child(text("Cancel")))
+                        .into_element()
+            }
+            WatchState::Submitting {
+                issue_id: posting_id,
+                target,
+            } if posting_id == issue_id => text(if target {
+                "Adding watcher…"
+            } else {
+                "Removing watcher…"
+            })
+            .into_element(),
+            _ => text(format!("Watch status for {issue_key} is being refreshed.")).into_element(),
+        }
+    })
+}
+
+fn transition_control(
+    detail: Signal<DetailState>,
+    workspace: Signal<Option<Arc<LiveWorkspace>>>,
+    owner: Owner,
+    state: Signal<TransitionState>,
+    request_generation: Signal<u64>,
+) -> impl IntoElement {
+    dynamic(move || {
+        let Some(issue) = detail.get().detail.map(|detail| detail.core.issue) else {
+            return view().into_element();
+        };
+        let issue_id = issue.id.clone();
+        let issue_key = issue.key.to_string();
+        match state.get() {
+            TransitionState::Idle => {
+                let label = "Change status";
+                button()
+                    .accessibility_label(label)
+                    .on_press(move || {
+                        let Some(workspace) = workspace.get() else {
+                            state.set(TransitionState::Error {
+                                issue_id: issue_id.clone(),
+                                message: "Live Jira workspace is unavailable.".to_owned(),
+                                unknown: false,
+                            });
+                            return;
+                        };
+                        state.set(TransitionState::Loading {
+                            issue_id: issue_id.clone(),
+                        });
+                        let request_id = issue_id.clone();
+                        let generation = request_generation.get();
+                        owner.run(|| {
+                            spawn(async move {
+                                let result = workspace
+                                    .available_transitions(
+                                        IssueLocator::Id(request_id.clone()),
+                                        &CancellationToken::new(),
+                                    )
+                                    .await;
+                                if detail.get().issue_id != Some(request_id.clone())
+                                    || request_generation.get() != generation
+                                {
+                                    return;
+                                }
+                                state.set(match result {
+                                    Ok(items) => TransitionState::Ready {
+                                        issue_id: request_id,
+                                        items,
+                                    },
+                                    Err(_) => TransitionState::Error {
+                                        issue_id: request_id,
+                                        message: "Could not load Jira status transitions."
+                                            .to_owned(),
+                                        unknown: false,
+                                    },
+                                });
+                            })
+                        });
+                    })
+                    .child(text(label))
+                    .into_element()
+            }
+            TransitionState::Loading {
+                issue_id: loading_id,
+            } if loading_id == issue_id => text("Loading status options…").into_element(),
+            TransitionState::Error {
+                issue_id: error_id,
+                message,
+                ..
+            } if error_id == issue_id => view()
+                .flex_col()
+                .gap_1()
+                .child(text(message))
+                .child(
+                    button()
+                        .on_press(move || state.set(TransitionState::Idle))
+                        .child(text("Reload status options")),
+                )
+                .into_element(),
+            TransitionState::Ready {
+                issue_id: ready_id,
+                items,
+            } if ready_id == issue_id => view()
+                .flex_col()
+                .gap_1()
+                .child(text("Available status changes").font_weight(FontWeight(600)))
+                .children(items.into_iter().map(|transition| {
+                    let label = format!("{} → {}", transition.name, transition.to.name);
+                    let for_confirmation = transition.clone();
+                    let row_issue_id = issue_id.clone();
+                    button()
+                        .accessibility_label(format!("Choose status change {label}"))
+                        .on_press(move || {
+                            state.set(TransitionState::Confirming {
+                                issue_id: row_issue_id.clone(),
+                                transition: for_confirmation.clone(),
+                            })
+                        })
+                        .child(text(label))
+                }))
+                .into_element(),
+            TransitionState::Confirming {
+                issue_id: confirm_id,
+                transition,
+            } if confirm_id == issue_id => {
+                let prompt = format!("Move {issue_key} to {}?", transition.to.name);
+                view()
+                    .flex_row()
+                    .gap_2()
+                    .child(text(prompt))
+                    .child(button().accessibility_label("Confirm status transition").on_press(move || {
+                        let TransitionState::Confirming { issue_id: write_id, transition } = state.get() else { return; };
+                        if write_id != issue_id || detail.get().issue_id != Some(write_id.clone()) { return; }
+                        let transition_id = transition.id.clone();
+                        state.set(TransitionState::Submitting { issue_id: write_id.clone(), transition_id: transition_id.clone() });
+                        let Some(workspace) = workspace.get() else {
+                            state.set(TransitionState::Error { issue_id: write_id, message: "Live Jira workspace is unavailable.".to_owned(), unknown: false });
+                            return;
+                        };
+                        let transition_name = transition.to.name.clone();
+                        let generation = request_generation.get();
+                        Owner::detached().run(|| spawn(async move {
+                            let result = workspace.transition_issue(
+                                IssueLocator::Id(write_id.clone()),
+                                transition_id,
+                                &CancellationToken::new(),
+                            ).await;
+                            if owner.is_live()
+                                && detail.get().issue_id == Some(write_id.clone())
+                                && request_generation.get() == generation
+                            {
+                                match result {
+                                    Ok(()) => {
+                                        let refreshed = workspace.fetch_issue_detail(IssueLocator::Id(write_id.clone()), &CancellationToken::new()).await;
+                                        if !owner.is_live() || detail.get().issue_id != Some(write_id.clone()) || request_generation.get() != generation { return; }
+                                        if let Ok(updated) = refreshed {
+                                            detail.set(DetailState { issue_id: Some(write_id.clone()), detail: Some(updated), loading: false, error: None });
+                                        }
+                                        state.set(TransitionState::Idle);
+                                    }
+                                    Err(error) => state.set(TransitionState::Error {
+                                        issue_id: write_id,
+                                        message: if error.kind() == jira_application::ErrorKind::UnknownOutcome { format!("Jira's transition to {transition_name} may have completed. Reload the issue before another change.") } else { "Jira could not change the issue status.".to_owned() },
+                                        unknown: error.kind() == jira_application::ErrorKind::UnknownOutcome,
+                                    }),
+                                }
+                            }
+                        }));
+                    }).child(text("Confirm")))
+                    .child(button().on_press(move || state.set(TransitionState::Idle)).child(text("Cancel")))
+                    .into_element()
+            }
+            TransitionState::Submitting {
+                issue_id: posting_id,
+                ..
+            } if posting_id == issue_id => text("Changing status…").into_element(),
+            _ => text("Status controls are updating.").into_element(),
+        }
+    })
+}
+
+fn assignee_control(
+    detail: Signal<DetailState>,
+    workspace: Signal<Option<Arc<LiveWorkspace>>>,
+    owner: Owner,
+    state: Signal<AssigneeState>,
+    query: Signal<String>,
+    request_generation: Signal<u64>,
+) -> impl IntoElement {
+    dynamic(move || {
+        let Some(issue) = detail.get().detail.map(|detail| detail.core.issue) else {
+            return view().into_element();
+        };
+        let issue_id = issue.id.clone();
+        let issue_key = issue.key.to_string();
+        match state.get() {
+            AssigneeState::Idle => {
+                let label = "Change assignee";
+                button()
+                    .accessibility_label(label)
+                    .on_press(move || {
+                        let Some(workspace) = workspace.get() else {
+                            state.set(AssigneeState::Error {
+                                issue_id: issue_id.clone(),
+                                message: "Live Jira workspace is unavailable.".to_owned(),
+                                unknown: false,
+                            });
+                            return;
+                        };
+                        state.set(AssigneeState::Loading {
+                            issue_id: issue_id.clone(),
+                        });
+                        let request_id = issue_id.clone();
+                        let request_key = issue_key.clone();
+                        let generation = request_generation.get();
+                        let query = query.get();
+                        owner.run(|| {
+                            spawn(async move {
+                                let result = workspace
+                                    .search_assignable_users(
+                                        IssueLocator::Id(request_id.clone()),
+                                        query,
+                                        50,
+                                        &CancellationToken::new(),
+                                    )
+                                    .await;
+                                if detail.get().issue_id != Some(request_id.clone())
+                                    || request_generation.get() != generation
+                                {
+                                    return;
+                                }
+                                state.set(match result {
+                                    Ok(users) => AssigneeState::Choosing {
+                                        issue_id: request_id,
+                                        issue_key: request_key,
+                                        users,
+                                    },
+                                    Err(_) => AssigneeState::Error {
+                                        issue_id: request_id,
+                                        message: "Could not load assignable Jira users.".to_owned(),
+                                        unknown: false,
+                                    },
+                                });
+                            })
+                        });
+                    })
+                    .child(text(label))
+                    .into_element()
+            }
+            AssigneeState::Loading {
+                issue_id: loading_id,
+            } if loading_id == issue_id => text("Loading assignable users…").into_element(),
+            AssigneeState::Error {
+                issue_id: error_id,
+                message,
+                ..
+            } if error_id == issue_id => view()
+                .flex_col()
+                .gap_1()
+                .child(text(message))
+                .child(
+                    button()
+                        .on_press(move || state.set(AssigneeState::Idle))
+                        .child(text("Reload assignees")),
+                )
+                .into_element(),
+            AssigneeState::Choosing {
+                issue_id: choosing_id,
+                issue_key: choosing_key,
+                users,
+            } if choosing_id == issue_id => {
+                let search = input()
+                    .label("Filter assignees")
+                    .placeholder("Search assignees")
+                    .value(move || query.get())
+                    .on_change(move |value: &str| query.set(value.to_owned()));
+                let query_now = query.get().trim().to_ascii_lowercase();
+                let visible = users
+                    .into_iter()
+                    .filter(|user| user.display_name.to_ascii_lowercase().contains(&query_now))
+                    .collect::<Vec<_>>();
+                view()
+                    .flex_col()
+                    .gap_1()
+                    .child(text(format!("Choose assignee for {choosing_key}")))
+                    .child(search)
+                    .child(
+                        button()
+                            .on_press({
+                                let unassigned_issue_id = issue_id.clone();
+                                let unassigned_key = choosing_key.clone();
+                                move || {
+                                    state.set(AssigneeState::Confirming {
+                                        issue_id: unassigned_issue_id.clone(),
+                                        issue_key: unassigned_key.clone(),
+                                        account_id: None,
+                                        display_name: "Unassigned".to_owned(),
+                                    })
+                                }
+                            })
+                            .child(text("Unassigned")),
+                    )
+                    .children(visible.into_iter().map(|user: User| {
+                        let account_id = user.account_id.clone();
+                        let display_name = user.display_name.clone();
+                        let label = display_name.clone();
+                        let candidate_issue_id = issue_id.clone();
+                        let candidate_key = choosing_key.clone();
+                        button()
+                            .accessibility_label(format!("Assign to {label}"))
+                            .on_press(move || {
+                                state.set(AssigneeState::Confirming {
+                                    issue_id: candidate_issue_id.clone(),
+                                    issue_key: candidate_key.clone(),
+                                    account_id: Some(account_id.clone()),
+                                    display_name: display_name.clone(),
+                                })
+                            })
+                            .child(text(label))
+                    }))
+                    .into_element()
+            }
+            AssigneeState::Confirming {
+                issue_id: confirm_id,
+                issue_key: confirm_key,
+                display_name,
+                ..
+            } if confirm_id == issue_id => {
+                let prompt = format!("Assign {confirm_key} to {display_name}?");
+                view().flex_row().gap_2().child(text(prompt)).child(button().accessibility_label("Confirm assignee change").on_press(move || {
+                    let AssigneeState::Confirming { issue_id: write_id, account_id, display_name, .. } = state.get() else { return; };
+                    if write_id != issue_id || detail.get().issue_id != Some(write_id.clone()) { return; }
+                    state.set(AssigneeState::Submitting { issue_id: write_id.clone(), display_name: display_name.clone() });
+                    let Some(workspace) = workspace.get() else {
+                        state.set(AssigneeState::Error { issue_id: write_id, message: "Live Jira workspace is unavailable.".to_owned(), unknown: false });
+                        return;
+                    };
+                    let generation = request_generation.get();
+                    Owner::detached().run(|| spawn(async move {
+                        let result = workspace.assign_issue(IssueLocator::Id(write_id.clone()), account_id, &CancellationToken::new()).await;
+                        if owner.is_live()
+                            && detail.get().issue_id == Some(write_id.clone())
+                            && request_generation.get() == generation
+                        {
+                            match result {
+                                Ok(()) => {
+                                    let refreshed = workspace.fetch_issue_detail(IssueLocator::Id(write_id.clone()), &CancellationToken::new()).await;
+                                    if !owner.is_live() || detail.get().issue_id != Some(write_id.clone()) || request_generation.get() != generation { return; }
+                                    if let Ok(updated) = refreshed {
+                                        detail.set(DetailState { issue_id: Some(write_id.clone()), detail: Some(updated), loading: false, error: None });
+                                    }
+                                    state.set(AssigneeState::Idle);
+                                }
+                                Err(error) => state.set(AssigneeState::Error {
+                                    issue_id: write_id,
+                                    message: if error.kind() == jira_application::ErrorKind::UnknownOutcome { format!("Jira's assignment to {display_name} may have completed. Reload the issue before another change.") } else { "Jira could not change the assignee.".to_owned() },
+                                    unknown: error.kind() == jira_application::ErrorKind::UnknownOutcome,
+                                }),
+                            }
+                        }
+                    }));
+                }).child(text("Confirm"))).child(button().on_press(move || state.set(AssigneeState::Idle)).child(text("Cancel"))).into_element()
+            }
+            AssigneeState::Submitting {
+                issue_id: posting_id,
+                ..
+            } if posting_id == issue_id => text("Changing assignee…").into_element(),
+            _ => text("Assignee controls are updating.").into_element(),
+        }
+    })
+}

@@ -91,7 +91,7 @@ done
 command -v "$hdiutil_bin" >/dev/null 2>&1 || die "required tool is not available: $hdiutil_bin"
 
 project_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-binary="$project_root/target/release/jira-gpui"
+binary="$project_root/target/release/jira-nsh"
 icon_source="$project_root/assets/app-icon/target-target-svgrepo-com.svg"
 plist_template="$project_root/packaging/macos/Info.plist"
 output_dir="$project_root/dist"
@@ -113,9 +113,9 @@ if [ -L "$output" ] || [ -L "$checksum" ] || [ -e "$output" ] || [ -e "$checksum
 fi
 
 if [ "$skip_build" -eq 0 ]; then
-    (cd "$project_root" && cargo build --release --locked -p jira-gpui)
+    (cd "$project_root" && cargo build --release --locked -p jira-nsh)
 fi
-[ -f "$binary" ] && [ -x "$binary" ] || die "missing executable release binary: $binary"
+[ -f "$binary" ] && [ -x "$binary" ] || die "missing executable Native Shell release binary: $binary"
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/jira-desk-dmg.XXXXXXXX")
 cleanup() {

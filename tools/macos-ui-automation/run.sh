@@ -9,8 +9,9 @@ trap stop_suite INT TERM HUP
 
 usage() {
     printf '%s\n' \
-        'Usage: tools/macos-ui-automation/run.sh [--scenario NAME | --suite | --list | --self-test] [--artifact-dir ABSOLUTE_DIR]' \
-        'Scenarios: onboarding, onboarding-busy, issues, issues-overview, comment-split, relationships, rich-content, comment-confirmation, issue-watch, updates, team, settings, virtualized, alert, assignee, components' >&2
+        'Usage: tools/macos-ui-automation/run.sh [--scenario NAME | --suite | --nsh-scenario NAME | --nsh-suite | --list | --self-test] [--artifact-dir ABSOLUTE_DIR]' \
+        'GPUI scenarios: onboarding, onboarding-busy, issues, issues-overview, comment-split, relationships, rich-content, comment-confirmation, issue-watch, updates, team, settings, virtualized, alert, assignee, components' \
+        'Opt-in NSH fixtures: nsh-onboarding, nsh-workspace' >&2
 }
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -28,6 +29,9 @@ scenario=''
 suite=0
 list=0
 self_test=0
+nsh_mode=0
+nsh_suite=0
+nsh_scenario=''
 artifact_dir=''
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -48,6 +52,17 @@ while [ "$#" -gt 0 ]; do
             self_test=1
             shift
             ;;
+        --nsh-suite)
+            nsh_mode=1
+            nsh_suite=1
+            shift
+            ;;
+        --nsh-scenario)
+            [ "$#" -ge 2 ] || { usage; exit 2; }
+            nsh_mode=1
+            nsh_scenario=$2
+            shift 2
+            ;;
         --artifact-dir)
             [ "$#" -ge 2 ] || { usage; exit 2; }
             artifact_dir=$2
@@ -66,23 +81,33 @@ done
 
 scenarios='onboarding onboarding-busy issues issues-overview comment-split relationships rich-content comment-confirmation issue-watch updates team settings virtualized alert assignee components'
 if [ "$list" -eq 1 ]; then
-    if [ -n "$scenario" ] || [ "$suite" -eq 1 ] || [ "$self_test" -eq 1 ] || [ -n "$artifact_dir" ]; then
+    if [ -n "$scenario" ] || [ "$suite" -eq 1 ] || [ "$self_test" -eq 1 ] || [ "$nsh_mode" -eq 1 ] || [ -n "$artifact_dir" ]; then
         usage
         exit 2
     fi
-    printf '%s\n' onboarding onboarding-busy issues issues-overview comment-split relationships rich-content comment-confirmation issue-watch updates team settings virtualized alert assignee components
+    printf '%s\n' onboarding onboarding-busy issues issues-overview comment-split relationships rich-content comment-confirmation issue-watch updates team settings virtualized alert assignee components nsh-onboarding nsh-workspace
     exit 0
 fi
-if [ "$self_test" -eq 1 ] && { [ -n "$scenario" ] || [ "$suite" -eq 1 ]; }; then
+if [ "$self_test" -eq 1 ] && { [ -n "$scenario" ] || [ "$suite" -eq 1 ] || [ "$nsh_mode" -eq 1 ]; }; then
     usage
     exit 2
 fi
-if [ "$self_test" -eq 0 ] && [ "$suite" -eq 1 ] && [ -n "$scenario" ]; then
+if [ "$nsh_mode" -eq 1 ] && { [ -n "$scenario" ] || [ "$suite" -eq 1 ]; }; then
     usage
     exit 2
 fi
-if [ "$self_test" -eq 0 ] && [ "$suite" -eq 0 ] && [ -z "$scenario" ]; then
+if [ "$self_test" -eq 0 ] && { [ "$suite" -eq 1 ] && [ -n "$scenario" ] || [ "$nsh_suite" -eq 1 ] && [ -n "$nsh_scenario" ]; }; then
+    usage
+    exit 2
+fi
+if [ "$self_test" -eq 0 ] && [ "$nsh_mode" -eq 0 ] && [ "$suite" -eq 0 ] && [ -z "$scenario" ]; then
     suite=1
+fi
+if [ "$nsh_mode" -eq 1 ]; then
+    case " nsh-onboarding nsh-workspace " in
+        *" $nsh_scenario "*) ;;
+        *) if [ "$nsh_suite" -eq 0 ]; then printf 'unknown NSH fixture: %s\n' "$nsh_scenario" >&2; exit 2; fi ;;
+    esac
 fi
 if [ -n "$scenario" ]; then
     case " $scenarios " in
@@ -103,6 +128,10 @@ project=$script_dir/JiraDeskUITests.xcodeproj
 scheme=JiraDeskUITests
 host_path=$repo_root/target/debug/jira-ui-automation-host
 plist_template=$script_dir/JiraDeskUITests/JiraDeskUITests-Host-Info.plist
+if [ "$nsh_mode" -eq 1 ]; then
+    host_path=$repo_root/target/debug/jira-nsh
+    plist_template=$script_dir/JiraDeskUITests/JiraDeskNSH-Info.plist
+fi
 
 if [ -z "$artifact_dir" ]; then
     run_id=$(date -u '+%Y%m%dT%H%M%SZ')-$$
@@ -120,6 +149,7 @@ mkdir -p "$artifact_dir"
 
 if [ "$self_test" -eq 1 ]; then
     plutil -lint "$plist_template" >/dev/null
+    plutil -lint "$script_dir/JiraDeskUITests/JiraDeskNSH-Info.plist" >/dev/null
     xcodebuild -list -project "$project" >/dev/null
     printf '%s\n' 'XCUITest project self-test passed.'
     exit 0
@@ -129,8 +159,13 @@ if [ ! -f "$plist_template" ]; then
     printf '%s\n' "missing host Info.plist: $plist_template" >&2
     exit 2
 fi
-printf '%s\n' 'Building deterministic UI automation host…'
-cargo build -p jira-gpui --features ui-automation --bin jira-ui-automation-host
+if [ "$nsh_mode" -eq 1 ]; then
+    printf '%s\n' 'Building fixture-only NSH runner…'
+    cargo build -p jira-nsh --features ui-automation
+else
+    printf '%s\n' 'Building deterministic UI automation host…'
+    cargo build -p jira-gpui --features ui-automation --bin jira-ui-automation-host
+fi
 if [ ! -f "$host_path" ] || [ ! -x "$host_path" ]; then
     printf '%s\n' "host build did not produce executable: $host_path" >&2
     exit 2
@@ -154,6 +189,13 @@ method_for_scenario() {
         alert) printf '%s\n' testAlertComponentSemantics ;;
         assignee) printf '%s\n' testAssigneeListConfirmation ;;
         components) printf '%s\n' testKitComponentSemanticsAndBoundedGeometry ;;
+    esac
+}
+
+method_for_nsh_scenario() {
+    case "$1" in
+        nsh-onboarding) printf '%s\n' testNshOnboardingFixture ;;
+        nsh-workspace) printf '%s\n' testNshWorkspaceFixture ;;
     esac
 }
 
@@ -184,15 +226,24 @@ run_one() {
     state_root="$products/Jira Desk UI Automation State"
     runner="$products/JiraDeskUITests-Runner.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$data_root" "$state_root"
-    cp "$host_path" "$app/Contents/MacOS/jira-ui-automation-host"
-    chmod 755 "$app/Contents/MacOS/jira-ui-automation-host"
+    if [ "$nsh_mode" -eq 1 ]; then
+        executable_name=jira-nsh
+    else
+        executable_name=jira-ui-automation-host
+    fi
+    cp "$host_path" "$app/Contents/MacOS/$executable_name"
+    chmod 755 "$app/Contents/MacOS/$executable_name"
     cp "$plist_template" "$app/Contents/Info.plist"
     plutil -lint "$app/Contents/Info.plist" >/dev/null
     codesign --force --deep --sign - "$app" >/dev/null
     codesign --verify --deep --strict "$app"
     codesign --verify --deep --strict "$runner"
 
-    method=$(method_for_scenario "$name")
+    if [ "$nsh_mode" -eq 1 ]; then
+        method=$(method_for_nsh_scenario "$name")
+    else
+        method=$(method_for_scenario "$name")
+    fi
     printf 'Running XCUITest scenario: %s\n' "$name"
     xcodebuild test-without-building \
             -project "$project" \
@@ -206,6 +257,18 @@ run_one() {
             CODE_SIGNING_REQUIRED=NO
 }
 
+if [ "$nsh_mode" -eq 1 ] && [ "$nsh_suite" -eq 1 ]; then
+    failures=0
+    for name in nsh-onboarding nsh-workspace; do
+        if ! run_one "$name"; then failures=$((failures + 1)); fi
+    done
+    if [ "$failures" -ne 0 ]; then
+        printf '%s\n' "$failures NSH scenario(s) failed; inspect each TestResults.xcresult and DerivedData." >&2
+        exit 1
+    fi
+    printf '%s\n' 'All local NSH XCUITest fixtures passed.'
+    exit 0
+fi
 if [ "$suite" -eq 1 ]; then
     failures=0
     for name in onboarding onboarding-busy issues issues-overview comment-split relationships rich-content comment-confirmation updates team settings virtualized alert assignee components; do
@@ -220,4 +283,8 @@ if [ "$suite" -eq 1 ]; then
     printf '%s\n' 'All local XCUITest scenarios passed.'
     exit 0
 fi
-run_one "$scenario"
+if [ "$nsh_mode" -eq 1 ]; then
+    run_one "$nsh_scenario"
+else
+    run_one "$scenario"
+fi

@@ -3,10 +3,15 @@
 //! Keeping this mapping free of GPUI types means a future Tauri presentation
 //! adapter can reuse the same decisions without depending on the native UI.
 
+#[path = "presentation/format.rs"]
 mod format;
+#[path = "presentation/identity.rs"]
 mod identity;
+#[path = "presentation/issues.rs"]
 mod issues;
+#[path = "presentation/outcomes.rs"]
 mod outcomes;
+#[path = "presentation/updates.rs"]
 mod updates;
 
 pub use identity::IdentityDirectory;
@@ -53,4 +58,5 @@ use jira_domain::{ChangeValue, Issue, IssueKey, UpdateEvent, UpdateKind, User};
 use time::UtcOffset;
 
 #[cfg(test)]
+#[path = "presentation/tests.rs"]
 mod tests;

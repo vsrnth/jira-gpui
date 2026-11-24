@@ -6,7 +6,9 @@
 //! state directory simply disables diagnostics and never changes application
 //! startup or image rendering.
 
+#[path = "diagnostics/persistence.rs"]
 mod persistence;
+#[path = "diagnostics/schema.rs"]
 mod schema;
 
 use std::{
