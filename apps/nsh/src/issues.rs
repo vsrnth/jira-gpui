@@ -85,7 +85,7 @@ fn comment_completion_is_current(
 }
 
 /// The issue list and selected issue detail surface.
-pub fn issues_screen(context: WorkspaceContext) -> impl IntoElement {
+pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl IntoElement {
     let query = signal(String::new());
     let status_filter = signal(StatusFilter::ALL);
     let selected = signal(None::<IssueId>);
@@ -110,7 +110,7 @@ pub fn issues_screen(context: WorkspaceContext) -> impl IntoElement {
     let assignee_state = signal_with(AssigneeState::Idle, SignalEquals::Never);
     let assignee_query = signal(String::new());
     let preview_images = signal_with(Vec::<(String, ImageSrc)>::new(), SignalEquals::Never);
-    let list_pane_width = signal(360.0_f32);
+    let list_pane_width = signal(354.0_f32);
     let compact_mode = computed(move || crate::layout::compact(context.window_width.get()));
     let compact_detail_visible = signal(false);
     let comments_open = signal(true);
@@ -162,10 +162,10 @@ pub fn issues_screen(context: WorkspaceContext) -> impl IntoElement {
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
-        .gap_2()
-        .p_4()
+        .gap_0()
+        .bg(AdaptiveColor::rgb(0xF7F9FC, 0x131923))
         .child(dynamic(move || {
-            if compact_mode.get() && compact_detail_visible.get() {
+            if desktop_rail || (compact_mode.get() && compact_detail_visible.get()) {
                 view().into_element()
             } else {
                 view()
@@ -174,6 +174,7 @@ pub fn issues_screen(context: WorkspaceContext) -> impl IntoElement {
                     .flex_row()
                     .items_center()
                     .justify_start()
+                    .px_4()
                     .child(
                         text("Issues")
                             .text_size(px(22.0))
@@ -194,6 +195,8 @@ pub fn issues_screen(context: WorkspaceContext) -> impl IntoElement {
                 .label("Issue search and filters")
                 .flex_col()
                 .gap_2()
+                .px_4()
+                .pt_4()
                 .pb_3()
                 .child(
                     view()
@@ -275,7 +278,14 @@ pub fn issues_screen(context: WorkspaceContext) -> impl IntoElement {
                             }
                         })),
                 )
-                .child(text(move || lookup_state.get()).text_size(px(11.0)));
+                .child(dynamic(move || {
+                    let message = lookup_state.get();
+                    if message.is_empty() {
+                        view().into_element()
+                    } else {
+                        text(message).text_size(px(11.0)).into_element()
+                    }
+                }));
 
             let list_pane = view()
                 .flex_col()
@@ -381,6 +391,8 @@ pub fn issues_screen(context: WorkspaceContext) -> impl IntoElement {
                 compact_detail_visible,
                 context.generation,
                 context.users,
+                context.window_width,
+                list_pane_width,
             )
             .into_element();
             if compact_mode.get() {
@@ -552,7 +564,7 @@ fn exact_lookup_button(
 fn search_field(query: Signal<String>) -> impl IntoElement {
     input()
         .test_id("issues-search")
-        .placeholder("Search issue key or summary")
+        .placeholder("Search issues")
         .value(move || query.get())
         .label("Issue key or summary")
         .w_full()
@@ -595,8 +607,8 @@ fn status_button(
         .selected(move || selected.get().is_selected(value))
         .selected_style(|style| {
             style
-                .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
-                .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
+                .bg(AdaptiveColor::rgb(0x1677D2, 0x0874D6))
+                .text_color(AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF))
         })
         .px_3()
         .py_1()
@@ -606,13 +618,19 @@ fn status_button(
             if selected.get().is_selected(value) {
                 nsh_base::theme().primary
             } else {
-                nsh_base::theme().border
+                AdaptiveColor::rgb(0xC9D1DD, 0x526071)
             }
         })
-        .bg(move || nsh_base::theme().background)
+        .bg(move || {
+            if state.get().is_selected(value) {
+                AdaptiveColor::rgb(0x1677D2, 0x0874D6)
+            } else {
+                AdaptiveColor::rgb(0xF7F9FC, 0x171F2B)
+            }
+        })
         .text_color(move || {
             if state.get().is_selected(value) {
-                AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)
+                AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF)
             } else {
                 nsh_base::theme().muted_foreground
             }
@@ -978,6 +996,7 @@ fn issue_row(
     let issue_key = issue.key.to_string();
     let summary = issue.summary.clone();
     let status = issue.status.name.clone();
+    let status_category = issue.status.category.clone().unwrap_or_default();
     let view_model = crate::presentation::IssueViewModel::from_domain(&issue, &users.get());
     let priority = view_model.priority.clone();
     let assignee = view_model.assignee.clone();
@@ -985,22 +1004,27 @@ fn issue_row(
     let style_issue_id = issue_id.clone();
     let selected_for_semantics = selected;
     let selected_for_fill = selected;
+    let selected_for_background = selected;
     let style_fill_id = style_issue_id.clone();
+    let style_background_id = style_issue_id.clone();
+    let (status_background, status_foreground) =
+        status_colors(status.as_str(), status_category.as_str());
     button()
         .accessibility_label(format!("Open {issue_key}: {summary}"))
         .selected(move || selected_for_semantics.get().as_ref() == Some(&style_issue_id))
         .selected_style(|style| {
             style
-                .bg(AdaptiveColor::rgb(0xE7F1FC, 0x1B3045))
+                .bg(AdaptiveColor::rgb(0xE7F1FC, 0x17263B))
                 .text_color(nsh_base::theme().foreground)
         })
         .w_full()
         .items_start()
         .pl_0()
         .pr_2()
-        .py_2()
-        .rounded_md()
-        .border_l(px(3.0))
+        .py_3()
+        .border_b_1()
+        .border_color(move || nsh_base::theme().border)
+        .border_l(px(4.0))
         .border_l_color(move || {
             if selected_for_fill.get().as_ref() == Some(&style_fill_id) {
                 AdaptiveColor::rgb(0x1677D2, 0x42A5F5)
@@ -1009,7 +1033,13 @@ fn issue_row(
             }
         })
         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-        .bg(move || nsh_base::theme().background)
+        .bg(move || {
+            if selected_for_background.get().as_ref() == Some(&style_background_id) {
+                AdaptiveColor::rgb(0xE7F1FC, 0x17263B)
+            } else {
+                AdaptiveColor::rgb(0xF7F9FC, 0x131923)
+            }
+        })
         .text_color(move || nsh_base::theme().foreground)
         .on_press(move || {
             handoff.set(Some(issue_id.clone()));
@@ -1036,11 +1066,14 @@ fn issue_row(
             view()
                 .flex_col()
                 .items_start()
+                .flex_1()
+                .min_w(px(0.0))
                 .gap_1()
                 .pl_3()
                 .child(
                     view()
                         .flex_row()
+                        .w_full()
                         .items_center()
                         .justify_between()
                         .gap_2()
@@ -1056,7 +1089,7 @@ fn issue_row(
                                 )
                                 .child(
                                     text(view_model.issue_type.clone())
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .text_color(move || nsh_base::theme().muted_foreground),
                                 ),
                         )
@@ -1064,15 +1097,17 @@ fn issue_row(
                             text(status)
                                 .px_2()
                                 .py_1()
-                                .rounded(px(8.0))
-                                .bg(move || nsh_base::theme().muted)
-                                .text_size(px(10.0))
-                                .text_color(move || nsh_base::theme().muted_foreground),
+                                .rounded(px(6.0))
+                                .bg(move || status_background)
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight(600))
+                                .text_color(move || status_foreground),
                         ),
                 )
                 .child(
                     text(summary)
-                        .text_size(px(13.0))
+                        .w_full()
+                        .text_size(px(17.0))
                         .font_weight(FontWeight(600)),
                 )
                 .child(
@@ -1082,44 +1117,100 @@ fn issue_row(
                         .gap_3()
                         .child(
                             text(assignee)
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .text_color(move || nsh_base::theme().muted_foreground),
                         )
                         .child(
                             text(priority)
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .text_color(move || nsh_base::theme().muted_foreground),
                         )
                         .child(
                             text(updated)
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .text_color(move || nsh_base::theme().muted_foreground),
                         ),
                 ),
         )
 }
 
+fn status_colors(status: &str, category: &str) -> (AdaptiveColor, AdaptiveColor) {
+    if status.eq_ignore_ascii_case("in review") {
+        (
+            AdaptiveColor::rgb(0xE9E0FF, 0x43309A),
+            AdaptiveColor::rgb(0x5734B8, 0xE7DDFF),
+        )
+    } else if category.eq_ignore_ascii_case("done") || status.eq_ignore_ascii_case("done") {
+        (
+            AdaptiveColor::rgb(0xD8F3E8, 0x075B4B),
+            AdaptiveColor::rgb(0x176748, 0xC8F7E3),
+        )
+    } else if category.trim().eq_ignore_ascii_case("indeterminate")
+        || category.trim().eq_ignore_ascii_case("in progress")
+        || status.eq_ignore_ascii_case("in progress")
+    {
+        (
+            AdaptiveColor::rgb(0xDCEBFA, 0x0756A8),
+            AdaptiveColor::rgb(0x155A9C, 0xFFFFFF),
+        )
+    } else {
+        (
+            AdaptiveColor::rgb(0xE4EAF2, 0x293548),
+            AdaptiveColor::rgb(0x425168, 0xE2E8F1),
+        )
+    }
+}
+
 fn linked_issue_section(
     issue: &Issue,
     actions: Signal<crate::workspace::WorkspaceActions>,
+    window_width: Signal<f32>,
+    list_pane_width: Signal<f32>,
+    compact_mode: Memo<bool>,
 ) -> AnyElement {
     if issue.parent.is_none() && issue.linked_issues.is_empty() {
         return view().into_element();
     }
-    let mut section = view().flex_col().gap_1().child(
-        text("Linked issues")
-            .text_size(px(15.0))
-            .font_weight(FontWeight(700)),
-    );
+    let section = view()
+        .test_id("issue-detail-linked-issues")
+        .role(AccessibilityRole::Group)
+        .label("Linked issues")
+        .flex_col()
+        .gap_2()
+        .child(
+            text("Linked issues")
+                .text_size(px(15.0))
+                .font_weight(FontWeight(700)),
+        );
+    let mut rows = view()
+        .flex_col()
+        .rounded_md()
+        .border_1()
+        .border_color(move || AdaptiveColor::rgb(0xC9D1DD, 0x526071))
+        .bg(AdaptiveColor::rgb(0xF7F9FC, 0x171F2B))
+        .overflow_hidden();
+    let detail_width = move || {
+        if compact_mode.get() {
+            (window_width.get() - 48.0).max(0.0)
+        } else {
+            (window_width.get()
+                - crate::layout::clamp_split_width(list_pane_width.get(), window_width.get())
+                - 49.0)
+                .max(0.0)
+        }
+    };
+    let key_column_width = move || px((detail_width() * 0.18).clamp(55.0, 110.0));
+    let relation_column_width = move || px((detail_width() * 0.12).clamp(48.0, 72.0));
     if let Some(parent) = issue.parent.clone() {
         let target = parent.id.clone();
         let key = parent.key.to_string();
         let summary = parent.summary.unwrap_or_default();
-        section = section.child(
+        rows = rows.child(
             button()
                 .accessibility_label(format!("Open parent issue {key}"))
                 .w_full()
                 .py_2()
+                .px_3()
                 .border_b_1()
                 .border_color(move || nsh_base::theme().border)
                 .on_press(move || (actions.get().open_issue)(target.clone()))
@@ -1130,13 +1221,13 @@ fn linked_issue_section(
                         .items_center()
                         .child(
                             text(key)
-                                .w(px(110.0))
+                                .w(key_column_width)
                                 .font_weight(FontWeight(700))
                                 .text_color(move || AdaptiveColor::rgb(0x155A9C, 0x8DBEF0)),
                         )
                         .child(
                             text("Parent")
-                                .w(px(72.0))
+                                .w(relation_column_width)
                                 .text_size(px(11.0))
                                 .text_color(move || nsh_base::theme().muted_foreground),
                         )
@@ -1150,11 +1241,12 @@ fn linked_issue_section(
         let key = linked.key.to_string();
         let relationship = linked.relationship.clone();
         let summary = linked.summary.unwrap_or_default();
-        section = section.child(
+        rows = rows.child(
             button()
                 .accessibility_label(format!("Open linked issue {key}"))
                 .w_full()
                 .py_2()
+                .px_3()
                 .border_b_1()
                 .border_color(move || nsh_base::theme().border)
                 .on_press(move || (actions.get().open_issue)(target.clone()))
@@ -1165,13 +1257,13 @@ fn linked_issue_section(
                         .items_center()
                         .child(
                             text(key)
-                                .w(px(110.0))
+                                .w(key_column_width)
                                 .font_weight(FontWeight(700))
                                 .text_color(move || AdaptiveColor::rgb(0x155A9C, 0x8DBEF0)),
                         )
                         .child(
                             text(relationship)
-                                .w(px(72.0))
+                                .w(relation_column_width)
                                 .text_size(px(11.0))
                                 .text_color(move || nsh_base::theme().muted_foreground),
                         )
@@ -1180,7 +1272,7 @@ fn linked_issue_section(
                 .into_element(),
         );
     }
-    section.into_element()
+    section.child(rows).into_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1212,8 +1304,10 @@ fn detail_panel(
     compact_detail_visible: Signal<bool>,
     session_generation: Signal<u64>,
     users: Signal<Vec<User>>,
+    window_width: Signal<f32>,
+    list_pane_width: Signal<f32>,
 ) -> impl IntoElement {
-    view().flex_col().flex_1().min_h(px(0.0)).gap_0().pl_5().pr_4().pt_4()
+    view().flex_col().flex_1().min_h(px(0.0)).gap_0().pl_8().pr_4().pt_4()
         .child(dynamic(move || {
             if !compact_mode.get() || !compact_detail_visible.get() { return view().into_element(); }
             button().accessibility_label("Back to issue list").mb_3().on_press(move || {
@@ -1241,6 +1335,8 @@ fn detail_panel(
         let markdown = issue.rich_description.as_ref().and_then(rich_content::legacy_markdown_source);
         let issue_key_for_breadcrumb = issue.key.to_string();
         let status_category = issue.status.category.clone().unwrap_or_else(|| "Uncategorized".to_owned());
+        let (detail_status_bg, detail_status_fg) =
+            status_colors(issue.status.name.as_str(), status_category.as_str());
         let show_distinct_category = !status_category.eq_ignore_ascii_case(&issue.status.name);
         let property_rows = [
             ("Assignee", issue_view.assignee.clone()),
@@ -1249,6 +1345,82 @@ fn detail_panel(
             ("Updated", issue_view.updated.clone()),
             ("Due date", issue_view.due_date.clone()),
         ];
+        let detail_width = move || {
+            if compact_mode.get() {
+                (window_width.get() - 48.0).max(0.0)
+            } else {
+                (window_width.get()
+                    - crate::layout::clamp_split_width(list_pane_width.get(), window_width.get())
+                    - 49.0)
+                    .max(0.0)
+            }
+        };
+        let property_label_width = move || px((detail_width() * 0.315).clamp(85.0, 190.0));
+        let property_table = view()
+            .flex_col()
+            .rounded_md()
+            .border_1()
+            .border_color(move || nsh_base::theme().border)
+            .overflow_hidden()
+            .child(view().flex_col().children(
+                property_rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (name, value))| {
+                        view()
+                            .flex_row()
+                            .gap_3()
+                            .items_stretch()
+                            .py_1()
+                            .child(
+                                text(name)
+                                    .w(property_label_width)
+                                    .flex_shrink_0()
+                                    .px_3()
+                                    .text_size(px(13.0))
+                                    .text_color(move || nsh_base::theme().muted_foreground)
+                                    .border_r_1()
+                                    .border_color(move || nsh_base::theme().border),
+                            )
+                            .child(text(value).flex_1().min_w(px(0.0)).px_3().text_size(px(13.0)))
+                            .border_b_1()
+                            .border_color(move || {
+                                if index < 4 {
+                                    nsh_base::theme().border
+                                } else {
+                                    AdaptiveColor::TRANSPARENT
+                                }
+                            })
+                    }),
+            ))
+            .child(
+                view()
+                    .flex_row()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .border_t_1()
+                    .border_color(move || nsh_base::theme().border)
+                    .child(
+                        text("Labels")
+                            .w(property_label_width)
+                            .flex_shrink_0()
+                            .px_3()
+                            .text_size(px(13.0))
+                            .text_color(move || nsh_base::theme().muted_foreground)
+                            .border_r_1()
+                            .border_color(move || nsh_base::theme().border),
+                    )
+                    .children(issue.labels.iter().map(|label| {
+                        view()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(10.0))
+                            .bg(move || nsh_base::theme().muted)
+                            .child(text(label.clone()).text_size(px(11.0)))
+                    })),
+            );
         let action_controls = view()
             .test_id("issue-detail-actions")
             .role(AccessibilityRole::Group)
@@ -1257,6 +1429,7 @@ fn detail_panel(
             .flex_wrap()
             .items_center()
             .gap_2()
+            .mt_2()
             .child(transition_control(detail, workspace, owner, transitions, request_generation))
             .child(assignee_control(detail, workspace, owner, assignee, assignee_query, request_generation))
             .child(watch_control(detail, workspace, owner, watch_state, authenticated_user, request_generation));
@@ -1265,9 +1438,9 @@ fn detail_panel(
             .gap_4()
             .child(view().flex_col().gap_1()
                 .child(text(format!("{}  /  {}", issue.project.name, issue_key_for_breadcrumb)).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
-                .child(text(issue.summary.clone()).text_size(px(25.0)).font_weight(FontWeight(700)))
-                .child(view().flex_row().flex_wrap().items_center().gap_2()
-                    .child(text(issue.status.name.clone()).px_2().py_1().rounded(px(8.0)).bg(move || nsh_base::theme().muted).text_size(px(11.0)))
+                .child(text(issue.summary.clone()).w_full().mt_1().text_size(px(28.0)).font_weight(FontWeight(700)))
+                .child(view().flex_row().flex_wrap().items_center().gap_2().mt_1()
+                    .child(text(issue.status.name.clone()).px_2().py_1().rounded(px(6.0)).bg(move || detail_status_bg).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(move || detail_status_fg))
                     .child(if show_distinct_category { text(status_category).text_size(px(11.0)).text_color(move || nsh_base::theme().muted_foreground).into_element() } else { view().into_element() })
                     .child(text(issue.issue_type.name.clone()).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
                     .child(text(issue_view.priority.clone()).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground)))
@@ -1284,25 +1457,21 @@ fn detail_panel(
             .child(view().test_id("issue-detail-properties")
                 .role(AccessibilityRole::Group)
                 .label("Issue details")
-                .flex_col().gap_2().p_3().rounded_md().border_1().border_color(move || nsh_base::theme().border)
-                .bg(move || nsh_base::theme().card)
+                .flex_col().gap_2()
                 .child(text("Details").text_size(px(15.0)).font_weight(FontWeight(700)))
-                .child(view().flex_col().children(property_rows.into_iter().enumerate().map(|(index, (name, value))| {
-                    view().flex_row().gap_3().items_start()
-                        .py_1()
-                        .child(text(name).w(px(92.0)).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
-                        .child(text(value).text_size(px(12.0)))
-                        .border_b_1().border_color(move || if index < 4 { nsh_base::theme().border } else { AdaptiveColor::TRANSPARENT })
-                })))
-                .child(view().flex_row().flex_wrap().items_center().gap_1().pt_1()
-                    .child(text("Labels").w(px(92.0)).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
-                    .children(issue.labels.iter().map(|label| view().px_2().py_1().rounded(px(10.0)).bg(move || nsh_base::theme().muted).child(text(label.clone()).text_size(px(11.0)))))))
+                .child(property_table))
             .child(rich_content::render_gallery(preview_images))
-            .child(linked_issue_section(&issue, actions))
-            .child(view().flex_row().items_center().justify_between()
+            .child(linked_issue_section(
+                &issue,
+                actions,
+                window_width,
+                list_pane_width,
+                compact_mode,
+            ))
+            .child(view().flex_row().items_center().justify_between().border_t_1().border_color(move || nsh_base::theme().border).pt_3()
                 .child(button().accessibility_label(format!("{} comments, toggle section", issue_detail.comments.len()))
                     .on_press(move || comments_open.update(|open| *open = !*open))
-                    .child(text(format!("Comments · {}", issue_detail.comments.len())).font_weight(FontWeight(700))))
+                    .child(text(format!("Comments  {}", issue_detail.comments.len())).font_weight(FontWeight(700))))
                 .child(button().accessibility_label("Comment options")
                     .on_press(move || comment_options_open.update(|open| *open = !*open))
                     .child(text("···"))))
@@ -1339,9 +1508,9 @@ fn detail_panel(
                         .child(if let Some(updated) = comment.updated.as_ref() { text(format!("Edited {updated}")).text_size(px(10.0)).into_element() } else { view().into_element() })
                 })).into_element()
             } else { view().into_element() })
-            .child(button().accessibility_label(format!("{} attachments, toggle section", issue_detail.core.attachments.len()))
+            .child(button().w_full().py_2().border_t_1().border_color(move || nsh_base::theme().border).accessibility_label(format!("{} attachments, toggle section", issue_detail.core.attachments.len()))
                 .on_press(move || attachments_open.update(|open| *open = !*open))
-                .child(text(format!("Attachments · {}", issue_detail.core.attachments.len())).font_weight(FontWeight(700))))
+                .child(text(format!("Attachments  {}", issue_detail.core.attachments.len())).font_weight(FontWeight(700))))
             .child(if attachments_open.get() { view().flex_col().gap_2().children(issue_detail.core.attachments.iter().cloned().map(|attachment| {
                 view()
                     .flex_row()
@@ -1592,8 +1761,8 @@ fn watch_control(
                     .py_2()
                     .rounded_md()
                     .border_1()
-                    .border_color(move || nsh_base::theme().border)
-                    .bg(move || nsh_base::theme().background)
+                    .border_color(move || AdaptiveColor::rgb(0xC9D1DD, 0x687486))
+                    .bg(AdaptiveColor::rgb(0xF7F9FC, 0x171D28))
                     .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                     .on_press(move || {
                         let Some(workspace) = workspace.get() else {
@@ -1771,8 +1940,8 @@ fn transition_control(
                     .py_2()
                     .rounded_md()
                     .border_1()
-                    .border_color(move || nsh_base::theme().border)
-                    .bg(move || nsh_base::theme().background)
+                    .border_color(move || AdaptiveColor::rgb(0xC9D1DD, 0x687486))
+                    .bg(AdaptiveColor::rgb(0xF7F9FC, 0x171D28))
                     .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                     .on_press(move || {
                         let Some(workspace) = workspace.get() else {
@@ -1941,8 +2110,8 @@ fn assignee_control(
                     .py_2()
                     .rounded_md()
                     .border_1()
-                    .border_color(move || nsh_base::theme().border)
-                    .bg(move || nsh_base::theme().background)
+                    .border_color(move || AdaptiveColor::rgb(0xC9D1DD, 0x687486))
+                    .bg(AdaptiveColor::rgb(0xF7F9FC, 0x171D28))
                     .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                     .on_press(move || {
                         let Some(workspace) = workspace.get() else {

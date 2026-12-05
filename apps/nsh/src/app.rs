@@ -36,6 +36,113 @@ enum Section {
     Settings,
 }
 
+#[derive(Clone, Copy)]
+enum ShellIcon {
+    Issues,
+    Activity,
+    Team,
+    Settings,
+    SidebarExpanded,
+    SidebarCollapsed,
+}
+
+fn shell_icon(icon: ShellIcon) -> impl IntoElement {
+    use nsh_core::canvas::LineCap;
+
+    let stroke = nsh_core::SvgPaint::CurrentColor;
+    let base = || {
+        Painter::new()
+            .line_width(1.5)
+            .line_cap(LineCap::Round)
+            .line_join(nsh_core::canvas::LineJoin::Round)
+            .stroke_style_from_view(stroke)
+    };
+    let drawing = match icon {
+        ShellIcon::Issues => base()
+            .begin_path()
+            .round_rect(
+                Bounds::from_corners(point(px(3.0), px(2.0)), point(px(13.0), px(14.0))),
+                px(1.0),
+            )
+            .stroke()
+            .begin_path()
+            .move_to(5.0, 5.0)
+            .line_to(11.0, 5.0)
+            .move_to(5.0, 8.0)
+            .line_to(11.0, 8.0)
+            .move_to(5.0, 11.0)
+            .line_to(9.0, 11.0)
+            .stroke(),
+        ShellIcon::Activity => base()
+            .begin_path()
+            .move_to(1.5, 8.5)
+            .line_to(4.5, 8.5)
+            .line_to(6.5, 4.0)
+            .line_to(9.0, 12.0)
+            .line_to(11.0, 7.0)
+            .line_to(12.5, 8.5)
+            .line_to(14.5, 8.5)
+            .stroke(),
+        ShellIcon::Team => base()
+            .begin_path()
+            .arc(5.2, 5.0, 2.0, 0.0, std::f32::consts::TAU)
+            .stroke()
+            .begin_path()
+            .arc(10.8, 5.0, 2.0, 0.0, std::f32::consts::TAU)
+            .stroke()
+            .begin_path()
+            .move_to(1.8, 13.5)
+            .quadratic_curve_to(point(px(2.0), px(9.0)), point(px(5.2), px(9.0)))
+            .quadratic_curve_to(point(px(8.4), px(9.0)), point(px(8.6), px(13.5)))
+            .move_to(7.4, 13.5)
+            .quadratic_curve_to(point(px(7.6), px(9.0)), point(px(10.8), px(9.0)))
+            .quadratic_curve_to(point(px(14.0), px(9.0)), point(px(14.2), px(13.5)))
+            .stroke(),
+        ShellIcon::Settings => base()
+            .begin_path()
+            .arc(8.0, 8.0, 5.2, 0.0, std::f32::consts::TAU)
+            .stroke()
+            .begin_path()
+            .arc(8.0, 8.0, 2.0, 0.0, std::f32::consts::TAU)
+            .stroke()
+            .begin_path()
+            .move_to(8.0, 1.0)
+            .line_to(8.0, 3.0)
+            .move_to(8.0, 13.0)
+            .line_to(8.0, 15.0)
+            .move_to(1.0, 8.0)
+            .line_to(3.0, 8.0)
+            .move_to(13.0, 8.0)
+            .line_to(15.0, 8.0)
+            .stroke(),
+        ShellIcon::SidebarExpanded | ShellIcon::SidebarCollapsed => {
+            let mut painter = base()
+                .begin_path()
+                .round_rect(
+                    Bounds::from_corners(point(px(1.5), px(2.0)), point(px(14.5), px(14.0))),
+                    px(1.2),
+                )
+                .stroke()
+                .begin_path()
+                .move_to(5.0, 2.0)
+                .line_to(5.0, 14.0);
+            if matches!(icon, ShellIcon::SidebarExpanded) {
+                painter = painter
+                    .move_to(11.0, 6.0)
+                    .line_to(9.0, 8.0)
+                    .line_to(11.0, 10.0);
+            } else {
+                painter = painter
+                    .move_to(9.0, 6.0)
+                    .line_to(11.0, 8.0)
+                    .line_to(9.0, 10.0);
+            }
+            painter.stroke()
+        }
+    };
+    canvas(drawing).w(px(16.0)).h(px(16.0))
+}
+
 #[component]
 pub fn App() -> impl IntoElement {
     let context = WorkspaceContext::new();
@@ -274,8 +381,8 @@ fn workspace_shell(
             .py_1()
             .rounded_md()
             .border_1()
-            .border_color(move || nsh_base::theme().sidebar_border)
-            .bg(AdaptiveColor::rgb(0xf9fbfd, 0x222e3e))
+            .border_color(AdaptiveColor::rgb(0x8c97a6, 0x687486))
+            .bg(AdaptiveColor::rgb(0xf9fbfd, 0x171d28))
             .text_color(move || nsh_base::theme().sidebar_foreground)
             .text_size(px(13.0))
             .app_class("focus-visible:ring-2 focus-visible:ring-primary")
@@ -320,17 +427,23 @@ fn workspace_shell(
                 .child(
                     view()
                         .test_id("shell-header")
+                        .h(px(52.0))
                         .flex_row()
                         .items_center()
-                        .gap_3()
+                        .gap_2()
                         .px_4()
-                        .py_3()
                         .border_b_1()
                         .border_color(move || nsh_base::theme().sidebar_border)
-                        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x1b2533))
+                        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923))
                         .child(dynamic(move || {
                             if !desktop_rail {
                                 text("Jira Desk")
+                                    .font_weight(FontWeight::BOLD)
+                                    .into_element()
+                            } else if section.get() == Section::Issues {
+                                text("Issues")
+                                    .test_id("issues-workspace-title")
+                                    .text_size(px(18.0))
                                     .font_weight(FontWeight::BOLD)
                                     .into_element()
                             } else {
@@ -355,27 +468,6 @@ fn workspace_shell(
                                 .text_size(px(12.0))
                                 .text_color(move || nsh_base::theme().secondary_foreground)
                                 .into_element()
-                            } else {
-                                view().into_element()
-                            }
-                        }))
-                        .child(dynamic(move || {
-                            if desktop_rail {
-                                header_button(
-                                    "toggle-sidebar",
-                                    text(move || {
-                                        if sidebar_collapsed.get() {
-                                            "Show navigation"
-                                        } else {
-                                            "Hide navigation"
-                                        }
-                                    })
-                                    .into_element(),
-                                    None,
-                                    Rc::new(move || {
-                                        sidebar_collapsed.update(|value| *value = !*value)
-                                    }),
-                                )
                             } else {
                                 view().into_element()
                             }
@@ -409,7 +501,7 @@ fn workspace_shell(
                             .py_2()
                             .border_b_1()
                             .border_color(move || nsh_base::theme().sidebar_border)
-                            .bg(AdaptiveColor::rgb(0xf4f7fb, 0x1b2533))
+                            .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923))
                             .children([
                                 nav_button("Issues", Section::Issues, section, "nav-issues")
                                     .into_element(),
@@ -426,22 +518,28 @@ fn workspace_shell(
                     }
                 }))
                 .child(dynamic(move || match section.get() {
-                    Section::Issues => issues::issues_screen(context).into_element(),
+                    Section::Issues => issues::issues_screen(context, desktop_rail).into_element(),
                     Section::Updates => secondary::render_updates(context),
                     Section::Team => secondary::render_team(context),
                     Section::Settings => secondary::render_settings(context),
                 }))
-                .child(
-                    text(move || context.status.get())
-                        .test_id("workspace-status")
-                        .text_size(px(12.0))
-                        .px_4()
-                        .py_2()
-                        .border_t_1()
-                        .border_color(move || nsh_base::theme().sidebar_border)
-                        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x1b2533))
-                        .text_color(move || nsh_base::theme().secondary_foreground),
-                ),
+                .child(dynamic(move || {
+                    let status = context.status.get();
+                    if status.is_empty() {
+                        view().into_element()
+                    } else {
+                        text(status)
+                            .test_id("workspace-status")
+                            .text_size(px(12.0))
+                            .px_4()
+                            .py_2()
+                            .border_t_1()
+                            .border_color(move || nsh_base::theme().sidebar_border)
+                            .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923))
+                            .text_color(move || nsh_base::theme().secondary_foreground)
+                            .into_element()
+                    }
+                })),
         )
 }
 
@@ -463,14 +561,14 @@ fn navigation_rail(
                 .justify_start()
                 .bg(move || {
                     if section.get() == target {
-                        AdaptiveColor::rgb(0xe6f0fb, 0x172b40)
+                        AdaptiveColor::rgb(0xe6f0fb, 0x203a58)
                     } else {
                         AdaptiveColor::TRANSPARENT
                     }
                 })
                 .text_color(move || {
                     if section.get() == target {
-                        AdaptiveColor::rgb(0x145b9e, 0x42a5f5)
+                        AdaptiveColor::rgb(0x145b9e, 0xf4f8ff)
                     } else {
                         nsh_base::theme().sidebar_foreground
                     }
@@ -481,26 +579,43 @@ fn navigation_rail(
                         .items_center()
                         .gap_2()
                         .w_full()
+                        .child(shell_icon(match target {
+                            Section::Issues => ShellIcon::Issues,
+                            Section::Updates => ShellIcon::Activity,
+                            Section::Team => ShellIcon::Team,
+                            Section::Settings => ShellIcon::Settings,
+                        }))
                         .child(
                             text(move || {
                                 if collapsed.get() {
-                                    label.chars().take(1).collect::<String>()
+                                    String::new()
                                 } else {
                                     label.to_owned()
                                 }
                             })
                             .flex_1(),
                         )
-                        .child(
-                            text(move || {
-                                if collapsed.get() {
-                                    String::new()
-                                } else {
-                                    count()
-                                }
-                            })
-                            .text_size(px(12.0)),
-                        ),
+                        .child(dynamic(move || {
+                            let badge = count();
+                            if collapsed.get() || badge.is_empty() {
+                                view().into_element()
+                            } else {
+                                text(badge)
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(move || {
+                                        if section.get() == target {
+                                            AdaptiveColor::rgb(0x075fca, 0x0862cc)
+                                        } else {
+                                            AdaptiveColor::rgb(0xe1e6ee, 0x506078)
+                                        }
+                                    })
+                                    .text_color(AdaptiveColor::rgb(0x31435f, 0xffffff))
+                                    .text_size(px(11.0))
+                                    .into_element()
+                            }
+                        })),
                 )
                 .on_press(move |_: &()| section.set(target))
         };
@@ -523,15 +638,15 @@ fn navigation_rail(
         .role(AccessibilityRole::Navigation)
         .label("Main navigation")
         .flex_col()
-        .w(move || px(if collapsed.get() { 64.0 } else { 240.0 }))
+        .w(move || px(if collapsed.get() { 64.0 } else { 220.0 }))
         .flex_shrink_0()
         .min_h(px(0.0))
         .px_3()
-        .py_4()
+        .py_3()
         .gap_2()
         .border_r_1()
         .border_color(move || nsh_base::theme().sidebar_border)
-        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x1b2533))
+        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x171d28))
         .text_color(move || nsh_base::theme().sidebar_foreground)
         .child(
             view()
@@ -539,7 +654,40 @@ fn navigation_rail(
                 .gap_1()
                 .px_2()
                 .pb_4()
-                .child(text("Jira Desk").font_weight(FontWeight::BOLD))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(dynamic(move || {
+                            if collapsed.get() {
+                                view().into_element()
+                            } else {
+                                text("Jira Desk")
+                                    .font_weight(FontWeight::BOLD)
+                                    .into_element()
+                            }
+                        }))
+                        .child(dynamic(move || {
+                            let (label, icon) = if collapsed.get() {
+                                ("Show navigation", ShellIcon::SidebarCollapsed)
+                            } else {
+                                ("Hide navigation", ShellIcon::SidebarExpanded)
+                            };
+                            button()
+                                .test_id("toggle-sidebar")
+                                .accessibility_label(label)
+                                .w(px(24.0))
+                                .h(px(24.0))
+                                .rounded_md()
+                                .items_center()
+                                .justify_center()
+                                .text_color(move || nsh_base::theme().secondary_foreground)
+                                .child(shell_icon(icon))
+                                .on_press(move |_: &()| collapsed.update(|value| *value = !*value))
+                                .into_element()
+                        })),
+                )
                 .child(
                     text(move || {
                         if collapsed.get() {
@@ -551,20 +699,53 @@ fn navigation_rail(
                     .text_size(px(12.0))
                     .text_color(move || nsh_base::theme().secondary_foreground),
                 )
+                .child(view().h(px(10.0)))
                 .child(
-                    text(move || {
-                        if collapsed.get() {
-                            String::new()
-                        } else {
-                            context
-                                .authenticated_user
-                                .get()
-                                .map(|u| u.display_name)
-                                .unwrap_or_else(|| "Local preview".to_owned())
-                        }
-                    })
-                    .text_size(px(12.0))
-                    .text_color(move || nsh_base::theme().secondary_foreground),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            view()
+                                .w(px(32.0))
+                                .h(px(32.0))
+                                .rounded_full()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .bg(AdaptiveColor::rgb(0x2d76c7, 0x1769d2))
+                                .text_color(rgb(0xffffff))
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::BOLD)
+                                .child(text(move || {
+                                    context
+                                        .authenticated_user
+                                        .get()
+                                        .map(|user| {
+                                            user.display_name
+                                                .split_whitespace()
+                                                .filter_map(|part| part.chars().next())
+                                                .take(2)
+                                                .collect::<String>()
+                                                .to_ascii_uppercase()
+                                        })
+                                        .unwrap_or_else(|| "LP".to_owned())
+                                })),
+                        )
+                        .child(
+                            text(move || {
+                                if collapsed.get() {
+                                    String::new()
+                                } else {
+                                    context
+                                        .authenticated_user
+                                        .get()
+                                        .map(|user| user.display_name)
+                                        .unwrap_or_else(|| "Local preview".to_owned())
+                                }
+                            })
+                            .text_size(px(13.0)),
+                        ),
                 ),
         )
         .child(nav_item(
