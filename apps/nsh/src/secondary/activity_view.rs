@@ -35,6 +35,25 @@ fn toggle_status_filter(
     IssueStatusFilter::from_values(selected)
 }
 
+fn activity_action_button(
+    label: &'static str,
+    id: &'static str,
+    action: impl Fn() + 'static,
+) -> AnyElement {
+    button()
+        .test_id(id)
+        .child(text(label))
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(move || nsh_base::theme().border)
+        .bg(move || nsh_base::theme().background)
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+        .on_press(move |_: &()| action())
+        .into_element()
+}
+
 /// Activity feed with issue grouping, unread filtering, text/status filtering, and read actions.
 pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
     let query = signal(String::new());
@@ -42,7 +61,7 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
     let status_filter = signal(IssueStatusFilter::All);
     let expanded = signal(HashSet::<IssueId>::new());
     let selected_issue = signal(None::<IssueId>);
-    let list_width = signal(570.0_f32);
+    let list_width = signal(410.0_f32);
 
     view()
         .test_id("updates-screen")
@@ -65,35 +84,113 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                         .gap_3()
                         .child(
                             text("Activity")
-                                .text_size(px(20.0))
-                                .font_weight(FontWeight(600)),
+                                .text_size(px(22.0))
+                                .font_weight(FontWeight(700)),
                         )
-                        .child(action_button("Mark all read", "updates-mark-all-read", {
-                            let actions = context.actions.get();
-                            move || (actions.mark_all_read)()
-                        })),
+                        .child(activity_action_button(
+                            "Mark all read",
+                            "updates-mark-all-read",
+                            {
+                                let actions = context.actions.get();
+                                move || (actions.mark_all_read)()
+                            },
+                        )),
+                ),
+        )
+        .child(dynamic(move || {
+            if crate::layout::compact(context.window_width.get()) {
+                if let Some(issue_id) = selected_issue.get() {
+                    mobile_reading_pane(
+                        activity_reader(context, selected_issue, Some(issue_id)),
+                        selected_issue,
+                    )
+                } else {
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(activity_toolbar(
+                            context,
+                            query,
+                            update_filter,
+                            status_filter,
+                        ))
+                        .child(activity_list(
+                            context,
+                            query,
+                            update_filter,
+                            status_filter,
+                            selected_issue,
+                            expanded,
+                            list_width,
+                            true,
+                        ))
+                        .into_element()
+                }
+            } else {
+                let list = view()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(activity_toolbar(
+                        context,
+                        query,
+                        update_filter,
+                        status_filter,
+                    ))
+                    .child(activity_list(
+                        context,
+                        query,
+                        update_filter,
+                        status_filter,
+                        selected_issue,
+                        expanded,
+                        list_width,
+                        false,
+                    ));
+                crate::layout::split_panes_body(
+                    list,
+                    activity_reader(context, selected_issue, None),
+                    list_width,
+                    context.window_width,
+                    "updates-reading-divider",
                 )
-                .child(text("Local changes detected in your Jira issues").text_size(px(13.0))),
+            }
+            .into_element()
+        }))
+        .into_element()
+}
+
+fn activity_toolbar(
+    context: WorkspaceContext,
+    query: Signal<String>,
+    update_filter: Signal<UpdateFilter>,
+    status_filter: Signal<IssueStatusFilter>,
+) -> AnyElement {
+    view()
+        .test_id("updates-toolbar")
+        .role(AccessibilityRole::Group)
+        .label("Activity search and filters")
+        .flex_col()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .child(
+            input()
+                .test_id("updates-search")
+                .label("Search issues or activity")
+                .placeholder("Search key, summary, or activity")
+                .value(move || query.get())
+                .on_change(move |value: &str| query.set(value.to_owned()))
+                .flex_1()
+                .min_w(px(0.0)),
         )
         .child(
             view()
-                .test_id("updates-toolbar")
                 .flex_row()
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .px_5()
-                .py_2()
-                .child(
-                    input()
-                        .test_id("updates-search")
-                        .label("Search issues or activity")
-                        .placeholder("Search key, summary, or activity")
-                        .value(move || query.get())
-                        .on_change(move |value: &str| query.set(value.to_owned()))
-                        .flex_1()
-                        .min_w(px(220.0)),
-                )
                 .child({
                     let filter = update_filter;
                     let events = context.cached;
@@ -101,6 +198,11 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                     button()
                         .test_id("updates-filter-unread")
                         .selected(move || filter.get() == UpdateFilter::Unread)
+                        .selected_style(|style| {
+                            style
+                                .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
+                                .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
+                        })
                         .child(text(move || {
                             let cached = events.get();
                             let groups = crate::presentation::update_groups_for_events(
@@ -110,12 +212,18 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                             );
                             format!("Unread · {}", unread_event_count(&groups))
                         }))
+                        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                         .on_press(move |_: &()| filter.set(UpdateFilter::Unread))
                 })
-                .child(
+                .child({
                     button()
                         .test_id("updates-filter-all")
                         .selected(move || update_filter.get() == UpdateFilter::All)
+                        .selected_style(|style| {
+                            style
+                                .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
+                                .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
+                        })
                         .child(text(move || {
                             let cached = context.cached.get();
                             let groups = crate::presentation::update_groups_for_events(
@@ -125,8 +233,16 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                             );
                             format!("All · {}", groups.len())
                         }))
-                        .on_press(move |_: &()| update_filter.set(UpdateFilter::All)),
-                )
+                        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+                        .on_press(move |_: &()| update_filter.set(UpdateFilter::All))
+                }),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
                 .children(
                     [
                         ("All statuses", "updates-status-all", IssueStatusFilter::All),
@@ -148,11 +264,23 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                         let status_filter_for_click = status_filter;
                         button()
                             .test_id(id)
+                            .accessibility_label(format!("Filter activity status: {label}"))
                             .selected(move || {
                                 filter.is_all() && status_filter.get().is_all()
                                     || status_filter.get().values().contains(&filter)
                             })
-                            .child(text(label))
+                            .selected_style(|style| {
+                                style
+                                    .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
+                                    .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
+                            })
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(move || nsh_base::theme().border)
+                            .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+                            .child(text(label).text_size(px(12.0)))
                             .on_press(move |_: &()| {
                                 status_filter_for_click.update(|selected| {
                                     *selected = toggle_status_filter(*selected, filter)
@@ -162,6 +290,28 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                     }),
                 ),
         )
+        .into_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn activity_list(
+    context: WorkspaceContext,
+    query: Signal<String>,
+    update_filter: Signal<UpdateFilter>,
+    status_filter: Signal<IssueStatusFilter>,
+    selected_issue: Signal<Option<IssueId>>,
+    expanded: Signal<HashSet<IssueId>>,
+    list_width: Signal<f32>,
+    compact: bool,
+) -> AnyElement {
+    view()
+        .test_id("update-list")
+        .role(AccessibilityRole::List)
+        .label("Local Jira activity")
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .min_w(px(0.0))
         .child(dynamic(move || {
             let cached = context.cached.get();
             let users = context.users.get();
@@ -177,7 +327,6 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                 &query.get(),
                 status_filter.get(),
             );
-            let actions = context.actions.get();
             let selected = selected_issue.get();
             let rows = visible
                 .iter()
@@ -193,64 +342,85 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                         selected_issue,
                         selected.as_ref() == Some(&group.issue_id),
                         expanded,
-                        actions.clone(),
+                        context.actions.get(),
                     )
                     .into_element()
                 })
                 .collect::<Vec<_>>();
-            let list = view()
-                .test_id("update-list")
-                .role(AccessibilityRole::List)
-                .label("Local Jira activity")
+            view()
                 .flex_col()
                 .flex_1()
                 .min_h(px(0.0))
-                .min_w(px(0.0))
                 .child(
-                    text(format!(
-                        "{} tickets · {} unread events",
-                        visible.len(),
-                        unread_event_count(&groups)
-                    ))
-                    .text_size(px(12.0)),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .child(
+                            text(format!(
+                                "{} tickets · {} unread events",
+                                visible.len(),
+                                unread_event_count(&groups)
+                            ))
+                            .text_size(px(12.0))
+                            .text_color(move || nsh_base::theme().muted_foreground),
+                        )
+                        .child(if compact {
+                            view().into_element()
+                        } else {
+                            crate::layout::split_pane_controls(list_width, context.window_width)
+                                .into_element()
+                        }),
                 )
-                .child(
+                .child(if visible.is_empty() {
+                    view()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            text(if groups.is_empty() {
+                                "No cached activity"
+                            } else {
+                                "No matching activity"
+                            })
+                            .text_color(move || nsh_base::theme().muted_foreground),
+                        )
+                        .into_element()
+                } else {
                     scroll()
                         .flex_1()
                         .min_h(px(0.0))
-                        .child(view().flex_col().children(rows)),
-                )
-                .into_element();
-            let pane = selected
-                .as_ref()
-                .map(|issue_id| {
-                    update_reading_pane(
-                        issue_id,
-                        &cached.issues,
-                        &groups,
-                        selected_issue,
-                        actions.clone(),
-                    )
+                        .child(view().flex_col().children(rows))
+                        .into_element()
                 })
-                .unwrap_or_else(empty_reading_pane);
-            if crate::layout::compact(context.window_width.get()) {
-                if selected.is_some() {
-                    mobile_reading_pane(pane, selected_issue)
-                } else {
-                    list
-                }
-            } else {
-                crate::layout::split_panes(
-                    list,
-                    pane,
-                    list_width,
-                    context.window_width,
-                    "updates-reading-divider",
-                )
-            }
-            .into_element()
+                .into_element()
         }))
         .into_element()
+}
+
+fn activity_reader(
+    context: WorkspaceContext,
+    selected_issue: Signal<Option<IssueId>>,
+    initial_issue_id: Option<IssueId>,
+) -> AnyElement {
+    dynamic(move || {
+        let selected = initial_issue_id.clone().or_else(|| selected_issue.get());
+        let cached = context.cached.get();
+        let groups = crate::presentation::update_groups_for_events(
+            &cached.events,
+            &cached.issues,
+            &context.users.get(),
+        );
+        selected
+            .as_ref()
+            .map_or_else(empty_reading_pane, |issue_id| {
+                update_reading_pane(issue_id, &cached.issues, &groups, context.actions.get())
+            })
+    })
 }
 
 fn activity_row(
@@ -300,103 +470,128 @@ fn activity_row(
         .role(AccessibilityRole::Group)
         .label(format!("{}: {}", group.issue_key, issue_summary))
         .test_id("update-group")
-        .flex_col()
-        .gap_1()
+        .flex_row()
+        .gap_2()
         .px_2()
         .py_2()
         .border_b_1()
         .border_color(move || nsh_base::theme().border)
         .bg(move || {
             if is_selected {
-                nsh_base::theme().accent
+                AdaptiveColor::rgb(0xEAF3FC, 0x1D2D3E)
             } else {
                 nsh_base::theme().background
             }
         })
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    button()
-                        .test_id("update-select-issue")
-                        .selected(move || selected.get().as_ref() == Some(&selected_id))
-                        .flex_1()
-                        .items_start()
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(text(issue_key).font_weight(FontWeight(600)))
-                                .child(
-                                    text(issue_type)
-                                        .text_size(px(12.0))
-                                        .text_color(move || nsh_base::theme().muted_foreground),
-                                )
-                                .child(if unread {
-                                    text(format!("{unread_count} unread"))
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight(600))
-                                        .text_color(move || nsh_base::theme().primary)
-                                        .into_element()
-                                } else {
-                                    text("Read")
-                                        .text_size(px(11.0))
-                                        .text_color(move || nsh_base::theme().muted_foreground)
-                                        .into_element()
-                                }),
-                        )
-                        .child(text(summary).font_weight(FontWeight(600)))
-                        .on_press(move |_: &()| selected.set(Some(select_issue_id.clone()))),
-                )
-                .child(
-                    text(latest_at)
-                        .text_size(px(12.0))
-                        .text_color(move || nsh_base::theme().muted_foreground),
-                ),
-        )
-        .child(text(activity_value).text_size(px(13.0)).pl_1())
+        .child(view().w(px(3.0)).rounded(px(2.0)).bg(move || {
+            if is_selected || unread {
+                AdaptiveColor::rgb(0x2673B8, 0x67B2F1)
+            } else {
+                nsh_base::theme().background
+            }
+        }))
         .child(
             view()
                 .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
                 .gap_1()
-                .children(extra_events.into_iter().map(|event| {
-                    let copy = match event {
-                        crate::presentation::CompactedUpdateRow::Event(event) => {
-                            format!("{} · {}", event.occurred_at, event.change)
-                        }
-                        crate::presentation::CompactedUpdateRow::GenericSummary {
-                            count,
-                            occurred_at,
-                        } => {
-                            format!(
-                                "{occurred_at} · {}",
-                                crate::presentation::generic_summary_label(count)
-                            )
-                        }
-                    };
-                    text(copy)
-                        .text_size(px(12.0))
-                        .text_color(move || nsh_base::theme().muted_foreground)
-                        .into_element()
-                })),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .child(if unread {
-                    let actions = actions.clone();
-                    action_button("Mark read", "update-mark-read", move || {
-                        (actions.mark_read)(event_ids.clone(), true)
-                    })
-                } else {
-                    text("").into_element()
-                })
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            button()
+                                .test_id("update-select-issue")
+                                .accessibility_label(format!(
+                                    "Select activity {issue_key}: {summary}"
+                                ))
+                                .selected(move || selected.get().as_ref() == Some(&selected_id))
+                                .flex_1()
+                                .flex_col()
+                                .items_start()
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            text(issue_key.clone())
+                                                .font_weight(FontWeight(700))
+                                                .text_color(move || {
+                                                    AdaptiveColor::rgb(0x155A9C, 0x9DCEFA)
+                                                }),
+                                        )
+                                        .child(
+                                            text(issue_type).text_size(px(12.0)).text_color(
+                                                move || nsh_base::theme().muted_foreground,
+                                            ),
+                                        )
+                                        .child(if unread {
+                                            text(format!("{} unread", unread_count))
+                                                .text_size(px(11.0))
+                                                .font_weight(FontWeight(600))
+                                                .px_2()
+                                                .py_1()
+                                                .rounded(px(8.0))
+                                                .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
+                                                .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
+                                                .into_element()
+                                        } else {
+                                            text("Read")
+                                                .text_size(px(11.0))
+                                                .text_color(move || {
+                                                    nsh_base::theme().muted_foreground
+                                                })
+                                                .into_element()
+                                        }),
+                                )
+                                .child(text(summary.clone()).font_weight(FontWeight(600)))
+                                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+                                .on_press(move |_: &()| {
+                                    selected.set(Some(select_issue_id.clone()))
+                                }),
+                        )
+                        .child(if unread {
+                            let actions = actions.clone();
+                            activity_action_button("Mark read", "update-mark-read", move || {
+                                (actions.mark_read)(event_ids.clone(), true)
+                            })
+                        } else {
+                            text("").into_element()
+                        }),
+                )
+                .child(
+                    text(latest_at)
+                        .text_size(px(11.0))
+                        .text_color(move || nsh_base::theme().muted_foreground),
+                )
+                .child(text(activity_value).text_size(px(12.0)))
+                .child(
+                    view()
+                        .flex_col()
+                        .gap_1()
+                        .children(extra_events.into_iter().map(|event| {
+                            let copy = match event {
+                                crate::presentation::CompactedUpdateRow::Event(event) => {
+                                    format!("{} · {}", event.occurred_at, event.change)
+                                }
+                                crate::presentation::CompactedUpdateRow::GenericSummary {
+                                    count,
+                                    occurred_at,
+                                } => format!(
+                                    "{occurred_at} · {}",
+                                    crate::presentation::generic_summary_label(count)
+                                ),
+                            };
+                            text(copy)
+                                .text_size(px(12.0))
+                                .text_color(move || nsh_base::theme().muted_foreground)
+                                .into_element()
+                        })),
+                )
                 .child(if event_count > 1 {
                     let id = group.issue_id.clone();
                     let label = if expanded_now {
@@ -421,7 +616,6 @@ fn update_reading_pane(
     issue_id: &IssueId,
     issues: &[Issue],
     groups: &[UpdateGroupViewModel],
-    _selected_issue: Signal<Option<IssueId>>,
     actions: crate::workspace::WorkspaceActions,
 ) -> AnyElement {
     let issue = issues.iter().find(|issue| &issue.id == issue_id);
@@ -439,17 +633,21 @@ fn update_reading_pane(
         .map(|text| text.chars().take(1_200).collect::<String>())
         .filter(|text| !text.trim().is_empty())
         .unwrap_or_else(|| "No cached description is available.".to_owned());
-    let timeline = group
+    let timeline_events = group
         .map(|group| {
             group
                 .events
                 .iter()
                 .map(|event| {
                     view()
+                        .test_id("update-timeline-event")
+                        .role(AccessibilityRole::Group)
+                        .label(format!("{}: {}", event.occurred_at, event.change))
                         .flex_col()
                         .gap_1()
-                        .py_2()
-                        .border_b_1()
+                        .p_3()
+                        .rounded_md()
+                        .border_1()
                         .border_color(move || nsh_base::theme().border)
                         .child(
                             text(event.occurred_at.clone())
@@ -462,6 +660,13 @@ fn update_reading_pane(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let timeline = view()
+        .test_id("update-timeline")
+        .role(AccessibilityRole::List)
+        .label("Update timeline")
+        .flex_col()
+        .gap_2()
+        .children(timeline_events);
     let issue_id_for_open = issue_id.clone();
     let open_issue = actions.open_issue.clone();
     let id_for_read = group.map(update_group_event_ids).unwrap_or_default();
@@ -499,12 +704,7 @@ fn update_reading_pane(
                         .text_size(px(13.0))
                         .text_color(move || nsh_base::theme().muted_foreground)
                         .flex_1(),
-                )
-                .child(action_button(
-                    "Open in Issues",
-                    "update-open-in-issues",
-                    move || (open_issue)(issue_id_for_open.clone()),
-                )),
+                ),
         )
         .child(
             text(summary)
@@ -528,28 +728,35 @@ fn update_reading_pane(
         )
         .child(
             view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(activity_action_button(
+                    "Open in Issues",
+                    "update-open-in-issues",
+                    move || (open_issue)(issue_id_for_open.clone()),
+                ))
+                .child(if group.is_some_and(|group| group.unread) {
+                    let actions = actions.clone();
+                    activity_action_button(
+                        "Mark activity read",
+                        "update-pane-mark-read",
+                        move || (actions.mark_read)(id_for_read.clone(), true),
+                    )
+                } else {
+                    view().into_element()
+                }),
+        )
+        .child(text("Update timeline").font_weight(FontWeight(600)))
+        .child(timeline)
+        .child(
+            view()
                 .flex_col()
                 .gap_2()
                 .child(text("Description").font_weight(FontWeight(600)))
-                .child(
-                    text(description)
-                        .text_size(px(13.0))
-                        .p_3()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(move || nsh_base::theme().border),
-                ),
+                .child(text(description).text_size(px(13.0))),
         )
-        .child(text("Update timeline").font_weight(FontWeight(600)))
-        .children(timeline)
-        .child(if group.is_some_and(|group| group.unread) {
-            let actions = actions.clone();
-            action_button("Mark activity read", "update-pane-mark-read", move || {
-                (actions.mark_read)(id_for_read.clone(), true)
-            })
-        } else {
-            text("").into_element()
-        })
         .into_element()
 }
 
@@ -560,9 +767,11 @@ fn empty_reading_pane() -> AnyElement {
         .label("Select an activity to read its local issue details")
         .flex_col()
         .flex_1()
-        .justify_center()
-        .items_center()
+        .justify_start()
+        .items_start()
         .gap_2()
+        .px_5()
+        .py_5()
         .child(text("Choose an update").font_weight(FontWeight(600)))
         .child(
             text("Select a ticket to read its cached details and change history.")
@@ -577,7 +786,7 @@ fn mobile_reading_pane(pane: AnyElement, selected: Signal<Option<IssueId>>) -> A
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
-        .child(action_button(
+        .child(activity_action_button(
             "Back to activity",
             "update-reading-back",
             move || selected.set(None),
