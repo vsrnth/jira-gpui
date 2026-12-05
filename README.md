@@ -127,7 +127,8 @@ cargo clippy --workspace --lib --bins --locked -- -D warnings
 cargo run -p jira-nsh
 ```
 
-For development-only GPUI-native fixture screenshots, see [the UI automation capture lab](docs/ui-automation.md).
+For local, fixture-based Native Shell UI validation, see
+[UI automation guide](docs/ui-automation.md).
 
 For the Linux AppImage and macOS DMG workflows and current validation
 boundaries, see [release and validation](docs/release.md),
@@ -135,7 +136,3 @@ boundaries, see [release and validation](docs/release.md),
 [macOS packaging](packaging/macos/README.md). For system boundaries and data
 flow, see [architecture](docs/architecture.md). The current roadmap is in
 [the implementation plan](docs/implementation-plan.md).
-
-Run the validation commands in [release and validation](docs/release.md)
-against the current tree; test totals and smoke-artifact versions are expected
-to change as the project evolves.

@@ -18,8 +18,6 @@ mod local_data;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod presentation;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-mod responsive;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod sample_data;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod secondary;

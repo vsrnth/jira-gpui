@@ -48,7 +48,7 @@ pub fn sample_issues() -> Vec<Issue> {
             labels: &["linux", "release"],
             updated_at: datetime!(2026-08-16 09:18 UTC),
             due_date: Some(date!(2026 - 08 - 25)),
-            description: "Produce a repeatable AppImage build with the runtime libraries required by GPUI's Wayland backend.",
+            description: "Produce a repeatable AppImage build with the runtime libraries required by Native Shell's Wayland backend.",
             parent: Some(("DESK-150", "Read-only Jira desktop MVP")),
         }),
         issue(IssueSpec {

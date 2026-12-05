@@ -1,6 +1,5 @@
 [workspace]
 members = [
-    "apps/gpui",
     "apps/nsh",
     "crates/application",
     "crates/desktop-notifications",
@@ -14,7 +13,6 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-# GPUI's compatible Zed revision uses std::hint::cold_path (stable in 1.95).
 rust-version = "1.95"
 license = "Apache-2.0"
 publish = false
@@ -25,7 +23,6 @@ async-trait = "0.1.89"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 futures-channel = "0.3.31"
 futures-lite = "2.6.1"
-gpui-kit = "0.7.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 keyring = { version = "4.1.6", default-features = false, features = ["v1", "zbus-secret-service-keyring-store"] }
 notify-rust = { version = "4.18.0", default-features = false, features = ["z", "preview-macos-un"] }
@@ -55,8 +52,3 @@ unwrap_used = "deny"
 codegen-units = 16
 debug = "limited"
 split-debuginfo = "unpacked"
-
-[profile.dev.package]
-gpui-pre = { opt-level = 3 }
-gpui-pre-platform = { opt-level = 3 }
-taffy = { opt-level = 3 }
