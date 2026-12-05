@@ -14,7 +14,7 @@ ui-lab = []
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["jpeg", "gif", "webp"] }
 nsh-core.workspace = true
 nsh-base.workspace = true
 nsh-engine = { version = "=0.6.1", default-features = false, optional = true }

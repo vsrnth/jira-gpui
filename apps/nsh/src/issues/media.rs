@@ -277,4 +277,49 @@ mod tests {
         assert!(safe_image_pixels("image/png", &vec![0; MAX_IMAGE_BYTES + 1]).is_none());
         assert!(safe_image_pixels("text/plain", b"not an image").is_none());
     }
+
+    #[test]
+    fn bounded_decoder_accepts_every_policy_supported_image_format() {
+        use image::ImageEncoder;
+
+        let rgba = vec![0x22, 0x88, 0xcc, 0xff].repeat(4);
+        let rgb = vec![0x22, 0x88, 0xcc].repeat(4);
+        let cases = [
+            ("image/png", {
+                let mut bytes = Vec::new();
+                image::codecs::png::PngEncoder::new(&mut bytes)
+                    .write_image(&rgba, 2, 2, image::ExtendedColorType::Rgba8)
+                    .expect("encode PNG fixture");
+                bytes
+            }),
+            ("image/jpeg", {
+                let mut bytes = Vec::new();
+                image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+                    .encode(&rgb, 2, 2, image::ExtendedColorType::Rgb8)
+                    .expect("encode JPEG fixture");
+                bytes
+            }),
+            ("image/gif", {
+                let mut bytes = Vec::new();
+                image::codecs::gif::GifEncoder::new(&mut bytes)
+                    .encode(&rgba, 2, 2, image::ExtendedColorType::Rgba8)
+                    .expect("encode GIF fixture");
+                bytes
+            }),
+            ("image/webp", {
+                let mut bytes = Vec::new();
+                image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+                    .encode(&rgba, 2, 2, image::ExtendedColorType::Rgba8)
+                    .expect("encode WebP fixture");
+                bytes
+            }),
+        ];
+
+        for (mime, bytes) in cases {
+            let (width, height, pixels) = safe_image_pixels(mime, &bytes)
+                .unwrap_or_else(|| panic!("bounded decode rejected {mime}"));
+            assert_eq!((width, height), (2, 2), "{mime}");
+            assert_eq!(pixels.len(), 2 * 2 * 4, "{mime}");
+        }
+    }
 }
