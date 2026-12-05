@@ -635,6 +635,11 @@ fn load_workspace_fixture(context: WorkspaceContext) {
         events: events.clone(),
     });
     context.cached.set(CachedWorkspace { issues, events });
+    // These are the real sample account IDs that own every in-progress sample
+    // issue, so the configured-team count matches the fixture rows.
+    context
+        .team_members
+        .set(vec!["amina".to_owned(), "marco".to_owned()]);
     context.configured.set(true);
     context
         .status
@@ -791,11 +796,21 @@ fn make_actions(
     let search_context = context;
     let search_users = Rc::new(move |query: String| search_users(search_context, owner, query));
     let read_context = context;
-    let mark_all_read = Rc::new(move || update_read_state(read_context, owner, None, true));
+    let mark_all_read: Rc<dyn Fn()> = if inert {
+        Rc::new(move || mark_fixture_read_state(read_context, None, true))
+    } else {
+        Rc::new(move || update_read_state(read_context, owner, None, true))
+    };
     let read_context = context;
-    let mark_read = Rc::new(move |ids: Vec<EventId>, read: bool| {
-        update_read_state(read_context, owner, Some(ids), read)
-    });
+    let mark_read: Rc<dyn Fn(Vec<EventId>, bool)> = if inert {
+        Rc::new(move |ids: Vec<EventId>, read: bool| {
+            mark_fixture_read_state(read_context, Some(ids), read)
+        })
+    } else {
+        Rc::new(move |ids: Vec<EventId>, read: bool| {
+            update_read_state(read_context, owner, Some(ids), read)
+        })
+    };
     let notification_context = context;
     let test_notification = Rc::new(move || test_notification(notification_context, owner));
     let forget_context = context;
@@ -842,13 +857,31 @@ fn make_actions(
         actions.save_scope = Rc::new(|_| {});
         actions.save_team = Rc::new(|_| {});
         actions.search_users = Rc::new(|_| {});
-        actions.mark_all_read = Rc::new(|| {});
-        actions.mark_read = Rc::new(|_, _| {});
+        // Fixture read actions update only the in-memory cached feed above.
         actions.test_notification = Rc::new(|| {});
         actions.forget_saved_login = Rc::new(|| {});
         actions.logout = Rc::new(|| {});
     }
     actions
+}
+
+/// Apply read-state changes to the isolated UI fixture without opening a live
+/// workspace or writing preferences, cache data, or Jira state.
+fn mark_fixture_read_state(context: WorkspaceContext, ids: Option<Vec<EventId>>, read: bool) {
+    let mut cached = context.cached.get();
+    for event in &mut cached.events {
+        let selected = ids
+            .as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| id == &event.id));
+        if selected {
+            if read {
+                event.mark_read();
+            } else {
+                event.mark_unread();
+            }
+        }
+    }
+    context.cached.set(cached);
 }
 
 fn refresh_workspace(context: WorkspaceContext, owner: Owner, team: bool, automatic: bool) {
@@ -1391,6 +1424,32 @@ mod ui_automation_tests {
             .expect("activity navigation works");
         app.wait_for("id:updates-screen")
             .expect("activity screen is visible");
+        app.wait_for("id:updates-filter-unread")
+            .expect("Activity unread count is visible");
+        assert!(
+            app.screen().texts().contains(&"Unread · 3"),
+            "fixture starts with three unread events"
+        );
+        app.press("id:update-list >> id:update-select-issue >> nth=0")
+            .expect("selecting an activity opens its cached issue reader");
+        app.wait_for("id:update-reading-pane")
+            .expect("selected activity reader is visible");
+        app.press("id:update-pane-mark-read")
+            .expect("selected activity can be marked read locally");
+        app.press("id:update-reading-back")
+            .expect("Back restores the Activity list");
+        app.wait_for("id:update-list")
+            .expect("Activity list is restored after reading");
+        assert!(
+            app.screen().texts().contains(&"Unread · 2"),
+            "marking one selected event read changes the unread count from three to two"
+        );
+        app.press("id:updates-mark-all-read")
+            .expect("all fixture events can be marked read locally");
+        assert!(
+            app.screen().texts().contains(&"Unread · 0"),
+            "mark all read changes the unread count from two to zero"
+        );
         app.press("id:nav-settings")
             .expect("settings navigation works");
         app.wait_for("id:settings-screen")

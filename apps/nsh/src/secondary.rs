@@ -626,6 +626,37 @@ mod tests {
                     .matches("label:In-progress team tickets")
                     .unwrap()
             );
+
+            let initial_ticket_order = app
+                .screen()
+                .texts()
+                .into_iter()
+                .filter(|text| matches!(*text, "DESK-171" | "DESK-184"))
+                .take(2)
+                .collect::<Vec<_>>();
+            assert_eq!(initial_ticket_order, ["DESK-171", "DESK-184"]);
+            assert!(
+                app.screen()
+                    .matches("id:team-issue-detail >> text:Read-only Jira desktop MVP")
+                    .unwrap()
+            );
+
+            app.press("id:team-ticket-table >> id:sort:age")
+                .expect("the default age sort can switch to ascending");
+            let ascending_ticket_order = app
+                .screen()
+                .texts()
+                .into_iter()
+                .filter(|text| matches!(*text, "DESK-171" | "DESK-184"))
+                .take(2)
+                .collect::<Vec<_>>();
+            assert_eq!(ascending_ticket_order, ["DESK-184", "DESK-171"]);
+            assert!(
+                app.screen()
+                    .matches("id:team-issue-detail >> text:Read-only Jira desktop MVP")
+                    .unwrap()
+            );
+
             app.press("id:team-open-in-issues")
                 .expect("explicit Issues action is reachable");
 

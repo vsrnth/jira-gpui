@@ -193,6 +193,144 @@ final class JiraDeskUITests: XCTestCase {
         attachWindowScreenshot(named: "nsh-compact-workspace-navigation", window: window)
     }
 
+    func testNshActivityTeamFixture() throws {
+        try launchNshFixture(scenario: "workspace")
+        let window = try require(app.windows.firstMatch, "Activity and Team fixture window")
+        let activity = try require(app.buttons["nav-updates"], "Activity navigation")
+        let team = try require(app.buttons["nav-team"], "Team navigation")
+
+        activity.click()
+        XCTAssertTrue(activity.isSelected)
+        let toolbar = try require(app.groups["updates-toolbar"], "Activity filters and search")
+        assertBounded(toolbar, inside: window, name: "Activity toolbar")
+        let searchNode = try require(toolbar.descendants(matching: .any)["updates-search"], "Activity search")
+        let searchField = searchNode.elementType == .textField
+            ? searchNode
+            : try require(searchNode.descendants(matching: .textField).firstMatch, "Activity search input")
+        searchField.click()
+        searchField.typeText("DESK-184")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "DESK-184")).firstMatch.exists,
+                      "Activity search should retain matching cached events")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "DESK-176")).firstMatch.exists,
+                       "Activity search should exclude non-matching cached events")
+        searchField.click()
+        searchField.typeKey("a", modifierFlags: .command)
+        searchField.typeKey(.delete, modifierFlags: [])
+        let unread = try require(app.buttons["updates-filter-unread"], "Unread activity filter")
+        let all = try require(app.buttons["updates-filter-all"], "All activity filter")
+        XCTAssertTrue(unread.isSelected, "Unread is the initial Activity filter")
+        all.click()
+        XCTAssertTrue(all.isSelected)
+        let inProgress = try require(app.buttons["updates-status-in-progress"], "In progress status filter")
+        inProgress.click()
+        XCTAssertTrue(inProgress.isSelected, "Activity should expose selected status filters")
+        let allStatuses = try require(app.buttons["updates-status-all"], "All statuses filter")
+        allStatuses.click()
+        XCTAssertTrue(allStatuses.isSelected, "All statuses should restore activity across status categories")
+        unread.click()
+        XCTAssertTrue(unread.isSelected)
+
+        let activityRow = try require(
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "DESK-184")).firstMatch,
+            "DESK-184 activity group"
+        )
+        assertBounded(activityRow, inside: window, name: "DESK-184 activity group")
+        activityRow.click()
+        let reader = try require(app.groups["update-reading-pane"], "selected Activity issue reader")
+        assertBounded(reader, inside: window, name: "Activity reader")
+        XCTAssertGreaterThan(reader.descendants(matching: .staticText).count, 2,
+                             "selected issue and event timeline should expose readable history")
+        XCTAssertTrue(reader.staticTexts["DESK-184"].exists || reader.label.contains("DESK-184"),
+                      "reader should identify the selected issue")
+        let timeline = try require(reader.descendants(matching: .any)["update-timeline"], "selected issue event timeline")
+        assertBounded(timeline, inside: window, name: "Activity event timeline")
+        XCTAssertGreaterThan(timeline.descendants(matching: .staticText).count, 0,
+                             "timeline should expose at least one cached event")
+        attachWindowScreenshot(named: "activity-desktop", window: window)
+        let markRead = try require(app.buttons["update-pane-mark-read"], "Mark selected activity read")
+        markRead.click()
+        XCTAssertTrue(waitForLabel(of: unread, containing: "2"),
+                      "marking the selected issue read should decrement the unread event count")
+        all.click()
+        let markAllRead = try require(app.buttons["updates-mark-all-read"], "Mark all activity read")
+        markAllRead.click()
+        XCTAssertTrue(unread.waitForExistence(timeout: 3))
+        XCTAssertTrue(unread.label.contains("0"), "the fixture feed should report zero unread events")
+        activityRow.click()
+        XCTAssertTrue(reader.waitForExistence(timeout: 3), "read activity remains available in All")
+
+        team.click()
+        XCTAssertTrue(team.isSelected)
+        let table = try require(app.descendants(matching: .any)["team-ticket-table"], "native Team tickets table")
+        assertBounded(table, inside: window, name: "Team tickets table")
+        let ageHeader = try require(app.buttons["sort:age"], "sortable Age column header")
+        let newestFirst = try require(app.staticTexts["DESK-184"], "DESK-184 team table row")
+        let oldestPosition = try require(app.staticTexts["DESK-171"], "DESK-171 team table row")
+        XCTAssertLessThan(oldestPosition.frame.minY, newestFirst.frame.minY,
+                          "default Age descending should place the older team ticket first")
+        ageHeader.click()
+        XCTAssertTrue(waitForY(of: newestFirst, lessThan: oldestPosition.frame.minY),
+                      "switching Age to ascending should reverse the native table row order")
+        let selectedTeamRow = try require(app.staticTexts["DESK-184"], "sorted DESK-184 team row")
+        assertBounded(selectedTeamRow, inside: window, name: "selected Team table row")
+        selectedTeamRow.click()
+        let detail = try require(app.groups["team-issue-detail"], "read-only Team issue detail")
+        assertBounded(detail, inside: window, name: "Team issue detail")
+        XCTAssertTrue(detail.staticTexts["DESK-184"].exists || detail.label.contains("DESK-184"),
+                      "selecting a different table row should update the Team detail")
+        XCTAssertTrue(app.buttons["team-open-in-issues"].exists, "Team detail should offer navigation to Issues")
+        attachWindowScreenshot(named: "team-desktop", window: window)
+        app.buttons["team-open-in-issues"].click()
+        XCTAssertTrue(waitForSelected(try require(app.buttons["nav-issues"], "Issues navigation"), timeout: 3),
+                      "Open in Issues should navigate to the selected issue workspace")
+    }
+
+    func testNshCompactActivityTeamFixture() throws {
+        try launchNshFixture(scenario: "workspace-compact")
+        let window = try require(app.windows.firstMatch, "compact Activity and Team fixture window")
+        XCTAssertLessThanOrEqual(window.frame.width, 800, "fixture must use a compact native window")
+        let activity = try require(app.buttons["nav-updates"], "compact Activity navigation")
+        let team = try require(app.buttons["nav-team"], "compact Team navigation")
+
+        activity.click()
+        XCTAssertTrue(activity.isSelected)
+        let toolbar = try require(app.groups["updates-toolbar"], "compact Activity filters and search")
+        assertBounded(toolbar, inside: window, name: "compact Activity toolbar")
+        let activityRow = try require(
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "DESK-184")).firstMatch,
+            "compact DESK-184 activity group"
+        )
+        activityRow.click()
+        XCTAssertTrue(try require(app.groups["update-reading-pane"], "compact Activity reader").waitForExistence(timeout: 3))
+        let activityBack = try require(app.buttons["update-reading-back"], "compact Activity Back")
+        assertBounded(activityBack, inside: window, name: "compact Activity Back")
+        XCTAssertFalse(app.descendants(matching: .any)["updates-reading-divider"].exists,
+                       "compact Activity should use a single pane")
+        attachWindowScreenshot(named: "activity-compact", window: window)
+        activityBack.click()
+        XCTAssertTrue(activityRow.waitForExistence(timeout: 3), "Back should restore the Activity list")
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 3), "Back should restore Activity filters")
+
+        team.click()
+        XCTAssertTrue(team.isSelected)
+        let teamList = try require(app.descendants(matching: .any)["team-compact-list"], "compact Team ticket list")
+        assertBounded(teamList, inside: window, name: "compact Team ticket list")
+        let ticket = try require(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "DESK-184")).firstMatch,
+            "compact DESK-184 team ticket"
+        )
+        assertBounded(ticket, inside: window, name: "compact Team ticket")
+        ticket.click()
+        let detail = try require(app.groups["team-issue-detail"], "compact read-only Team detail")
+        assertBounded(detail, inside: window, name: "compact Team detail")
+        XCTAssertTrue(detail.staticTexts["DESK-184"].exists || detail.label.contains("DESK-184"))
+        attachWindowScreenshot(named: "team-compact", window: window)
+        let teamBack = try require(app.buttons["team-detail-back"], "compact Team Back")
+        teamBack.click()
+        XCTAssertTrue(teamList.waitForExistence(timeout: 3), "Back should restore the compact Team ticket list")
+        XCTAssertTrue(ticket.waitForExistence(timeout: 3), "Back should retain the selected fixture row")
+    }
+
     private func launchNshFixture(scenario: String) throws {
         let productsDirectory = Bundle(for: JiraDeskUITests.self).bundleURL
             .deletingLastPathComponent()
@@ -244,6 +382,27 @@ final class JiraDeskUITests: XCTestCase {
         screenshot.name = name
         screenshot.lifetime = .keepAlways
         add(screenshot)
+    }
+
+    private func waitForY(of element: XCUIElement, lessThan threshold: CGFloat) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { object, _ in
+                guard let element = object as? XCUIElement else { return false }
+                return element.frame.minY < threshold
+            },
+            object: element
+        )
+        return XCTWaiter.wait(for: [expectation], timeout: 3) == .completed
+    }
+
+    private func waitForLabel(of element: XCUIElement, containing value: String) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { object, _ in
+                (object as? XCUIElement)?.label.contains(value) == true
+            },
+            object: element
+        )
+        return XCTWaiter.wait(for: [expectation], timeout: 3) == .completed
     }
 
     private func waitForWidth(of element: XCUIElement, greaterThan threshold: CGFloat) -> Bool {
