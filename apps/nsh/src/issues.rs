@@ -44,6 +44,28 @@ enum CommentPostState {
     },
 }
 
+fn failed_comment_recovery_refresh(
+    previous_detail: DetailState,
+    issue_id: IssueId,
+) -> (DetailState, CommentPostState) {
+    debug_assert_eq!(previous_detail.issue_id.as_ref(), Some(&issue_id));
+    let restored_detail = DetailState {
+        loading: false,
+        error: None,
+        ..previous_detail
+    };
+    (
+        restored_detail,
+        CommentPostState::Error {
+            issue_id,
+            message:
+                "Could not refresh the issue. Do not repeat the comment until its outcome is known."
+                    .to_owned(),
+            unknown: true,
+        },
+    )
+}
+
 /// The issue list and selected issue detail surface.
 pub fn issues_screen(context: WorkspaceContext) -> impl IntoElement {
     let query = signal(String::new());
@@ -797,8 +819,10 @@ fn detail_panel(
                         request_cancellation.set(Some(cancellation.clone()));
                         let generation = request_generation.get().wrapping_add(1);
                         request_generation.set(generation);
-                        detail.set(DetailState { issue_id: Some(target_id.clone()), detail: None, loading: true, error: None });
+                        let previous_detail = detail.get();
+                        detail.set(DetailState { loading: true, error: None, ..previous_detail.clone() });
                         let task_issue_id = target_id.clone();
+                        let task_previous_detail = previous_detail.clone();
                         let task_workspace = workspace.clone();
                         let task_cancellation = cancellation.clone();
                         owner.run(|| spawn(async move {
@@ -811,11 +835,11 @@ fn detail_panel(
                                     comment_state.set(CommentPostState::Idle);
                                     comment_message.set("Issue refreshed. Review comments before drafting another comment.".to_owned());
                                 }
-                                Err(_) => comment_state.set(CommentPostState::Error {
-                                    issue_id: task_issue_id,
-                                    message: "Could not refresh the issue. Do not repeat the comment until its outcome is known.".to_owned(),
-                                    unknown: true,
-                                }),
+                                Err(_) => {
+                                    let (restored_detail, locked_comment) = failed_comment_recovery_refresh(task_previous_detail, task_issue_id);
+                                    detail.set(restored_detail);
+                                    comment_state.set(locked_comment);
+                                }
                             }
                         }));
                     }).child(text("Refresh issue")));
@@ -855,6 +879,45 @@ fn detail_panel(
         };
         content.into_element()
     })))
+}
+
+#[cfg(all(test, feature = "ui-automation"))]
+mod comment_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn failed_uncertain_comment_refresh_restores_detail_and_keeps_retry_locked() {
+        let issue = crate::sample_data::sample_issues()
+            .into_iter()
+            .next()
+            .expect("fixture issue");
+        let issue_id = issue.id.clone();
+        let detail_snapshot = IssueDetail::new(
+            jira_domain::IssueDetailCore::new(issue, Vec::new()),
+            Vec::new(),
+        );
+        let previous = DetailState {
+            issue_id: Some(issue_id.clone()),
+            detail: Some(detail_snapshot.clone()),
+            loading: false,
+            error: None,
+        };
+
+        let (restored, comment) = failed_comment_recovery_refresh(previous, issue_id.clone());
+
+        assert_eq!(restored.issue_id, Some(issue_id.clone()));
+        assert_eq!(restored.detail, Some(detail_snapshot));
+        assert!(!restored.loading);
+        assert!(restored.error.is_none());
+        assert!(matches!(
+            comment,
+            CommentPostState::Error {
+                issue_id: locked_id,
+                unknown: true,
+                ..
+            } if locked_id == issue_id
+        ));
+    }
 }
 
 fn watch_control(
