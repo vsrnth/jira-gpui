@@ -470,7 +470,7 @@ fn navigation_rail(
                 })
                 .text_color(move || {
                     if section.get() == target {
-                        AdaptiveColor::rgb(0x1677d2, 0x42a5f5)
+                        AdaptiveColor::rgb(0x145b9e, 0x42a5f5)
                     } else {
                         nsh_base::theme().sidebar_foreground
                     }
