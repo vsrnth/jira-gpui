@@ -17,13 +17,12 @@ use nsh_core::{file_dialog::SaveDialog, prelude::*};
 
 use crate::live_workspace::LiveWorkspace;
 
+#[allow(dead_code)]
+pub(super) mod policy;
+
 pub(super) const MAX_ATTACHMENT_DOWNLOAD_BYTES: usize = 64 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
-
-#[path = "../../../gpui/src/dashboard/media/policy.rs"]
-#[allow(dead_code)]
-pub(super) mod policy;
 
 pub(super) const fn inline_image_width() -> usize {
     policy::MAX_IMAGE_REQUEST_WIDTH
