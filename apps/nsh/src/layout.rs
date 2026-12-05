@@ -27,92 +27,112 @@ pub fn split_panes(
     available_width: Signal<f32>,
     divider_id: &'static str,
 ) -> AnyElement {
-    let narrow_width = first_width;
-    let narrow_available = available_width;
-    let widen_width = first_width;
-    let widen_available = available_width;
     view()
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
+        .child(split_pane_controls(first_width, available_width))
+        .child(split_panes_body(
+            first,
+            second,
+            first_width,
+            available_width,
+            divider_id,
+        ))
+        .into_element()
+}
+
+/// Render keyboard-accessible controls for adjusting the list pane width.
+pub fn split_pane_controls(
+    first_width: Signal<f32>,
+    available_width: Signal<f32>,
+) -> impl IntoElement {
+    let narrow_width = first_width;
+    let narrow_available = available_width;
+    let widen_width = first_width;
+    let widen_available = available_width;
+    view()
+        .flex_row()
+        .justify_end()
+        .gap_1()
         .child(
-            view()
-                .flex_row()
-                .justify_end()
-                .gap_1()
-                .child(
-                    button()
-                        .test_id("split-pane-narrow")
-                        .accessibility_label("Narrow list pane")
-                        .w(px(32.0))
-                        .h(px(32.0))
-                        .items_center()
-                        .justify_center()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(move || nsh_base::theme().border)
-                        .child(text("−"))
-                        .on_press(move |_: &()| {
-                            narrow_width.update(|width| {
-                                *width = clamp_split_width(*width - 24.0, narrow_available.get());
-                            });
-                        }),
-                )
-                .child(
-                    button()
-                        .test_id("split-pane-widen")
-                        .accessibility_label("Widen list pane")
-                        .w(px(32.0))
-                        .h(px(32.0))
-                        .items_center()
-                        .justify_center()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(move || nsh_base::theme().border)
-                        .child(text("+"))
-                        .on_press(move |_: &()| {
-                            widen_width.update(|width| {
-                                *width = clamp_split_width(*width + 24.0, widen_available.get());
-                            });
-                        }),
-                ),
+            button()
+                .test_id("split-pane-narrow")
+                .accessibility_label("Narrow list pane")
+                .w(px(32.0))
+                .h(px(32.0))
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .border_1()
+                .border_color(move || nsh_base::theme().border)
+                .child(text("−"))
+                .on_press(move |_: &()| {
+                    narrow_width.update(|width| {
+                        *width = clamp_split_width(*width - 24.0, narrow_available.get());
+                    });
+                }),
         )
         .child(
-            view()
-                .test_id(divider_id)
-                .role(AccessibilityRole::Group)
-                .label("Resizable list and detail panes")
+            button()
+                .test_id("split-pane-widen")
+                .accessibility_label("Widen list pane")
+                .w(px(32.0))
+                .h(px(32.0))
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .border_1()
+                .border_color(move || nsh_base::theme().border)
+                .child(text("+"))
+                .on_press(move |_: &()| {
+                    widen_width.update(|width| {
+                        *width = clamp_split_width(*width + 24.0, widen_available.get());
+                    });
+                }),
+        )
+}
+
+/// Render the native resizable list and detail panels without width controls.
+pub fn split_panes_body(
+    first: impl IntoElement,
+    second: impl IntoElement,
+    first_width: Signal<f32>,
+    available_width: Signal<f32>,
+    divider_id: &'static str,
+) -> AnyElement {
+    view()
+        .test_id(divider_id)
+        .role(AccessibilityRole::Group)
+        .label("Resizable list and detail panes")
+        .flex_1()
+        .min_h(px(0.0))
+        .child(
+            h_resizable()
                 .flex_1()
                 .min_h(px(0.0))
+                .handle_class("w-px bg-border group-hover:bg-primary group-active:bg-primary")
+                .handle_accessibility_label("Resize list and detail panes")
+                .on_resize(move |sizes: &Vec<Points>| {
+                    if let Some(width) = sizes.first() {
+                        first_width.set(clamp_split_width(width.0, available_width.get()));
+                    }
+                })
                 .child(
-                    h_resizable()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .handle_class(
-                            "w-px bg-border group-hover:bg-primary group-active:bg-primary",
-                        )
-                        .handle_accessibility_label("Resize list and detail panes")
-                        .on_resize(move |sizes: &Vec<Points>| {
-                            if let Some(width) = sizes.first() {
-                                first_width.set(clamp_split_width(width.0, available_width.get()));
-                            }
+                    resizable_panel()
+                        .size(move || {
+                            px(clamp_split_width(first_width.get(), available_width.get()))
                         })
-                        .child(
-                            resizable_panel()
-                                .size(move || {
-                                    px(clamp_split_width(first_width.get(), available_width.get()))
-                                })
-                                .size_range(px(MIN_FIRST_PANE)..px(900.0))
-                                .child(first),
-                        )
-                        .child(
-                            resizable_panel()
-                                .size_range(px(MIN_SECOND_PANE)..px(1200.0))
-                                .child(second),
-                        )
-                        .into_element(),
-                ),
+                        .size_range(px(MIN_FIRST_PANE)..px(900.0))
+                        .child(first),
+                )
+                .child(
+                    resizable_panel()
+                        .size_range(px(MIN_SECOND_PANE)..px(1200.0))
+                        .child(second),
+                )
+                .into_element(),
         )
         .into_element()
 }
