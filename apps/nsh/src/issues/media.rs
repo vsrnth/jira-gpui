@@ -342,4 +342,14 @@ mod tests {
         assert!(safe_image_pixels("text/plain", "application/octet-stream", &jpeg).is_none());
         assert!(safe_image_pixels("image/jpeg", "text/plain", &jpeg).is_none());
     }
+
+    #[test]
+    fn valid_signature_with_corrupt_payload_passes_preflight_but_fails_bounded_decode() {
+        let corrupt_png = b"\x89PNG\r\n\x1a\ncorrupt payload";
+        let (_, _, preflight, accepted) =
+            image_diagnostic("image/png", "application/octet-stream", corrupt_png, 0);
+        assert!(accepted, "fixture must reach native decode after preflight");
+        assert_eq!(preflight, crate::diagnostics::ImagePreflight::Accepted);
+        assert!(safe_image_pixels("image/png", "application/octet-stream", corrupt_png).is_none());
+    }
 }
