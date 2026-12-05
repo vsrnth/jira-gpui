@@ -51,8 +51,24 @@ final class JiraDeskUITests: XCTestCase {
         XCTAssertTrue(issues.isSelected, "Issues should be selected at workspace startup")
         assertBounded(issues, inside: window, name: "Issues navigation")
 
+        let workspaceTitle = try require(app.descendants(matching: .any)["issues-workspace-title"], "Issues workspace title")
+        assertBounded(workspaceTitle, inside: window, name: "Issues workspace title")
+        XCTAssertEqual(workspaceTitle.label, "Issues",
+                      "the desktop toolbar should identify the Issues workspace")
+
         let listToolbar = try require(app.groups["issues-list-toolbar"], "issue list search and filter toolbar")
         assertBounded(listToolbar, inside: window, name: "issue list toolbar")
+        let sidebar = try require(app.descendants(matching: .any)["shell-sidebar"], "desktop navigation sidebar")
+        assertBounded(sidebar, inside: window, name: "desktop navigation rail")
+        XCTAssertGreaterThanOrEqual(sidebar.frame.width, 216, "expanded sidebar should retain its intended desktop width")
+        XCTAssertLessThanOrEqual(sidebar.frame.width, 244, "expanded sidebar should remain compact")
+        let listInset = listToolbar.frame.minX - sidebar.frame.maxX
+        XCTAssertGreaterThanOrEqual(listInset, -2, "the issue list should begin beside the navigation rail")
+        XCTAssertLessThanOrEqual(listInset, 24, "the issue list should not have a redundant gutter after the navigation rail")
+        let legacyContentHeading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Issues"))
+            .allElementsBoundByIndex
+            .filter { $0.frame.minY > workspaceTitle.frame.maxY + 2 && $0.frame.maxY < listToolbar.frame.minY }
+        XCTAssertTrue(legacyContentHeading.isEmpty, "the list should not repeat the Issues heading below the workspace toolbar")
         let searchNode = listToolbar.descendants(matching: .any)["issues-search"]
         let searchField: XCUIElement
         if searchNode.waitForExistence(timeout: 2) {
@@ -112,28 +128,34 @@ final class JiraDeskUITests: XCTestCase {
         let properties = try require(app.groups["issue-detail-properties"], "grouped issue metadata")
         assertBounded(properties, inside: window, name: "issue detail properties")
         XCTAssertGreaterThan(properties.frame.height, 60, "metadata should occupy a visible grouped region")
+        XCTAssertLessThan(properties.frame.width, window.frame.width * 0.9,
+                          "metadata should stay within the detail pane instead of spanning the whole desktop")
         XCTAssertGreaterThan(properties.descendants(matching: .staticText).count, 3,
                              "properties group should expose multiple metadata values")
         let actions = try require(app.groups["issue-detail-actions"], "outlined issue action group")
         assertBounded(actions, inside: window, name: "issue detail actions")
         XCTAssertGreaterThan(actions.frame.width, 240, "action group should have usable width")
+        XCTAssertLessThan(actions.frame.width, window.frame.width * 0.9,
+                          "issue actions should remain bounded by the detail pane")
         XCTAssertGreaterThan(actions.descendants(matching: .button).count, 2,
                              "the grouped action surface should expose issue actions")
+
+        let linkedIssues = try require(app.groups["issue-detail-linked-issues"], "bordered linked issues section")
+        assertBounded(linkedIssues, inside: window, name: "linked issues section")
+        XCTAssertGreaterThan(linkedIssues.frame.height, 50, "linked issues should expose a visible bordered section")
+        XCTAssertGreaterThan(linkedIssues.descendants(matching: .button).count, 1,
+                             "linked issue relationships should remain accessible as issue links")
 
         let divider = try require(app.descendants(matching: .any)["issues-list-detail-divider"], "issue list/detail divider")
         assertBounded(divider, inside: window, name: "issue list/detail region")
         XCTAssertGreaterThan(divider.frame.height, 300, "desktop split should fill the workspace height")
         attachWindowScreenshot(named: "nsh-workspace-issue-detail", window: window)
 
-        let sidebar = try require(app.descendants(matching: .any)["shell-sidebar"], "desktop navigation sidebar")
-        assertBounded(sidebar, inside: window, name: "desktop navigation rail")
-        XCTAssertGreaterThanOrEqual(sidebar.frame.width, 220)
-        XCTAssertLessThanOrEqual(sidebar.frame.width, 260)
         let toggle = try require(app.buttons["toggle-sidebar"], "navigation rail toggle")
         toggle.click()
         XCTAssertLessThanOrEqual(sidebar.frame.width, 80, "collapsed rail should remain compact")
         toggle.click()
-        XCTAssertGreaterThanOrEqual(sidebar.frame.width, 220, "navigation rail should restore its full width")
+        XCTAssertGreaterThanOrEqual(sidebar.frame.width, 216, "navigation rail should restore its full width")
         attachWindowScreenshot(named: "nsh-workspace-sidebar", window: window)
 
         activity.click()
