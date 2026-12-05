@@ -28,6 +28,13 @@
 
 ## Agent skills
 
+### UI design and implementation
+
+- Use the `ui-taste` skill for UI design, layout, implementation, and visual review. Read its relevant playbooks before making UI changes.
+- Extend the repository's existing styles, components, and design tokens unless the task explicitly approves a redesign.
+- Verify native UI changes with scoped, deterministic local fixture coverage and visual review where feasible. Keep fixture verification local-only and isolated from Jira credentials, network access, and Jira writes.
+- The skill workflow and verification must not require an external design service or account; optional reference services are never prerequisites.
+
 ### Issue tracker
 
 Issues and PRDs are tracked in GitHub Issues. See `docs/agents/issue-tracker.md`.
