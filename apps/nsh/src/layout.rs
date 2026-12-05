@@ -19,30 +19,6 @@ pub fn clamp_split_width(requested: f32, available: f32) -> f32 {
     requested.clamp(MIN_FIRST_PANE.min(max), max)
 }
 
-/// Render two panes with NSH's native drag and accessibility-adjustable divider.
-pub fn split_panes(
-    first: impl IntoElement,
-    second: impl IntoElement,
-    first_width: Signal<f32>,
-    available_width: Signal<f32>,
-    divider_id: &'static str,
-) -> AnyElement {
-    view()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.0))
-        .min_h(px(0.0))
-        .child(split_pane_controls(first_width, available_width))
-        .child(split_panes_body(
-            first,
-            second,
-            first_width,
-            available_width,
-            divider_id,
-        ))
-        .into_element()
-}
-
 /// Render keyboard-accessible controls for adjusting the list pane width.
 pub fn split_pane_controls(
     first_width: Signal<f32>,
