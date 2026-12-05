@@ -103,6 +103,29 @@ code signature before creating the DMG. Ad-hoc signing is local validation,
 not notarization or a public-release readiness claim. Remove the output DMG
 and checksum before rebuilding the same version.
 
+## Native Shell application validation
+
+The shipped application is Native Shell (`jira-nsh`). Run these checks on a
+native macOS 14+ arm64/x86_64 host or Linux x86_64 host with a Wayland session.
+The fixture launch uses local sample data and does not require Jira access,
+credentials, or network access:
+
+```bash
+cargo test --locked -p jira-nsh --features ui-automation
+tools/macos-ui-automation/run.sh --nsh-suite  # native macOS only
+cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace
+# Or launch the fixture onboarding screen:
+cargo run --locked -p jira-nsh --features ui-automation -- --fixture onboarding
+```
+
+Run the fixture application from an active Wayland session to inspect Linux
+rendering and interactions. The macOS automation suite is local-only and must
+run on a native macOS host. Tests or cross-builds can establish compilation for
+another target, but do not validate that target's runtime behavior. Validate
+the distributable port artifacts separately with the native AppImage or DMG
+build and inspection steps above; fixture runs and UI tests do not verify
+packaging, desktop registration, signing, or OS integrations.
+
 ## Validation baseline
 
 Validation is command-based rather than tied to a fixed test-count snapshot.
