@@ -264,6 +264,36 @@ fn workspace_shell(
             .child(text(label))
             .on_press(move |_: &()| section.set(selected_section))
     };
+    let header_button = |id: &'static str,
+                         label: AnyElement,
+                         disabled: Option<Signal<bool>>,
+                         action: Rc<dyn Fn()>| {
+        let button = button()
+            .test_id(id)
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(move || nsh_base::theme().sidebar_border)
+            .bg(AdaptiveColor::rgb(0xf9fbfd, 0x222e3e))
+            .text_color(move || nsh_base::theme().sidebar_foreground)
+            .text_size(px(13.0))
+            .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+            .child(label)
+            .on_press(move |_: &()| action());
+        if let Some(disabled) = disabled {
+            button
+                .disabled(move || disabled.get())
+                .disabled_style(|style| {
+                    style
+                        .bg(AdaptiveColor::rgb(0xe7ecf2, 0x293647))
+                        .text_color(AdaptiveColor::rgb(0x586577, 0xaeb9c8))
+                })
+                .into_element()
+        } else {
+            button.into_element()
+        }
+    };
     let desktop_rail = desktop_rail.get();
     view()
         .test_id("workspace-shell")
@@ -296,7 +326,8 @@ fn workspace_shell(
                         .px_4()
                         .py_3()
                         .border_b_1()
-                        .border_color(move || nsh_base::theme().border)
+                        .border_color(move || nsh_base::theme().sidebar_border)
+                        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x1b2533))
                         .child(dynamic(move || {
                             if !desktop_rail {
                                 text("Jira Desk")
@@ -308,7 +339,10 @@ fn workspace_shell(
                         }))
                         .child(dynamic(move || {
                             if !desktop_rail {
-                                text(move || site_label.get()).flex_1().into_element()
+                                text(move || site_label.get())
+                                    .flex_1()
+                                    .text_color(move || nsh_base::theme().secondary_foreground)
+                                    .into_element()
                             } else {
                                 view().flex_1().into_element()
                             }
@@ -319,6 +353,7 @@ fn workspace_shell(
                                     user.get().map(|user| user.display_name).unwrap_or_default()
                                 })
                                 .text_size(px(12.0))
+                                .text_color(move || nsh_base::theme().secondary_foreground)
                                 .into_element()
                             } else {
                                 view().into_element()
@@ -326,37 +361,39 @@ fn workspace_shell(
                         }))
                         .child(dynamic(move || {
                             if desktop_rail {
-                                button()
-                                    .test_id("toggle-sidebar")
-                                    .child(text(move || {
+                                header_button(
+                                    "toggle-sidebar",
+                                    text(move || {
                                         if sidebar_collapsed.get() {
                                             "Show navigation"
                                         } else {
                                             "Hide navigation"
                                         }
-                                    }))
-                                    .on_press(move |_: &()| {
-                                        sidebar_collapsed.update(|value| *value = !*value)
                                     })
-                                    .into_element()
+                                    .into_element(),
+                                    None,
+                                    Rc::new(move || {
+                                        sidebar_collapsed.update(|value| *value = !*value)
+                                    }),
+                                )
                             } else {
                                 view().into_element()
                             }
                         }))
-                        .child(
-                            button()
-                                .test_id("refresh-jira")
-                                .disabled(move || context.is_syncing.get())
-                                .child(text("Refresh Jira"))
-                                .on_press(move |_: &()| (context.actions.get().refresh)()),
-                        )
+                        .child(header_button(
+                            "refresh-jira",
+                            text("Refresh Jira").into_element(),
+                            Some(context.is_syncing),
+                            Rc::new(move || (context.actions.get().refresh)()),
+                        ))
                         .child(dynamic(move || {
                             if desktop_rail {
-                                button()
-                                    .test_id("shell-account")
-                                    .child(text("Account"))
-                                    .on_press(move |_: &()| (context.actions.get().open_settings)())
-                                    .into_element()
+                                header_button(
+                                    "shell-account",
+                                    text("Account").into_element(),
+                                    None,
+                                    Rc::new(move || (context.actions.get().open_settings)()),
+                                )
                             } else {
                                 view().into_element()
                             }
@@ -371,7 +408,8 @@ fn workspace_shell(
                             .px_4()
                             .py_2()
                             .border_b_1()
-                            .border_color(move || nsh_base::theme().border)
+                            .border_color(move || nsh_base::theme().sidebar_border)
+                            .bg(AdaptiveColor::rgb(0xf4f7fb, 0x1b2533))
                             .children([
                                 nav_button("Issues", Section::Issues, section, "nav-issues")
                                     .into_element(),
@@ -398,7 +436,11 @@ fn workspace_shell(
                         .test_id("workspace-status")
                         .text_size(px(12.0))
                         .px_4()
-                        .py_2(),
+                        .py_2()
+                        .border_t_1()
+                        .border_color(move || nsh_base::theme().sidebar_border)
+                        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x1b2533))
+                        .text_color(move || nsh_base::theme().secondary_foreground),
                 ),
         )
 }
@@ -417,12 +459,20 @@ fn navigation_rail(
                 .w_full()
                 .px_3()
                 .py_2()
+                .rounded_md()
                 .justify_start()
                 .bg(move || {
                     if section.get() == target {
-                        nsh_base::theme().accent
+                        AdaptiveColor::rgb(0xe6f0fb, 0x172b40)
                     } else {
-                        nsh_base::theme().background
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .text_color(move || {
+                    if section.get() == target {
+                        AdaptiveColor::rgb(0x1677d2, 0x42a5f5)
+                    } else {
+                        nsh_base::theme().sidebar_foreground
                     }
                 })
                 .child(
@@ -480,7 +530,9 @@ fn navigation_rail(
         .py_4()
         .gap_2()
         .border_r_1()
-        .border_color(move || nsh_base::theme().border)
+        .border_color(move || nsh_base::theme().sidebar_border)
+        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x1b2533))
+        .text_color(move || nsh_base::theme().sidebar_foreground)
         .child(
             view()
                 .flex_col()
@@ -496,7 +548,8 @@ fn navigation_rail(
                             context.site_label.get()
                         }
                     })
-                    .text_size(px(12.0)),
+                    .text_size(px(12.0))
+                    .text_color(move || nsh_base::theme().secondary_foreground),
                 )
                 .child(
                     text(move || {
@@ -510,7 +563,8 @@ fn navigation_rail(
                                 .unwrap_or_else(|| "Local preview".to_owned())
                         }
                     })
-                    .text_size(px(12.0)),
+                    .text_size(px(12.0))
+                    .text_color(move || nsh_base::theme().secondary_foreground),
                 ),
         )
         .child(nav_item(
