@@ -183,7 +183,13 @@ fn activity_toolbar(
                 .value(move || query.get())
                 .on_change(move |value: &str| query.set(value.to_owned()))
                 .flex_1()
-                .min_w(px(0.0)),
+                .min_w(px(0.0))
+                .w_full()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(move || nsh_base::theme().border),
         )
         .child(
             view()
@@ -202,6 +208,25 @@ fn activity_toolbar(
                             style
                                 .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
                                 .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
+                        })
+                        .px_3()
+                        .py_1()
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(move || {
+                            if filter.get() == UpdateFilter::Unread {
+                                nsh_base::theme().primary
+                            } else {
+                                nsh_base::theme().border
+                            }
+                        })
+                        .bg(move || nsh_base::theme().background)
+                        .text_color(move || {
+                            if filter.get() == UpdateFilter::Unread {
+                                AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)
+                            } else {
+                                nsh_base::theme().muted_foreground
+                            }
                         })
                         .child(text(move || {
                             let cached = events.get();
@@ -223,6 +248,25 @@ fn activity_toolbar(
                             style
                                 .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
                                 .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
+                        })
+                        .px_3()
+                        .py_1()
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(move || {
+                            if update_filter.get() == UpdateFilter::All {
+                                nsh_base::theme().primary
+                            } else {
+                                nsh_base::theme().border
+                            }
+                        })
+                        .bg(move || nsh_base::theme().background)
+                        .text_color(move || {
+                            if update_filter.get() == UpdateFilter::All {
+                                AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)
+                            } else {
+                                nsh_base::theme().muted_foreground
+                            }
                         })
                         .child(text(move || {
                             let cached = context.cached.get();
@@ -484,7 +528,7 @@ fn activity_row(
             }
         })
         .child(view().w(px(3.0)).rounded(px(2.0)).bg(move || {
-            if is_selected || unread {
+            if is_selected {
                 AdaptiveColor::rgb(0x2673B8, 0x67B2F1)
             } else {
                 nsh_base::theme().background
@@ -786,11 +830,11 @@ fn mobile_reading_pane(pane: AnyElement, selected: Signal<Option<IssueId>>) -> A
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
-        .child(activity_action_button(
+        .child(view().px_5().py_3().child(activity_action_button(
             "Back to activity",
             "update-reading-back",
             move || selected.set(None),
-        ))
+        )))
         .child(pane)
         .into_element()
 }

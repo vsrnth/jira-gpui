@@ -1,7 +1,7 @@
 use jira_domain::{Issue, IssueId, Timestamp};
 use nsh_base::{
-    DataTableClasses, DataTableColumn, DataTableRows, DataTableSelection, DataTableSort,
-    DataTableSortDirection, DataTableStyles, button, data_table,
+    DataTableCellClass, DataTableClasses, DataTableColumn, DataTableRows, DataTableSelection,
+    DataTableSort, DataTableSortDirection, DataTableStyles, button, data_table,
 };
 use nsh_core::{element::Style, prelude::*};
 
@@ -223,6 +223,31 @@ fn team_table(
         selection.row = Some(row as u32);
         selection
     });
+    let row_classes = rows
+        .iter()
+        .enumerate()
+        .map(|(row, _)| {
+            let mut class = String::from("border-b border-border");
+            if Some(row) == selection_index {
+                class.push_str(" bg-blue-100 dark:bg-blue-950 text-blue-950 dark:text-blue-50");
+            }
+            class.into()
+        })
+        .collect::<Vec<SharedString>>();
+    let cell_classes = selection_index
+        .map(|row| {
+            (0..4)
+                .map(|column| {
+                    let mut cell = DataTableCellClass::default();
+                    cell.row = row as u32;
+                    cell.column = column;
+                    cell.class =
+                        "bg-blue-100 dark:bg-blue-950 text-blue-950 dark:text-blue-50".into();
+                    cell
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let mut table_sort = DataTableSort::default();
     table_sort.key = match sort.get().field {
         TeamSortField::Ticket => "ticket",
@@ -269,8 +294,16 @@ fn team_table(
                     .bg(AdaptiveColor::rgb(0xE7F1FC, 0x1B3045))
                     .text_color(AdaptiveColor::rgb(0x172B4D, 0xEAF2FB)),
             )));
+            styles.header_cell = Some(nsh_base::text_view::PartStyle(Style::from(
+                nsh_core::element::StyleRefinement::default().px_2().py_1(),
+            )));
+            styles.cell = Some(nsh_base::text_view::PartStyle(Style::from(
+                nsh_core::element::StyleRefinement::default().px_2(),
+            )));
             styles
         })
+        .row_classes(row_classes)
+        .cell_classes(cell_classes)
         .sort(Some(table_sort))
         .selection(selection)
         .on_selection_change(move |next: &Option<DataTableSelection>| {
@@ -349,11 +382,11 @@ fn compact_team_detail(detail: AnyElement, selected: Signal<Option<IssueId>>) ->
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
-        .child(team_action_button(
+        .child(view().px_4().pt_3().child(team_action_button(
             "Back to team tickets",
             "team-detail-back",
             move || selected.set(None),
-        ))
+        )))
         .child(detail)
         .into_element()
 }
