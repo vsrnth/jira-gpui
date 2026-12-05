@@ -1,5 +1,5 @@
 //! Shared application state for the NSH shell and its screens.
-use std::{rc::Rc, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use jira_domain::{EventId, IssueId, User};
 use nsh_core::prelude::{Signal, SignalEquals, signal, signal_with};
@@ -48,6 +48,10 @@ pub struct WorkspaceActions {
     pub logout: Rc<dyn Fn()>,
     /// Change the app's appearance preference.
     pub set_appearance: Rc<dyn Fn(AppearancePreference)>,
+    /// Navigate to the settings section.
+    pub open_settings: Rc<dyn Fn()>,
+    /// Navigate to Settings and select the Team editor.
+    pub open_team_settings: Rc<dyn Fn()>,
 }
 
 impl Default for WorkspaceActions {
@@ -65,6 +69,8 @@ impl Default for WorkspaceActions {
             forget_saved_login: Rc::new(|| {}),
             logout: Rc::new(|| {}),
             set_appearance: Rc::new(|_| {}),
+            open_settings: Rc::new(|| {}),
+            open_team_settings: Rc::new(|| {}),
         }
     }
 }
@@ -76,6 +82,8 @@ pub struct WorkspaceContext {
     pub workspace: Signal<Option<Arc<LiveWorkspace>>>,
     /// Cached primary issues and update feed.
     pub cached: Signal<CachedWorkspace>,
+    /// Safe, local-only complete issue details for UI fixtures.
+    pub fixture_details: Signal<HashMap<IssueId, jira_domain::IssueDetail>>,
     /// Cached team issues and update feed.
     pub team_cached: Signal<CachedWorkspace>,
     /// Authenticated Jira account, when signed in.
@@ -88,6 +96,10 @@ pub struct WorkspaceContext {
     pub is_searching_users: Signal<bool>,
     /// Issue currently opened from another section, if any.
     pub selected_issue: Signal<Option<IssueId>>,
+    /// Issue selected in the team tracker detail pane.
+    pub team_selected_issue: Signal<Option<IssueId>>,
+    /// Width of the content viewport after the shell navigation rail.
+    pub window_width: Signal<f32>,
     /// Session generation, used to discard stale async completions.
     pub generation: Signal<u64>,
     /// Whether a primary or team synchronization is in progress.
@@ -108,6 +120,8 @@ pub struct WorkspaceContext {
     pub site_label: Signal<String>,
     /// Current appearance preference.
     pub appearance: Signal<AppearancePreference>,
+    /// Active Settings category, shared so other sections can deep-link.
+    pub settings_category: Signal<String>,
 }
 
 impl WorkspaceContext {
@@ -122,6 +136,7 @@ impl WorkspaceContext {
                 },
                 SignalEquals::Never,
             ),
+            fixture_details: signal_with(HashMap::new(), SignalEquals::Never),
             team_cached: signal_with(
                 CachedWorkspace {
                     issues: Vec::new(),
@@ -134,6 +149,8 @@ impl WorkspaceContext {
             team_search_results: signal_with(Vec::new(), SignalEquals::Never),
             is_searching_users: signal(false),
             selected_issue: signal_with(None, SignalEquals::Never),
+            team_selected_issue: signal_with(None, SignalEquals::Never),
+            window_width: signal(1024.0),
             generation: signal(0),
             is_syncing: signal(false),
             configured: signal(false),
@@ -144,6 +161,7 @@ impl WorkspaceContext {
             actions: signal_with(WorkspaceActions::default(), SignalEquals::Never),
             site_label: signal(String::new()),
             appearance: signal(AppearancePreference::System),
+            settings_category: signal("appearance".to_owned()),
         }
     }
 
@@ -172,6 +190,7 @@ impl WorkspaceContext {
             issues: Vec::new(),
             events: Vec::new(),
         });
+        self.fixture_details.set(HashMap::new());
         self.team_cached.set(CachedWorkspace {
             issues: Vec::new(),
             events: Vec::new(),
@@ -183,6 +202,8 @@ impl WorkspaceContext {
         self.scope.set(None);
         self.site_label.set(String::new());
         self.selected_issue.set(None);
+        self.team_selected_issue.set(None);
+        self.settings_category.set("appearance".to_owned());
         self.is_syncing.set(false);
         self.configured.set(false);
         self.is_searching_users.set(false);

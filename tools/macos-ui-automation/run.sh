@@ -11,7 +11,7 @@ usage() {
     printf '%s\n' \
         'Usage: tools/macos-ui-automation/run.sh [--scenario NAME | --suite | --nsh-scenario NAME | --nsh-suite | --list | --self-test] [--artifact-dir ABSOLUTE_DIR]' \
         'GPUI scenarios: onboarding, onboarding-busy, issues, issues-overview, comment-split, relationships, rich-content, comment-confirmation, issue-watch, updates, team, settings, virtualized, alert, assignee, components' \
-        'Opt-in NSH fixtures: nsh-onboarding, nsh-workspace' >&2
+        'Opt-in NSH fixtures: nsh-onboarding, nsh-workspace, nsh-compact' >&2
 }
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -85,7 +85,7 @@ if [ "$list" -eq 1 ]; then
         usage
         exit 2
     fi
-    printf '%s\n' onboarding onboarding-busy issues issues-overview comment-split relationships rich-content comment-confirmation issue-watch updates team settings virtualized alert assignee components nsh-onboarding nsh-workspace
+    printf '%s\n' onboarding onboarding-busy issues issues-overview comment-split relationships rich-content comment-confirmation issue-watch updates team settings virtualized alert assignee components nsh-onboarding nsh-workspace nsh-compact
     exit 0
 fi
 if [ "$self_test" -eq 1 ] && { [ -n "$scenario" ] || [ "$suite" -eq 1 ] || [ "$nsh_mode" -eq 1 ]; }; then
@@ -104,7 +104,7 @@ if [ "$self_test" -eq 0 ] && [ "$nsh_mode" -eq 0 ] && [ "$suite" -eq 0 ] && [ -z
     suite=1
 fi
 if [ "$nsh_mode" -eq 1 ]; then
-    case " nsh-onboarding nsh-workspace " in
+    case " nsh-onboarding nsh-workspace nsh-compact " in
         *" $nsh_scenario "*) ;;
         *) if [ "$nsh_suite" -eq 0 ]; then printf 'unknown NSH fixture: %s\n' "$nsh_scenario" >&2; exit 2; fi ;;
     esac
@@ -196,6 +196,7 @@ method_for_nsh_scenario() {
     case "$1" in
         nsh-onboarding) printf '%s\n' testNshOnboardingFixture ;;
         nsh-workspace) printf '%s\n' testNshWorkspaceFixture ;;
+        nsh-compact) printf '%s\n' testNshCompactWorkspaceFixture ;;
     esac
 }
 
@@ -259,7 +260,7 @@ run_one() {
 
 if [ "$nsh_mode" -eq 1 ] && [ "$nsh_suite" -eq 1 ]; then
     failures=0
-    for name in nsh-onboarding nsh-workspace; do
+    for name in nsh-onboarding nsh-workspace nsh-compact; do
         if ! run_one "$name"; then failures=$((failures + 1)); fi
     done
     if [ "$failures" -ne 0 ]; then

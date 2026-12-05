@@ -1,7 +1,12 @@
 //! Bounded, transport-neutral rendering helpers for Jira's structured text.
 
+use std::sync::Arc;
+
 use jira_domain::{RichBlock, RichInline, RichMark, RichTextDocument};
-use nsh_base::button;
+use nsh_base::{
+    button,
+    text_view::{MarkdownOptions, TextViewLinkPressEvent, TextViewLinks, text_view},
+};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use url::Url;
@@ -111,6 +116,102 @@ pub(super) fn render_gallery(images: Signal<Vec<(String, ImageSrc)>>) -> impl In
             )
             .into_element()
     })
+}
+
+/// Recognize the legacy Jira representation where an otherwise structureless ADF
+/// document contains a whole Markdown document as its paragraph text.
+pub(super) fn legacy_markdown_source(document: &RichTextDocument) -> Option<String> {
+    if document.truncated
+        || !document.fallback_images.is_empty()
+        || document.blocks.is_empty()
+        || document.blocks.len() > 256
+    {
+        return None;
+    }
+    let mut source = String::new();
+    for (index, block) in document.blocks.iter().enumerate() {
+        let RichBlock::Paragraph(inlines) = block else {
+            return None;
+        };
+        if index > 0 {
+            source.push_str("\n\n");
+        }
+        for inline in inlines {
+            match inline {
+                RichInline::Text { text, marks } if marks.is_empty() => source.push_str(text),
+                RichInline::HardBreak => source.push('\n'),
+                _ => return None,
+            }
+            if source.len() > 64 * 1024 {
+                return None;
+            }
+        }
+    }
+    let source = source.trim().to_owned();
+    if source.is_empty()
+        || source.contains("![")
+        || contains_raw_html(&source)
+        || !has_strong_markdown_block_syntax(&source)
+    {
+        return None;
+    }
+    Some(source)
+}
+
+fn contains_raw_html(source: &str) -> bool {
+    source.to_ascii_lowercase().split('<').skip(1).any(|tail| {
+        let Some(first) = tail.chars().next() else {
+            return false;
+        };
+        (first.is_ascii_alphabetic() || matches!(first, '/' | '!' | '?')) && tail.contains('>')
+    })
+}
+
+fn has_strong_markdown_block_syntax(source: &str) -> bool {
+    source.lines().any(|line| {
+        let line = line.trim_start();
+        let heading = line
+            .strip_prefix('#')
+            .is_some_and(|rest| rest.trim_start_matches('#').starts_with(' '));
+        let list = ["- ", "* ", "+ "]
+            .iter()
+            .any(|marker| line.starts_with(marker))
+            || line.split_once(". ").is_some_and(|(prefix, _)| {
+                !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_digit())
+            });
+        heading
+            || list
+            || line.starts_with("> ")
+            || matches!(line, "---" | "***" | "___")
+            || line.starts_with("```")
+            || line.starts_with("~~~")
+    })
+}
+
+pub(super) fn render_legacy_markdown(
+    source: String,
+    workspace: Signal<Option<Arc<crate::live_workspace::LiveWorkspace>>>,
+) -> impl IntoElement {
+    text_view()
+        .markdown(source)
+        .options(MarkdownOptions {
+            html: false,
+            math: false,
+            ..MarkdownOptions::default()
+        })
+        .links(TextViewLinks::Report)
+        .on_link_press(move |event: &TextViewLinkPressEvent| {
+            // Fixture data never launches external applications. Live links
+            // are revalidated at activation, matching canonical ADF links.
+            if workspace.get().is_none() || !safe_browser_url(event.url.as_ref()) {
+                return;
+            }
+            let target = event.url.to_string();
+            spawn(async move {
+                let _ = open_url(target).await;
+            });
+        })
+        .selectable(true)
 }
 
 pub(super) fn document_text(document: Option<&RichTextDocument>, fallback: Option<&str>) -> String {
@@ -398,5 +499,46 @@ mod tests {
         assert_eq!(catalog[0].3, ImageSource::ResolvedAdf);
         assert_eq!(catalog[1].0, "fallback");
         assert_eq!(catalog[1].3, ImageSource::FallbackCandidate);
+    }
+
+    #[test]
+    fn legacy_markdown_fallback_requires_block_syntax_and_rejects_media() {
+        let markdown = RichTextDocument::new(
+            vec![RichBlock::Paragraph(vec![RichInline::Text {
+                text: "# Heading".to_owned(),
+                marks: Vec::new(),
+            }])],
+            false,
+        );
+        assert_eq!(
+            legacy_markdown_source(&markdown).as_deref(),
+            Some("# Heading")
+        );
+
+        for unsafe_or_ambiguous in [
+            "ordinary prose with https://example.test",
+            "![image](https://example.test/image.png)",
+            "<img src=\"https://example.test/image.png\">",
+            "<script>alert(1)</script>\n\n# heading",
+        ] {
+            let document = RichTextDocument::new(
+                vec![RichBlock::Paragraph(vec![RichInline::Text {
+                    text: unsafe_or_ambiguous.to_owned(),
+                    marks: Vec::new(),
+                }])],
+                false,
+            );
+            assert!(
+                legacy_markdown_source(&document).is_none(),
+                "{unsafe_or_ambiguous}"
+            );
+        }
+    }
+
+    #[test]
+    fn link_policy_rejects_non_http_schemes_and_credentials() {
+        assert!(safe_browser_url("https://example.test/path"));
+        assert!(!safe_browser_url("javascript:alert(1)"));
+        assert!(!safe_browser_url("https://user:secret@example.test/path"));
     }
 }

@@ -3,6 +3,7 @@ import AppKit
 
 final class JiraDeskUITests: XCTestCase {
     private var app: XCUIApplication!
+    private var nshFixtureRunning = false
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -10,10 +11,18 @@ final class JiraDeskUITests: XCTestCase {
 
     override func tearDownWithError() throws {
         if (testRun?.totalFailureCount ?? 0) > 0, let app {
-            let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            screenshot.name = "failure-window"
-            screenshot.lifetime = .keepAlways
-            add(screenshot)
+            let window = app.windows.firstMatch
+            if window.exists {
+                let screenshot = XCTAttachment(screenshot: window.screenshot())
+                screenshot.name = "failure-window"
+                screenshot.lifetime = .keepAlways
+                add(screenshot)
+            } else if !nshFixtureRunning {
+                let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                screenshot.name = "failure-window"
+                screenshot.lifetime = .keepAlways
+                add(screenshot)
+            }
 
             let tree = XCTAttachment(string: redactedDebugDescription(for: app))
             tree.name = "failure-accessibility-tree"
@@ -26,6 +35,7 @@ final class JiraDeskUITests: XCTestCase {
     }
 
     func testNshOnboardingFixture() throws {
+        nshFixtureRunning = true
         try launchNshFixture(scenario: "onboarding")
         let window = try require(app.windows.firstMatch, "NSH fixture window")
         XCTAssertTrue(app.staticTexts["Jira Desk"].waitForExistence(timeout: 5))
@@ -38,6 +48,10 @@ final class JiraDeskUITests: XCTestCase {
         let token = try require(tokenGroup.secureTextFields.firstMatch, "scoped API token field")
         let connect = try require(app.buttons["connect-to-jira"], "connect-to-jira")
         XCTAssertFalse(connect.isEnabled, "the fixture connection action must remain inert")
+        site.click()
+        site.typeText("\n")
+        XCTAssertFalse(connect.isEnabled, "Enter must not enable or submit the fixture connection")
+        XCTAssertTrue(app.groups["onboarding-site"].exists, "fixture Enter must leave onboarding mounted")
         XCTAssertGreaterThan(site.frame.width, 180)
         XCTAssertGreaterThan(email.frame.width, 180)
         XCTAssertGreaterThan(token.frame.width, 180)
@@ -52,6 +66,7 @@ final class JiraDeskUITests: XCTestCase {
     }
 
     func testNshWorkspaceFixture() throws {
+        nshFixtureRunning = true
         try launchNshFixture(scenario: "workspace")
         let window = try require(app.windows.firstMatch, "NSH fixture window")
         let issues = try require(app.buttons["nav-issues"], "Issues navigation button")
@@ -60,16 +75,97 @@ final class JiraDeskUITests: XCTestCase {
         XCTAssertEqual(issues.elementType, .button)
         assertFiniteBounded(issues.frame, name: "NSH workspace navigation")
         XCTAssertTrue(window.frame.contains(issues.frame))
+        XCTAssertTrue(issues.isSelected, "Issues should be selected at workspace startup")
+        let firstIssue = try require(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open DESK-184:")).firstMatch,
+            "first sample issue row"
+        )
+        assertFiniteBounded(firstIssue.frame, name: "first cached issue row")
+        XCTAssertGreaterThan(firstIssue.frame.height, 44, "issue rows should have a usable native target")
+        XCTAssertTrue(window.frame.contains(firstIssue.frame))
+        firstIssue.click()
+        XCTAssertTrue(app.staticTexts["Surface Jira update notifications in the desktop feed"].waitForExistence(timeout: 3), "selecting a fixture row should open its locally cached detail")
+        let divider = try require(app.descendants(matching: .any)["issues-list-detail-divider"], "native issue list/detail divider")
+        assertFiniteBounded(divider.frame, name: "issue list/detail region")
+        XCTAssertGreaterThan(divider.frame.height, 300, "desktop split should fill the bounded workspace height")
+        XCTAssertTrue(window.frame.contains(divider.frame))
+        let workspaceScreenshot = XCTAttachment(screenshot: window.screenshot())
+        workspaceScreenshot.name = "nsh-workspace-issue-detail"
+        workspaceScreenshot.lifetime = .keepAlways
+        add(workspaceScreenshot)
+        let sidebar = try require(app.descendants(matching: .any)["shell-sidebar"], "desktop navigation sidebar")
+        assertFiniteBounded(sidebar.frame, name: "NSH desktop navigation rail")
+        XCTAssertTrue(window.frame.contains(sidebar.frame), "desktop navigation rail must remain inside the app window")
+        XCTAssertGreaterThanOrEqual(sidebar.frame.width, 220, "desktop rail should preserve the reference width")
+        XCTAssertLessThanOrEqual(sidebar.frame.width, 260, "desktop rail should remain bounded")
+        XCTAssertTrue(app.buttons["shell-account"].exists, "account affordance should be available from the desktop rail")
+
+        let toggle = try require(app.buttons["toggle-sidebar"], "navigation rail toggle")
+        toggle.click()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 2))
+        XCTAssertLessThanOrEqual(sidebar.frame.width, 80, "collapsed navigation rail should remain compact")
+        toggle.click()
+        XCTAssertGreaterThanOrEqual(sidebar.frame.width, 220, "navigation rail should restore its full width")
+        let sidebarScreenshot = XCTAttachment(screenshot: window.screenshot())
+        sidebarScreenshot.name = "nsh-workspace-sidebar"
+        sidebarScreenshot.lifetime = .keepAlways
+        add(sidebarScreenshot)
 
         activity.click()
         XCTAssertTrue(activity.isSelected, "Activity navigation should be selected")
-        let updates = try require(app.buttons["nav-team"], "Team tracker navigation after Activity selection")
-        assertFiniteBounded(updates.frame, name: "NSH Activity navigation")
-        XCTAssertTrue(window.frame.contains(updates.frame))
-        settings.click()
+        let team = try require(app.buttons["nav-team"], "Team tracker navigation")
+        assertFiniteBounded(team.frame, name: "NSH Team navigation")
+        XCTAssertTrue(window.frame.contains(team.frame))
+        team.click()
+        XCTAssertTrue(team.isSelected, "Team tracker navigation should be selected")
+        activity.click()
+        let account = try require(app.buttons["shell-account"], "Account settings affordance")
+        account.click()
         XCTAssertTrue(settings.isSelected, "Settings navigation should be selected")
         assertFiniteBounded(settings.frame, name: "NSH Settings navigation")
         XCTAssertTrue(window.frame.contains(settings.frame))
+        XCTAssertTrue(settings.isSelected, "Account should open settings without signing out")
+    }
+
+    func testNshCompactWorkspaceFixture() throws {
+        nshFixtureRunning = true
+        try launchNshFixture(scenario: "workspace-compact")
+        let window = try require(app.windows.firstMatch, "compact NSH fixture window")
+        XCTAssertLessThanOrEqual(window.frame.width, 800, "compact fixture must use a genuinely narrow native window")
+        XCTAssertFalse(app.descendants(matching: .any)["shell-sidebar"].exists, "compact mode should use the horizontal navigation rail")
+        let issues = try require(app.buttons["nav-issues"], "compact Issues navigation")
+        let activity = try require(app.buttons["nav-updates"], "compact Activity navigation")
+        let team = try require(app.buttons["nav-team"], "compact Team navigation")
+        let settings = try require(app.buttons["nav-settings"], "compact Settings navigation")
+        for (element, name) in [(issues, "Issues"), (activity, "Activity"), (team, "Team"), (settings, "Settings")] {
+            assertFiniteBounded(element.frame, name: "compact \(name) navigation")
+            XCTAssertTrue(window.frame.contains(element.frame), "compact \(name) navigation must stay in the window")
+        }
+        XCTAssertTrue(issues.isSelected)
+        let firstIssue = try require(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open DESK-184:")).firstMatch,
+            "compact first sample issue row"
+        )
+        assertFiniteBounded(firstIssue.frame, name: "compact cached issue row")
+        XCTAssertTrue(window.frame.contains(firstIssue.frame))
+        firstIssue.click()
+        XCTAssertTrue(app.staticTexts["Surface Jira update notifications in the desktop feed"].waitForExistence(timeout: 3))
+        let back = try require(app.buttons["Back to issue list"], "compact issue detail back action")
+        assertFiniteBounded(back.frame, name: "compact detail back action")
+        XCTAssertTrue(window.frame.contains(back.frame))
+        XCTAssertFalse(app.descendants(matching: .any)["issues-list-detail-divider"].exists, "compact detail should use a single pane")
+        back.click()
+        XCTAssertTrue(firstIssue.waitForExistence(timeout: 3), "Back should restore the compact issue list")
+        activity.click()
+        XCTAssertTrue(activity.isSelected)
+        team.click()
+        XCTAssertTrue(team.isSelected)
+        settings.click()
+        XCTAssertTrue(settings.isSelected)
+        let screenshot = XCTAttachment(screenshot: window.screenshot())
+        screenshot.name = "nsh-compact-workspace-navigation"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 
     func testOnboarding() throws {

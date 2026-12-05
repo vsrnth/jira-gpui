@@ -1,0 +1,118 @@
+//! Shared responsive layout primitives for native workspace screens.
+
+use nsh_base::{button, h_resizable, resizable_panel};
+use nsh_core::prelude::*;
+
+/// Below this content width, issue and team details use a single-pane flow.
+pub const COMPACT_BREAKPOINT: f32 = 760.0;
+const MIN_FIRST_PANE: f32 = 280.0;
+const MIN_SECOND_PANE: f32 = 320.0;
+
+/// Whether a content viewport should use the compact navigation flow.
+pub fn compact(width: f32) -> bool {
+    width < COMPACT_BREAKPOINT
+}
+
+/// Keep both panes usable while respecting the available viewport.
+pub fn clamp_split_width(requested: f32, available: f32) -> f32 {
+    let max = (available - MIN_SECOND_PANE).max(MIN_FIRST_PANE);
+    requested.clamp(MIN_FIRST_PANE.min(max), max)
+}
+
+/// Render two panes with NSH's native drag and accessibility-adjustable divider.
+pub fn split_panes(
+    first: impl IntoElement,
+    second: impl IntoElement,
+    first_width: Signal<f32>,
+    available_width: Signal<f32>,
+    divider_id: &'static str,
+) -> AnyElement {
+    let narrow_width = first_width;
+    let narrow_available = available_width;
+    let widen_width = first_width;
+    let widen_available = available_width;
+    view()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .child(
+            view()
+                .flex_row()
+                .justify_end()
+                .gap_1()
+                .child(
+                    button()
+                        .test_id("split-pane-narrow")
+                        .accessibility_label("Narrow list pane")
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(move || nsh_base::theme().border)
+                        .child(text("−"))
+                        .on_press(move |_: &()| {
+                            narrow_width.update(|width| {
+                                *width = clamp_split_width(*width - 24.0, narrow_available.get());
+                            });
+                        }),
+                )
+                .child(
+                    button()
+                        .test_id("split-pane-widen")
+                        .accessibility_label("Widen list pane")
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(move || nsh_base::theme().border)
+                        .child(text("+"))
+                        .on_press(move |_: &()| {
+                            widen_width.update(|width| {
+                                *width = clamp_split_width(*width + 24.0, widen_available.get());
+                            });
+                        }),
+                ),
+        )
+        .child(
+            view()
+                .test_id(divider_id)
+                .role(AccessibilityRole::Group)
+                .label("Resizable list and detail panes")
+                .flex_1()
+                .min_h(px(0.0))
+                .child(
+                    h_resizable()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .handle_class(
+                            "w-px bg-border group-hover:bg-primary group-active:bg-primary",
+                        )
+                        .handle_accessibility_label("Resize list and detail panes")
+                        .on_resize(move |sizes: &Vec<Points>| {
+                            if let Some(width) = sizes.first() {
+                                first_width.set(clamp_split_width(width.0, available_width.get()));
+                            }
+                        })
+                        .child(
+                            resizable_panel()
+                                .size(move || {
+                                    px(clamp_split_width(first_width.get(), available_width.get()))
+                                })
+                                .size_range(px(MIN_FIRST_PANE)..px(900.0))
+                                .child(first),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size_range(px(MIN_SECOND_PANE)..px(1200.0))
+                                .child(second),
+                        )
+                        .into_element(),
+                ),
+        )
+        .into_element()
+}

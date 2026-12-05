@@ -38,12 +38,26 @@ pub(crate) fn visible_update_group_indices(
                     .iter()
                     .any(|event| event.change.to_lowercase().contains(&query));
             let matches_status = status_filter.is_all()
-                || issues_by_id.get(&group.issue_id).is_some_and(|issue| {
-                    status_filter.matches(issue.status.category.as_deref().unwrap_or_default())
-                });
+                || issues_by_id
+                    .get(&group.issue_id)
+                    .is_some_and(|issue| status_filter.matches(&normalized_category(issue)));
             matches_query && matches_status
         })
         .collect()
+}
+
+fn normalized_category(issue: &Issue) -> String {
+    let category = issue
+        .status
+        .category
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(issue.status.name.as_str());
+    if category.trim().eq_ignore_ascii_case("indeterminate") {
+        "in progress".to_owned()
+    } else {
+        category.trim().to_ascii_lowercase()
+    }
 }
 
 /// Sum unread events rather than unread tickets, matching the filter label.
@@ -53,7 +67,7 @@ pub(crate) fn unread_event_count(groups: &[UpdateGroupViewModel]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{unread_event_count, visible_update_group_indices};
+    use super::{normalized_category, unread_event_count, visible_update_group_indices};
     use crate::{
         presentation::{IssueStatusFilter, UpdateFilter, update_groups_for_events},
         sample_data::{sample_issues, sample_updates, sample_users},
@@ -131,13 +145,56 @@ mod tests {
             let group = &groups[*index];
             issues.iter().any(|issue| {
                 issue.id == group.issue_id
-                    && IssueStatusFilter::InProgress
-                        .matches(issue.status.category.as_deref().unwrap_or_default())
+                    && IssueStatusFilter::InProgress.matches(&normalized_category(issue))
             })
         }));
         assert_eq!(
             unread_event_count(&groups),
             groups.iter().map(|g| g.unread_count).sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn indeterminate_and_status_name_fallback_match_in_progress() {
+        let (mut issues, groups) = groups();
+        let issue_id = groups
+            .first()
+            .expect("sample data has groups")
+            .issue_id
+            .clone();
+        let issue = issues
+            .iter_mut()
+            .find(|issue| issue.id == issue_id)
+            .expect("group issue is cached");
+        issue.status.category = Some("indeterminate".to_owned());
+        let _ = issue;
+        assert!(
+            visible_update_group_indices(
+                &groups,
+                &issues,
+                UpdateFilter::All,
+                "",
+                IssueStatusFilter::InProgress,
+            )
+            .contains(&0)
+        );
+
+        let issue = issues
+            .iter_mut()
+            .find(|issue| issue.id == issue_id)
+            .expect("group issue is cached");
+        issue.status.category = None;
+        issue.status.name = "In Progress".to_owned();
+        let _ = issue;
+        assert!(
+            visible_update_group_indices(
+                &groups,
+                &issues,
+                UpdateFilter::All,
+                "",
+                IssueStatusFilter::InProgress,
+            )
+            .contains(&0)
         );
     }
 }

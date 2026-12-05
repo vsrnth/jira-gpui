@@ -19,6 +19,14 @@ impl StatusFilter {
         Self(self.0 ^ value.0)
     }
 
+    pub fn is_selected(self, value: Self) -> bool {
+        if value == Self::ALL {
+            self == Self::ALL
+        } else {
+            self.0 & value.0 != 0
+        }
+    }
+
     pub fn matches(self, category: Option<&str>) -> bool {
         if self.0 == 0 {
             return true;

@@ -41,6 +41,8 @@ pub fn App() -> impl IntoElement {
     let context = WorkspaceContext::new();
     let owner = Owner::current();
     let section = signal(Section::Issues);
+    let desktop_rail = signal(true);
+    let sidebar_collapsed = signal(false);
     let base_url = signal(String::new());
     let email = signal(String::new());
     let api_token = signal(String::new());
@@ -54,7 +56,7 @@ pub fn App() -> impl IntoElement {
     context.actions.set(actions);
     start_automatic_refresh(context, owner);
 
-    if fixture_mode && fixture.as_deref() == Some("workspace") {
+    if fixture_mode && matches!(fixture.as_deref(), Some("workspace" | "workspace-compact")) {
         load_workspace_fixture(context);
     } else if !fixture_mode {
         match startup_from_environment() {
@@ -73,7 +75,7 @@ pub fn App() -> impl IntoElement {
         }
     }
 
-    let connect = {
+    let connect = Rc::new({
         move || {
             if onboarding_busy.get() {
                 return;
@@ -98,6 +100,7 @@ pub fn App() -> impl IntoElement {
                 match live_session_from_manual_configuration(base, account_email, token).await {
                     Ok(session) => match open_session(session, context, owner).await {
                         Ok(()) => {
+                            onboarding_busy.set(false);
                             if let Some(saved) = saved {
                                 match saved {
                                     Ok(saved) => {
@@ -125,11 +128,11 @@ pub fn App() -> impl IntoElement {
                 }
             });
         }
-    };
+    });
 
     let content = dynamic(move || {
         if context.configured.get() {
-            workspace_shell(context, section).into_element()
+            workspace_shell(context, section, desktop_rail, sidebar_collapsed).into_element()
         } else {
             onboarding(
                 context,
@@ -139,7 +142,7 @@ pub fn App() -> impl IntoElement {
                 remember_credentials,
                 onboarding_busy,
                 onboarding_error,
-                connect,
+                connect.clone(),
                 !fixture_mode,
             )
             .into_element()
@@ -153,6 +156,12 @@ pub fn App() -> impl IntoElement {
         .min_h(px(0.0))
         .bg(move || nsh_base::theme().background)
         .text_color(move || nsh_base::theme().foreground)
+        .on_layout(move |bounds: &Bounds<Points>| {
+            let next = bounds.size.width.0 >= 1020.0;
+            if desktop_rail.get_untracked() != next {
+                desktop_rail.set(next);
+            }
+        })
         .child(content)
 }
 
@@ -191,9 +200,12 @@ fn onboarding(
     remember: Signal<bool>,
     busy: Signal<bool>,
     error: Signal<String>,
-    connect: impl Fn() + 'static,
+    connect: Rc<dyn Fn()>,
     connection_enabled: bool,
 ) -> impl IntoElement {
+    let submit_site = connect.clone();
+    let submit_email = connect.clone();
+    let submit_token = connect.clone();
     let busy_copy = move || {
         if busy.get() {
             "Connecting to Jira…"
@@ -222,9 +234,9 @@ fn onboarding(
                 .child(text("Jira Desk").text_size(px(28.0)).font_weight(FontWeight::BOLD))
                 .child(text("Your assigned and watched Jira issues, with local updates and team tracking."))
                 .child(text("Have your Jira Cloud site, Atlassian email, and scoped API token ready.").text_size(px(13.0)))
-                .child(input().test_id("onboarding-site").label("Jira site").placeholder("your-team or https://your-team.atlassian.net").w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || base_url.get()).on_change(move |value: &str| base_url.set(value.to_owned())))
-                .child(input().test_id("onboarding-email").label("Atlassian email").placeholder("you@example.com").w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || email.get()).on_change(move |value: &str| email.set(value.to_owned())))
-                .child(input().test_id("onboarding-token").label("Scoped API token").placeholder("Paste your scoped Jira API token").masked(true).w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || api_token.get()).on_change(move |value: &str| api_token.set(value.to_owned())))
+                .child(input().test_id("onboarding-site").label("Jira site").placeholder("your-team or https://your-team.atlassian.net").w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || base_url.get()).on_change(move |value: &str| base_url.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_site(); } }))
+                .child(input().test_id("onboarding-email").label("Atlassian email").placeholder("you@example.com").w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || email.get()).on_change(move |value: &str| email.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_email(); } }))
+                .child(input().test_id("onboarding-token").label("Scoped API token").placeholder("Paste your scoped Jira API token").masked(true).w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || api_token.get()).on_change(move |value: &str| api_token.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_token(); } }))
                 .child(text("Needs read:jira-user, read:jira-work, and write:jira-work scopes.").text_size(px(12.0)))
                 .child(checkbox().test_id("remember-credentials").indicator_class(Some("h-4 w-4 rounded-sm border border-input bg-background checked:bg-primary checked:border-primary".into())).checked(move || remember.get()).child(text("Remember securely in system keyring")).on_change(move |checked: &bool| remember.set(*checked)))
                 .child(text("Credentials stay in the system keyring, never in app data. Jira writes always require explicit confirmation.").text_size(px(12.0)))
@@ -234,7 +246,12 @@ fn onboarding(
         )
 }
 
-fn workspace_shell(context: WorkspaceContext, section: Signal<Section>) -> impl IntoElement {
+fn workspace_shell(
+    context: WorkspaceContext,
+    section: Signal<Section>,
+    desktop_rail: Signal<bool>,
+    sidebar_collapsed: Signal<bool>,
+) -> impl IntoElement {
     let site_label = context.site_label;
     let user = context.authenticated_user;
     let nav_button = |label: &'static str,
@@ -247,64 +264,292 @@ fn workspace_shell(context: WorkspaceContext, section: Signal<Section>) -> impl 
             .child(text(label))
             .on_press(move |_: &()| section.set(selected_section))
     };
+    let desktop_rail = desktop_rail.get();
     view()
         .test_id("workspace-shell")
-        .flex_col()
+        .flex_row()
         .flex_1()
         .min_h(px(0.0))
-        .child(
-            view()
-                .test_id("shell-header")
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .px_4()
-                .py_3()
-                .border_b_1()
-                .border_color(move || nsh_base::theme().border)
-                .child(text("Jira Desk").font_weight(FontWeight::BOLD))
-                .child(text(move || site_label.get()).flex_1())
-                .child(
-                    text(move || user.get().map(|user| user.display_name).unwrap_or_default())
-                        .text_size(px(12.0)),
-                )
-                .child(
-                    button()
-                        .test_id("refresh-jira")
-                        .disabled(move || context.is_syncing.get())
-                        .child(text("Refresh Jira"))
-                        .on_press(move |_: &()| (context.actions.get().refresh)()),
-                ),
-        )
-        .child(
-            view()
-                .test_id("shell-nav")
-                .flex_row()
-                .gap_2()
-                .px_4()
-                .py_2()
-                .border_b_1()
-                .border_color(move || nsh_base::theme().border)
-                .children([
-                    nav_button("Issues", Section::Issues, section, "nav-issues").into_element(),
-                    nav_button("Activity", Section::Updates, section, "nav-updates").into_element(),
-                    nav_button("Team tracker", Section::Team, section, "nav-team").into_element(),
-                    nav_button("Settings", Section::Settings, section, "nav-settings")
-                        .into_element(),
-                ]),
-        )
-        .child(dynamic(move || match section.get() {
-            Section::Issues => issues::issues_screen(context).into_element(),
-            Section::Updates => secondary::render_updates(context),
-            Section::Team => secondary::render_team(context),
-            Section::Settings => secondary::render_settings(context),
+        .child(dynamic(move || {
+            if desktop_rail {
+                navigation_rail(context, section, sidebar_collapsed).into_element()
+            } else {
+                view().into_element()
+            }
         }))
         .child(
-            text(move || context.status.get())
-                .test_id("workspace-status")
-                .text_size(px(12.0))
-                .px_4()
-                .py_2(),
+            view()
+                .test_id("workspace-content")
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    context.window_width.set(bounds.size.width.0)
+                })
+                .child(
+                    view()
+                        .test_id("shell-header")
+                        .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .px_4()
+                        .py_3()
+                        .border_b_1()
+                        .border_color(move || nsh_base::theme().border)
+                        .child(dynamic(move || {
+                            if !desktop_rail {
+                                text("Jira Desk")
+                                    .font_weight(FontWeight::BOLD)
+                                    .into_element()
+                            } else {
+                                view().into_element()
+                            }
+                        }))
+                        .child(dynamic(move || {
+                            if !desktop_rail {
+                                text(move || site_label.get()).flex_1().into_element()
+                            } else {
+                                view().flex_1().into_element()
+                            }
+                        }))
+                        .child(dynamic(move || {
+                            if !desktop_rail {
+                                text(move || {
+                                    user.get().map(|user| user.display_name).unwrap_or_default()
+                                })
+                                .text_size(px(12.0))
+                                .into_element()
+                            } else {
+                                view().into_element()
+                            }
+                        }))
+                        .child(dynamic(move || {
+                            if desktop_rail {
+                                button()
+                                    .test_id("toggle-sidebar")
+                                    .child(text(move || {
+                                        if sidebar_collapsed.get() {
+                                            "Show navigation"
+                                        } else {
+                                            "Hide navigation"
+                                        }
+                                    }))
+                                    .on_press(move |_: &()| {
+                                        sidebar_collapsed.update(|value| *value = !*value)
+                                    })
+                                    .into_element()
+                            } else {
+                                view().into_element()
+                            }
+                        }))
+                        .child(
+                            button()
+                                .test_id("refresh-jira")
+                                .disabled(move || context.is_syncing.get())
+                                .child(text("Refresh Jira"))
+                                .on_press(move |_: &()| (context.actions.get().refresh)()),
+                        )
+                        .child(dynamic(move || {
+                            if desktop_rail {
+                                button()
+                                    .test_id("shell-account")
+                                    .child(text("Account"))
+                                    .on_press(move |_: &()| (context.actions.get().open_settings)())
+                                    .into_element()
+                            } else {
+                                view().into_element()
+                            }
+                        })),
+                )
+                .child(dynamic(move || {
+                    if !desktop_rail {
+                        view()
+                            .test_id("shell-nav")
+                            .flex_row()
+                            .gap_2()
+                            .px_4()
+                            .py_2()
+                            .border_b_1()
+                            .border_color(move || nsh_base::theme().border)
+                            .children([
+                                nav_button("Issues", Section::Issues, section, "nav-issues")
+                                    .into_element(),
+                                nav_button("Activity", Section::Updates, section, "nav-updates")
+                                    .into_element(),
+                                nav_button("Team tracker", Section::Team, section, "nav-team")
+                                    .into_element(),
+                                nav_button("Settings", Section::Settings, section, "nav-settings")
+                                    .into_element(),
+                            ])
+                            .into_element()
+                    } else {
+                        view().into_element()
+                    }
+                }))
+                .child(dynamic(move || match section.get() {
+                    Section::Issues => issues::issues_screen(context).into_element(),
+                    Section::Updates => secondary::render_updates(context),
+                    Section::Team => secondary::render_team(context),
+                    Section::Settings => secondary::render_settings(context),
+                }))
+                .child(
+                    text(move || context.status.get())
+                        .test_id("workspace-status")
+                        .text_size(px(12.0))
+                        .px_4()
+                        .py_2(),
+                ),
+        )
+}
+
+fn navigation_rail(
+    context: WorkspaceContext,
+    section: Signal<Section>,
+    collapsed: Signal<bool>,
+) -> impl IntoElement {
+    let nav_item =
+        |label: &'static str, count: Rc<dyn Fn() -> String>, target: Section, id: &'static str| {
+            button()
+                .test_id(id)
+                .accessibility_label(label)
+                .selected(move || section.get() == target)
+                .w_full()
+                .px_3()
+                .py_2()
+                .justify_start()
+                .bg(move || {
+                    if section.get() == target {
+                        nsh_base::theme().accent
+                    } else {
+                        nsh_base::theme().background
+                    }
+                })
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .w_full()
+                        .child(
+                            text(move || {
+                                if collapsed.get() {
+                                    label.chars().take(1).collect::<String>()
+                                } else {
+                                    label.to_owned()
+                                }
+                            })
+                            .flex_1(),
+                        )
+                        .child(
+                            text(move || {
+                                if collapsed.get() {
+                                    String::new()
+                                } else {
+                                    count()
+                                }
+                            })
+                            .text_size(px(12.0)),
+                        ),
+                )
+                .on_press(move |_: &()| section.set(target))
+        };
+    let issue_count: Rc<dyn Fn() -> String> =
+        Rc::new(move || context.cached.get().issues.len().to_string());
+    let updates_count: Rc<dyn Fn() -> String> = Rc::new(move || {
+        context
+            .cached
+            .get()
+            .events
+            .iter()
+            .filter(|event| event.read_state == jira_domain::UpdateReadState::Unread)
+            .count()
+            .to_string()
+    });
+    let team_count: Rc<dyn Fn() -> String> =
+        Rc::new(move || context.team_cached.get().issues.len().to_string());
+    view()
+        .test_id("shell-sidebar")
+        .role(AccessibilityRole::Navigation)
+        .label("Main navigation")
+        .flex_col()
+        .w(move || px(if collapsed.get() { 64.0 } else { 240.0 }))
+        .flex_shrink_0()
+        .min_h(px(0.0))
+        .px_3()
+        .py_4()
+        .gap_2()
+        .border_r_1()
+        .border_color(move || nsh_base::theme().border)
+        .child(
+            view()
+                .flex_col()
+                .gap_1()
+                .px_2()
+                .pb_4()
+                .child(text("Jira Desk").font_weight(FontWeight::BOLD))
+                .child(
+                    text(move || {
+                        if collapsed.get() {
+                            String::new()
+                        } else {
+                            context.site_label.get()
+                        }
+                    })
+                    .text_size(px(12.0)),
+                )
+                .child(
+                    text(move || {
+                        if collapsed.get() {
+                            String::new()
+                        } else {
+                            context
+                                .authenticated_user
+                                .get()
+                                .map(|u| u.display_name)
+                                .unwrap_or_else(|| "Local preview".to_owned())
+                        }
+                    })
+                    .text_size(px(12.0)),
+                ),
+        )
+        .child(nav_item(
+            "Issues",
+            issue_count,
+            Section::Issues,
+            "nav-issues",
+        ))
+        .child(nav_item(
+            "Activity",
+            updates_count,
+            Section::Updates,
+            "nav-updates",
+        ))
+        .child(nav_item(
+            "Team tracker",
+            team_count,
+            Section::Team,
+            "nav-team",
+        ))
+        .child(nav_item(
+            "Settings",
+            Rc::new(String::new),
+            Section::Settings,
+            "nav-settings",
+        ))
+        .child(view().flex_1())
+        .child(
+            text(move || {
+                if collapsed.get() {
+                    String::new()
+                } else if context.is_syncing.get() {
+                    "Syncing…".to_owned()
+                } else {
+                    "Connected".to_owned()
+                }
+            })
+            .text_size(px(12.0))
+            .px_2(),
         )
 }
 
@@ -315,8 +560,26 @@ fn load_workspace_fixture(context: WorkspaceContext) {
     let users = sample_data::sample_users();
     let issues = sample_data::sample_issues();
     let events = sample_data::sample_updates();
+    context.fixture_details.set(
+        issues
+            .iter()
+            .cloned()
+            .map(|issue| {
+                let id = issue.id.clone();
+                let detail = jira_domain::IssueDetail::new(
+                    jira_domain::IssueDetailCore::new(issue, Vec::new()),
+                    Vec::new(),
+                );
+                (id, detail)
+            })
+            .collect(),
+    );
     context.authenticated_user.set(users.first().cloned());
     context.users.set(users);
+    context.team_cached.set(CachedWorkspace {
+        issues: issues.clone(),
+        events: events.clone(),
+    });
     context.cached.set(CachedWorkspace { issues, events });
     context.configured.set(true);
     context
@@ -338,13 +601,14 @@ fn check_saved_login(
                 context.status.set("Verifying saved Jira login…".to_owned());
                 let (site, email, token) = saved.into_parts();
                 match live_session_from_manual_configuration(site, email, token).await {
-                    Ok(session) => {
-                        if let Err(copy) = open_session(session, context, owner).await {
+                    Ok(session) => match open_session(session, context, owner).await {
+                        Ok(()) => busy.set(false),
+                        Err(copy) => {
                             error.set(copy.clone());
                             context.status.set(copy);
                             busy.set(false);
                         }
-                    }
+                    },
                     Err(problem) => {
                         error.set(format!("{problem} Enter your credentials to continue."));
                         context.status.set(String::new());
@@ -420,24 +684,14 @@ async fn open_session(
         .configure_team_members(team_accounts)
         .await
         .map_err(|_| "Saved team settings could not be loaded.".to_owned())?;
-    let mut cached = workspace
+    let cached = workspace
         .load_cached_for_authenticated_account()
         .await
         .map_err(|_| "Cached Jira issues could not be loaded.".to_owned())?;
-    let mut team_cached = workspace
+    let team_cached = workspace
         .load_cached_team()
         .await
         .map_err(|_| "Cached team issues could not be loaded.".to_owned())?;
-    // The first interactive load is a reconciliation refresh; subsequent scheduled syncs use
-    // the incremental cursor through `refresh_automatically`.
-    if let Ok(refreshed) = workspace.refresh(&CancellationToken::new()).await {
-        cached = refreshed.cached;
-        if !workspace.team_members().is_empty()
-            && let Ok(refreshed_team) = workspace.refresh_team(&CancellationToken::new()).await
-        {
-            team_cached = refreshed_team.cached;
-        }
-    }
     if context.generation.get() != generation {
         return Ok(());
     }
@@ -455,7 +709,8 @@ async fn open_session(
     context
         .status
         .set("Connected · local cache ready".to_owned());
-    let _ = owner;
+    // Reconciliation is scheduled only after the cache is visible in the shell.
+    refresh_workspace(context, owner, false, false);
     Ok(())
 }
 
@@ -502,6 +757,14 @@ fn make_actions(
             AppearancePreference::Dark => Appearance::Dark,
         });
     });
+    let settings_section = section;
+    let open_settings = Rc::new(move || settings_section.set(Section::Settings));
+    let settings_section = section;
+    let settings_context = context;
+    let open_team_settings = Rc::new(move || {
+        settings_context.settings_category.set("team".to_owned());
+        settings_section.set(Section::Settings);
+    });
 
     let mut actions = WorkspaceActions {
         refresh,
@@ -516,6 +779,8 @@ fn make_actions(
         forget_saved_login,
         logout,
         set_appearance,
+        open_settings,
+        open_team_settings,
     };
     if inert {
         actions.refresh = Rc::new(|| {});
@@ -569,6 +834,16 @@ fn refresh_workspace(context: WorkspaceContext, owner: Owner, team: bool, automa
                     context.team_cached.set(result.cached);
                 } else {
                     context.cached.set(result.cached);
+                    if !workspace.team_members().is_empty()
+                        && let Ok(team_result) =
+                            workspace.refresh_team(&CancellationToken::new()).await
+                        && context.generation.get() == generation
+                    {
+                        context.team_cached.set(team_result.cached);
+                    }
+                }
+                if context.generation.get() != generation {
+                    return;
                 }
                 context.status.set("Jira refresh complete".to_owned());
             }
@@ -589,8 +864,13 @@ fn save_scope(context: WorkspaceContext, owner: Owner, scope: Option<String>) {
         .status
         .set("Saving scope and refreshing issues…".to_owned());
     spawn_owned(owner, async move {
+        if !wait_for_refresh_slot(context, generation).await {
+            return;
+        }
+        context.is_syncing.set(true);
         if workspace.set_jql_scope(scope.clone()).await.is_err() {
             if context.generation.get() == generation {
+                context.is_syncing.set(false);
                 context
                     .status
                     .set("Jira scope could not be saved".to_owned());
@@ -611,14 +891,28 @@ fn save_scope(context: WorkspaceContext, owner: Owner, scope: Option<String>) {
                 context.preferences.set(preferences);
                 context
                     .status
-                    .set("Jira scope saved; cached results updated".to_owned());
+                    .set("Jira scope saved; refreshing its cached results…".to_owned());
+                context.is_syncing.set(false);
                 refresh_workspace(context, owner, false, false);
             }
-            Err(_) => context
-                .status
-                .set("Jira scope was saved, but cached issues could not be loaded".to_owned()),
+            Err(_) => {
+                context.is_syncing.set(false);
+                context
+                    .status
+                    .set("Jira scope was saved, but cached issues could not be loaded".to_owned());
+            }
         }
     });
+}
+
+async fn wait_for_refresh_slot(context: WorkspaceContext, generation: u64) -> bool {
+    while context.is_syncing.get() {
+        if context.generation.get() != generation {
+            return false;
+        }
+        timer(std::time::Duration::from_millis(50)).await;
+    }
+    context.generation.get() == generation
 }
 
 fn search_users(context: WorkspaceContext, owner: Owner, query: String) {
@@ -732,12 +1026,17 @@ fn save_team(context: WorkspaceContext, owner: Owner, identifiers: Vec<String>) 
                 .set("Team is too large; reduce it to the configured member limit".to_owned());
             return;
         }
+        if !wait_for_refresh_slot(context, generation).await {
+            return;
+        }
+        context.is_syncing.set(true);
         let accounts = members
             .iter()
             .filter_map(|member| AccountId::new(member.account_id.clone()).ok())
             .collect();
         if workspace.configure_team_members(accounts).await.is_err() {
             if context.generation.get() == generation {
+                context.is_syncing.set(false);
                 context
                     .status
                     .set("Team settings could not be saved".to_owned());
@@ -761,11 +1060,15 @@ fn save_team(context: WorkspaceContext, owner: Owner, identifiers: Vec<String>) 
             Ok(cached) => {
                 context.team_cached.set(cached);
                 context.status.set("Team membership saved".to_owned());
+                context.is_syncing.set(false);
                 refresh_workspace(context, owner, true, false);
             }
-            Err(_) => context
-                .status
-                .set("Team membership saved; team cache could not be loaded".to_owned()),
+            Err(_) => {
+                context.is_syncing.set(false);
+                context
+                    .status
+                    .set("Team membership saved; team cache could not be loaded".to_owned());
+            }
         }
     });
 }
@@ -970,7 +1273,7 @@ fn FixtureOnboardingRoot() -> impl IntoElement {
         signal(true),
         signal(false),
         signal(String::new()),
-        || {},
+        Rc::new(|| {}),
         false,
     )
 }
@@ -985,7 +1288,7 @@ fn FixtureWorkspaceRoot() -> impl IntoElement {
         .actions
         .set(make_actions(context, owner, section, true));
     load_workspace_fixture(context);
-    workspace_shell(context, section)
+    workspace_shell(context, section, signal(true), signal(false))
 }
 
 #[cfg(all(test, feature = "ui-automation"))]
