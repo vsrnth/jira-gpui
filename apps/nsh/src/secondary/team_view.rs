@@ -1,0 +1,461 @@
+use jira_domain::{Issue, IssueId, Timestamp};
+use nsh_base::{
+    DataTableColumn, DataTableRows, DataTableSelection, DataTableSort, DataTableSortDirection,
+    button, data_table,
+};
+use nsh_core::prelude::*;
+
+use crate::workspace::WorkspaceContext;
+
+use super::{action_button, detail_pair};
+use super::team::{TeamSort, TeamSortDirection, TeamSortField, TeamTicketRow, team_ticket_rows};
+
+/// Sortable in-progress tickets with a read-only local detail pane.
+pub(crate) fn render_team(context: WorkspaceContext) -> AnyElement {
+    let sort = signal(TeamSort::default());
+    let table_width = signal(596.0_f32);
+    let cached = context.team_cached;
+    let selected = context.team_selected_issue;
+    let actions = context.actions.get();
+
+    view()
+        .test_id("team-screen")
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(
+            view()
+                .flex_col()
+                .gap_1()
+                .px_5()
+                .py_3()
+                .border_b_1()
+                .border_color(move || nsh_base::theme().border)
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(text("In-progress team tickets").text_size(px(20.0)).font_weight(FontWeight(600)))
+                        .child(view().flex_row().gap_2()
+                            .child(action_button("Configure team", "team-configure", {
+                                let actions = actions.clone();
+                                move || (actions.open_team_settings)()
+                            }))
+                            .child(action_button("Refresh", "team-refresh", {
+                                let actions = actions.clone();
+                                move || (actions.refresh_team)()
+                            }))),
+                )
+                .child(text(move || {
+                    let prefs = context.preferences.get();
+                    let count = context.team_members.get().len().max(prefs.team_members.len());
+                    let cached = cached.get();
+                    let rows = team_ticket_rows(&cached.issues, &cached.events, &context.users.get(), Timestamp::now_utc(), TeamSort::default());
+                    if count == 0 {
+                        "No teammates configured · configure a team to see assigned work".to_owned()
+                    } else {
+                        format!("{} in-progress tickets displayed · {count} configured {} · cached updates remain isolated from Jira issues", rows.len(), if count == 1 { "team member" } else { "team members" })
+                    }
+                }).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground)),
+        )
+        .child(dynamic(move || {
+            let cache = cached.get();
+            let mut rows = team_ticket_rows(
+                &cache.issues,
+                &cache.events,
+                &context.users.get(),
+                Timestamp::now_utc(),
+                sort.get(),
+            );
+            let configured = !context.team_members.get().is_empty()
+                || !context.preferences.get().team_members.is_empty();
+            let compact = crate::layout::compact(context.window_width.get());
+            if selected.get().is_none() && !compact && let Some(first) = rows.first() {
+                selected.set(Some(first.issue_id.clone()));
+            }
+            let selected_id = selected.get();
+            let active_issue = selected_id
+                .as_ref()
+                .and_then(|id| cache.issues.iter().find(|issue| &issue.id == id));
+            let active_row = selected_id
+                .as_ref()
+                .and_then(|id| rows.iter().find(|row| &row.issue_id == id))
+                .cloned();
+            let detail = active_issue
+                .zip(active_row.as_ref())
+                .map(|(issue, row)| team_issue_detail(issue, row, actions.clone()))
+                .unwrap_or_else(|| empty_team_detail(configured));
+
+            if compact {
+                if active_issue.is_some() {
+                    compact_team_detail(detail, selected)
+                } else {
+                    compact_team_list(&rows, selected, configured)
+                }
+            } else {
+                let table = team_table(&mut rows, selected, sort);
+                crate::layout::split_panes(
+                    table,
+                    detail,
+                    table_width,
+                    context.window_width,
+                    "team-detail-divider",
+                )
+            }
+            .into_element()
+        }))
+        .into_element()
+}
+
+fn team_table(
+    rows: &mut [TeamTicketRow],
+    selected: Signal<Option<IssueId>>,
+    sort: Signal<TeamSort>,
+) -> AnyElement {
+    let columns = [
+        ("ticket", "Ticket", 96.0, 76.0),
+        ("summary", "Summary", 280.0, 140.0),
+        ("assignee", "Assignee", 150.0, 100.0),
+        ("age", "Age", 72.0, 56.0),
+    ]
+    .into_iter()
+    .map(|(key, title, width, min_width)| {
+        let mut column = DataTableColumn::default();
+        column.key = key.into();
+        column.title = Some(title.into());
+        column.width = Some(px(width));
+        column.min_width = Some(px(min_width));
+        column.sortable = true;
+        column.movable = Some(false);
+        column
+    })
+    .collect::<Vec<_>>();
+    let values = DataTableRows::new(rows.len())
+        .texts("ticket", rows.iter().map(|row| row.key.as_str()))
+        .texts("summary", rows.iter().map(|row| row.summary.as_str()))
+        .texts("assignee", rows.iter().map(|row| row.assignee.as_str()))
+        .texts("age", rows.iter().map(|row| row.age.as_str()));
+    let selection_index = selected
+        .get()
+        .as_ref()
+        .and_then(|id| rows.iter().position(|row| &row.issue_id == id));
+    let selection = selection_index.map(|row| {
+        let mut selection = DataTableSelection::default();
+        selection.row = Some(row as u32);
+        selection
+    });
+    let mut table_sort = DataTableSort::default();
+    table_sort.key = match sort.get().field {
+        TeamSortField::Ticket => "ticket",
+        TeamSortField::Summary => "summary",
+        TeamSortField::Assignee => "assignee",
+        TeamSortField::Age => "age",
+    }
+    .into();
+    table_sort.direction = match sort.get().direction {
+        TeamSortDirection::Ascending => DataTableSortDirection::Ascending,
+        TeamSortDirection::Descending => DataTableSortDirection::Descending,
+    };
+    let rows_for_select = rows
+        .iter()
+        .map(|row| row.issue_id.clone())
+        .collect::<Vec<_>>();
+    let table = data_table()
+        .test_id("team-ticket-table")
+        .h_full()
+        .flex_1()
+        .min_h(px(0.0))
+        .min_w(px(0.0))
+        .accessibility_label("In-progress team tickets")
+        .row_height(px(44.0))
+        .columns(columns)
+        .data(values)
+        .sort(Some(table_sort))
+        .selection(selection)
+        .on_selection_change(move |next: &Option<DataTableSelection>| {
+            if let Some(row) = next.and_then(|selection| selection.row) {
+                selected.set(rows_for_select.get(row as usize).cloned());
+            }
+        })
+        .on_sort_change(move |next: &Option<DataTableSort>| {
+            let Some(next) = next else {
+                sort.set(TeamSort::default());
+                return;
+            };
+            let field = match next.key.as_ref() {
+                "ticket" => TeamSortField::Ticket,
+                "summary" => TeamSortField::Summary,
+                "assignee" => TeamSortField::Assignee,
+                "age" => TeamSortField::Age,
+                _ => return,
+            };
+            sort.set(TeamSort {
+                field,
+                direction: match next.direction {
+                    DataTableSortDirection::Ascending => TeamSortDirection::Ascending,
+                    DataTableSortDirection::Descending => TeamSortDirection::Descending,
+                },
+            });
+        });
+    table.into_element()
+}
+
+fn empty_team_detail(configured: bool) -> AnyElement {
+    view()
+        .test_id("team-detail-empty")
+        .role(AccessibilityRole::Summary)
+        .label(if configured {
+            "No in-progress team issues are available"
+        } else {
+            "Team tracker is not configured"
+        })
+        .flex_1()
+        .justify_center()
+        .items_center()
+        .gap_2()
+        .child(
+            text(if configured {
+                "No in-progress tickets"
+            } else {
+                "Configure a team to get started"
+            })
+            .font_weight(FontWeight(600)),
+        )
+        .child(
+            text(if configured {
+                "Refresh after the team issue cache is available."
+            } else {
+                "Choose teammates in Settings to see their work."
+            })
+            .text_size(px(13.0)),
+        )
+        .into_element()
+}
+
+fn compact_team_detail(detail: AnyElement, selected: Signal<Option<IssueId>>) -> AnyElement {
+    view()
+        .test_id("team-mobile-detail")
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(action_button(
+            "Back to team tickets",
+            "team-detail-back",
+            move || selected.set(None),
+        ))
+        .child(detail)
+        .into_element()
+}
+
+fn compact_team_list(
+    rows: &[TeamTicketRow],
+    selected: Signal<Option<IssueId>>,
+    configured: bool,
+) -> AnyElement {
+    if rows.is_empty() {
+        return empty_team_detail(configured);
+    }
+    scroll()
+        .test_id("team-compact-list")
+        .flex_1()
+        .min_h(px(0.0))
+        .child(view().flex_col().children(rows.iter().map(|row| {
+            let id = row.issue_id.clone();
+            let key = row.key.clone();
+            let summary = row.summary.clone();
+            let assignee = row.assignee.clone();
+            let age = row.age.clone();
+            let selected_id = id.clone();
+            button()
+                .test_id("team-ticket-select")
+                .selected(move || selected.get().as_ref() == Some(&selected_id))
+                .flex_col()
+                .items_start()
+                .gap_1()
+                .px_4()
+                .py_3()
+                .border_b_1()
+                .border_color(move || nsh_base::theme().border)
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .gap_2()
+                        .child(text(key).font_weight(FontWeight(600)))
+                        .child(
+                            text(age)
+                                .text_size(px(12.0))
+                                .text_color(move || nsh_base::theme().muted_foreground),
+                        ),
+                )
+                .child(text(summary).font_weight(FontWeight(500)))
+                .child(
+                    text(format!("{assignee} · {}", row.latest_update))
+                        .text_size(px(12.0))
+                        .text_color(move || nsh_base::theme().muted_foreground),
+                )
+                .on_press(move |_: &()| selected.set(Some(id.clone())))
+                .into_element()
+        })))
+        .into_element()
+}
+
+fn team_issue_detail(
+    issue: &Issue,
+    row: &TeamTicketRow,
+    actions: crate::workspace::WorkspaceActions,
+) -> AnyElement {
+    let key = issue.key.to_string();
+    let id = issue.id.clone();
+    let linked = issue.linked_issues.iter().map(|linked| {
+        view()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .py_1()
+            .child(text(linked.key.to_string()).font_weight(FontWeight(600)))
+            .child(
+                text(linked.relationship.clone())
+                    .text_size(px(12.0))
+                    .text_color(move || nsh_base::theme().muted_foreground),
+            )
+            .child(text(linked.summary.clone().unwrap_or_default()).flex_1())
+            .child(text(linked.status.clone().unwrap_or_default()).text_size(px(12.0)))
+            .into_element()
+    });
+    let created = crate::presentation::format_timestamp_for(issue.created_at, None);
+    let updated = crate::presentation::format_timestamp_for(row.updated_at, None);
+    let due = issue
+        .due_date
+        .map(|date| date.to_string())
+        .unwrap_or_else(|| "No due date".to_owned());
+    let assignee = row.assignee.clone();
+    let reporter = issue
+        .reporter_display_name
+        .clone()
+        .unwrap_or_else(|| "Reporter unavailable".to_owned());
+    let description = issue
+        .description_text
+        .clone()
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or_else(|| "No cached description is available.".to_owned());
+    let open_issue = actions.open_issue.clone();
+    scroll()
+        .test_id("team-issue-detail")
+        .role(AccessibilityRole::Group)
+        .label(format!("{key}: {}", issue.summary))
+        .flex_1()
+        .min_h(px(0.0))
+        .min_w(px(0.0))
+        .child(
+            view()
+                .flex_col()
+                .gap_4()
+                .px_5()
+                .py_4()
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            text(format!("{}  /  {key}", issue.project.name))
+                                .text_size(px(13.0))
+                                .text_color(move || nsh_base::theme().muted_foreground)
+                                .flex_1(),
+                        )
+                        .child(action_button(
+                            "Open in Issues",
+                            "team-open-in-issues",
+                            move || (open_issue)(id.clone()),
+                        )),
+                )
+                .child(
+                    text(issue.summary.clone())
+                        .text_size(px(24.0))
+                        .font_weight(FontWeight(600)),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            text(issue.issue_type.name.clone())
+                                .text_size(px(13.0))
+                                .text_color(move || nsh_base::theme().muted_foreground),
+                        )
+                        .child(text("·").text_color(move || nsh_base::theme().muted_foreground))
+                        .child(text(issue.status.name.clone()).text_size(px(13.0)))
+                        .child(text("·").text_color(move || nsh_base::theme().muted_foreground))
+                        .child(
+                            text(
+                                issue
+                                    .priority
+                                    .name
+                                    .clone()
+                                    .unwrap_or_else(|| "No priority".to_owned()),
+                            )
+                            .text_size(px(13.0)),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .gap_2()
+                        .child(text("Latest activity").font_weight(FontWeight(600)))
+                        .child(text(row.latest_update.clone()).text_size(px(13.0)))
+                        .child(
+                            text(format!("Updated {updated} · Age {}", row.age))
+                                .text_size(px(12.0))
+                                .text_color(move || nsh_base::theme().muted_foreground),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .gap_2()
+                        .child(text("Description").font_weight(FontWeight(600)))
+                        .child(
+                            text(description)
+                                .text_size(px(13.0))
+                                .p_3()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(move || nsh_base::theme().border),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .gap_2()
+                        .child(text("Linked issues").font_weight(FontWeight(600)))
+                        .children(linked),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .gap_2()
+                        .child(text("Details").font_weight(FontWeight(600)))
+                        .child(detail_pair("Assignee", assignee))
+                        .child(detail_pair("Reporter", reporter))
+                        .child(detail_pair(
+                            "Status category",
+                            issue
+                                .status
+                                .category
+                                .clone()
+                                .unwrap_or_else(|| "Uncategorized".to_owned()),
+                        ))
+                        .child(detail_pair("Created", created))
+                        .child(detail_pair("Updated", updated))
+                        .child(detail_pair("Due date", due)),
+                ),
+        )
+        .into_element()
+}
