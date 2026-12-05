@@ -1111,7 +1111,7 @@ fn test_notification(context: WorkspaceContext, owner: Owner) {
         .status
         .set("Sending local desktop notification…".to_owned());
     let generation = context.generation.get();
-    let diagnostics = crate::diagnostics::DiagnosticsSink::from_environment();
+    let diagnostics = crate::diagnostics::DiagnosticsSink::process_environment();
     diagnostics.desktop_notification_test_started();
     spawn_owned(owner, async move {
         let status = match workspace.test_desktop_notification().await {

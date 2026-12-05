@@ -17,7 +17,7 @@ use std::{
     collections::{HashSet, VecDeque},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -61,9 +61,15 @@ struct SinkState {
 impl DiagnosticsSink {
     /// Construct the process sink. Any environment or filesystem failure
     /// yields a disabled sink and is intentionally not returned to startup.
-    pub(crate) fn from_environment() -> Self {
-        let directory = crate::local_data::prepare_diagnostics_directory_from_environment().ok();
-        Self::from_prepared_directory(directory)
+    pub(crate) fn process_environment() -> Self {
+        static PROCESS_SINK: OnceLock<DiagnosticsSink> = OnceLock::new();
+        PROCESS_SINK
+            .get_or_init(|| {
+                let directory =
+                    crate::local_data::prepare_diagnostics_directory_from_environment().ok();
+                Self::from_prepared_directory(directory)
+            })
+            .clone()
     }
 
     /// Injectable constructor used by the GPUI adapter and tests. The path is
@@ -261,7 +267,6 @@ impl DiagnosticsSink {
         ));
     }
 
-    #[cfg(test)]
     pub(crate) fn gpui_decode_fallback(
         &self,
         flow: DiagnosticFlow,

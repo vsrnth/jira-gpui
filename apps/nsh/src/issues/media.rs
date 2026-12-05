@@ -78,11 +78,15 @@ pub(super) fn image_diagnostic(
     )
 }
 
-pub(super) fn safe_image_pixels(mime_type: &str, bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+pub(super) fn safe_image_pixels(
+    cached_mime_type: &str,
+    response_mime_type: &str,
+    bytes: &[u8],
+) -> Option<(u32, u32, Vec<u8>)> {
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
         return None;
     }
-    let format = policy::fetched_image_format(mime_type, mime_type, bytes)?;
+    let format = policy::fetched_image_format(cached_mime_type, response_mime_type, bytes)?;
     let format = match format {
         policy::MediaFormat::Png => image::ImageFormat::Png,
         policy::MediaFormat::Jpeg => image::ImageFormat::Jpeg,
@@ -273,9 +277,11 @@ mod tests {
 
     #[test]
     fn image_decode_rejects_non_image_bytes_and_oversized_payloads() {
-        assert!(safe_image_pixels("image/png", b"not an image").is_none());
-        assert!(safe_image_pixels("image/png", &vec![0; MAX_IMAGE_BYTES + 1]).is_none());
-        assert!(safe_image_pixels("text/plain", b"not an image").is_none());
+        assert!(safe_image_pixels("image/png", "image/png", b"not an image").is_none());
+        assert!(
+            safe_image_pixels("image/png", "image/png", &vec![0; MAX_IMAGE_BYTES + 1]).is_none()
+        );
+        assert!(safe_image_pixels("text/plain", "text/plain", b"not an image").is_none());
     }
 
     #[test]
@@ -316,10 +322,24 @@ mod tests {
         ];
 
         for (mime, bytes) in cases {
-            let (width, height, pixels) = safe_image_pixels(mime, &bytes)
+            let (width, height, pixels) = safe_image_pixels(mime, mime, &bytes)
                 .unwrap_or_else(|| panic!("bounded decode rejected {mime}"));
             assert_eq!((width, height), (2, 2), "{mime}");
             assert_eq!(pixels.len(), 2 * 2 * 4, "{mime}");
         }
+    }
+
+    #[test]
+    fn bounded_decode_accepts_octet_stream_and_jpeg_aliases_with_valid_signatures() {
+        let rgb = vec![0x44, 0x99, 0xdd].repeat(4);
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode(&rgb, 2, 2, image::ExtendedColorType::Rgb8)
+            .expect("encode JPEG fixture");
+
+        assert!(safe_image_pixels("image/jpeg", "application/octet-stream", &jpeg).is_some());
+        assert!(safe_image_pixels("image/jpg", "image/jpeg", &jpeg).is_some());
+        assert!(safe_image_pixels("text/plain", "application/octet-stream", &jpeg).is_none());
+        assert!(safe_image_pixels("image/jpeg", "text/plain", &jpeg).is_none());
     }
 }

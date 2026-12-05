@@ -645,7 +645,7 @@ fn load_rich_images(
     use crate::diagnostics::{
         DiagnosticErrorKind, DiagnosticFlow, ImageFetchResult, ImageStateReason,
     };
-    let diagnostics = crate::diagnostics::DiagnosticsSink::from_environment();
+    let diagnostics = crate::diagnostics::DiagnosticsSink::process_environment();
     let load_token = diagnostics.begin_image_load();
     let flow = DiagnosticFlow::SelectedDetail;
     let docs = std::iter::once(detail.core.issue.rich_description.as_ref())
@@ -681,36 +681,72 @@ fn load_rich_images(
                     height: media::inline_image_height(),
                     max_bytes: media::inline_image_max_bytes(),
                 };
-                let cached = workspace
+                let cached_result = workspace
                     .cached_attachment_image(request.clone(), &cancellation)
-                    .await
-                    .ok()
-                    .flatten();
-                let image = match cached {
-                    Some(image) => Some(image),
-                    None => workspace
-                        .fetch_attachment_image(request, &cancellation)
-                        .await
-                        .ok(),
+                    .await;
+                let image_result = match cached_result {
+                    Ok(Some(image)) => Ok(image),
+                    Ok(None) => {
+                        workspace
+                            .fetch_attachment_image(request, &cancellation)
+                            .await
+                    }
+                    Err(cache_error)
+                        if cache_error.kind() == jira_application::ErrorKind::Cancelled =>
+                    {
+                        Err(cache_error)
+                    }
+                    Err(cache_error) => {
+                        if let Some(read_diagnostic) = cache_error.attachment_diagnostic() {
+                            diagnostics.attachment_read_diagnostic(
+                                flow,
+                                load_token,
+                                candidate_ordinal,
+                                0,
+                                source,
+                                read_diagnostic,
+                            );
+                        }
+                        workspace
+                            .fetch_attachment_image(request, &cancellation)
+                            .await
+                    }
                 };
-                let Some(image) = image else {
-                    diagnostics.image_fetch_result(
-                        flow,
-                        load_token,
-                        candidate_ordinal,
-                        0,
-                        source,
-                        ImageFetchResult::Failed(DiagnosticErrorKind::Upstream),
-                    );
-                    diagnostics.image_state(
-                        flow,
-                        load_token,
-                        candidate_ordinal,
-                        0,
-                        source,
-                        ImageStateReason::Failed,
-                    );
-                    continue;
+                let image = match image_result {
+                    Ok(image) => image,
+                    Err(error) => {
+                        if let Some(read_diagnostic) = error.attachment_diagnostic() {
+                            diagnostics.attachment_read_diagnostic(
+                                flow,
+                                load_token,
+                                candidate_ordinal,
+                                0,
+                                source,
+                                read_diagnostic,
+                            );
+                        }
+                        diagnostics.image_fetch_result(
+                            flow,
+                            load_token,
+                            candidate_ordinal,
+                            0,
+                            source,
+                            ImageFetchResult::Failed(DiagnosticErrorKind::from(error.kind())),
+                        );
+                        diagnostics.image_state(
+                            flow,
+                            load_token,
+                            candidate_ordinal,
+                            0,
+                            source,
+                            if error.kind() == jira_application::ErrorKind::Cancelled {
+                                ImageStateReason::Cancelled
+                            } else {
+                                ImageStateReason::Failed
+                            },
+                        );
+                        continue;
+                    }
                 };
                 let (response_mime, signature, diagnostic_preflight, accepted) =
                     media::image_diagnostic(
@@ -750,7 +786,7 @@ fn load_rich_images(
                     continue;
                 }
                 let Some((width, height, rgba)) =
-                    media::safe_image_pixels(&image.mime_type, &image.bytes)
+                    media::safe_image_pixels(&mime_type, &image.mime_type, &image.bytes)
                 else {
                     diagnostics.image_fetch_result(
                         flow,
@@ -767,6 +803,14 @@ fn load_rich_images(
                         0,
                         source,
                         ImageStateReason::Failed,
+                    );
+                    diagnostics.gpui_decode_fallback(
+                        flow,
+                        load_token,
+                        candidate_ordinal,
+                        0,
+                        source,
+                        crate::diagnostics::DecodeFallbackReason::DecodeFailed,
                     );
                     continue;
                 };
