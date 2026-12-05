@@ -51,6 +51,53 @@ final class JiraDeskUITests: XCTestCase {
         XCTAssertTrue(issues.isSelected, "Issues should be selected at workspace startup")
         assertBounded(issues, inside: window, name: "Issues navigation")
 
+        let listToolbar = try require(app.groups["issues-list-toolbar"], "issue list search and filter toolbar")
+        assertBounded(listToolbar, inside: window, name: "issue list toolbar")
+        let searchNode = listToolbar.descendants(matching: .any)["issues-search"]
+        let searchField: XCUIElement
+        if searchNode.waitForExistence(timeout: 2) {
+            searchField = searchNode.elementType == .textField
+                ? searchNode
+                : try require(searchNode.descendants(matching: .textField).firstMatch, "issue search input")
+        } else {
+            searchField = try require(listToolbar.textFields["Issue key or summary"], "issue search input")
+        }
+        assertBounded(searchField, inside: window, name: "issue search field")
+        let allFilter = try require(app.buttons["Filter issues: All"], "All issues filter")
+        let todoFilter = try require(app.buttons["Filter issues: To do"], "To do issues filter")
+        let widen = try require(app.buttons["split-pane-widen"], "Widen list pane")
+        let narrow = try require(app.buttons["split-pane-narrow"], "Narrow list pane")
+        assertBounded(widen, inside: window, name: "Widen list pane control")
+        assertBounded(narrow, inside: window, name: "Narrow list pane control")
+        XCTAssertTrue(listToolbar.frame.contains(widen.frame), "pane width controls should live with the issue list toolbar")
+        XCTAssertTrue(listToolbar.frame.contains(narrow.frame), "pane width controls should live with the issue list toolbar")
+        let initialToolbarWidth = listToolbar.frame.width
+        widen.click()
+        XCTAssertTrue(waitForWidth(of: listToolbar, greaterThan: initialToolbarWidth + 8),
+                      "Widen should increase the list toolbar width")
+        narrow.click()
+        XCTAssertTrue(waitForWidth(of: listToolbar, within: 8, of: initialToolbarWidth),
+                      "Narrow should restore the list toolbar width")
+        XCTAssertTrue(allFilter.isSelected, "All issues should be the initial filter")
+        searchField.click()
+        searchField.typeText("DESK-179")
+        let searchedIssue = try require(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open DESK-179:")).firstMatch,
+            "issue returned by key search"
+        )
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open DESK-184:")).firstMatch.exists,
+                       "search should exclude non-matching fixture issues")
+        assertBounded(searchedIssue, inside: window, name: "searched issue row")
+        searchField.click()
+        searchField.typeKey("a", modifierFlags: .command)
+        searchField.typeKey(.delete, modifierFlags: [])
+        todoFilter.click()
+        XCTAssertTrue(todoFilter.isSelected, "To do filter should expose selected state")
+        XCTAssertTrue(searchedIssue.waitForExistence(timeout: 3), "the fixture To do issue should remain discoverable")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open DESK-184:")).firstMatch.exists)
+        allFilter.click()
+        XCTAssertTrue(allFilter.isSelected, "All filter should restore the complete cached issue list")
+
         let firstIssue = try require(
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open DESK-184:")).firstMatch,
             "first cached issue row"
@@ -59,6 +106,19 @@ final class JiraDeskUITests: XCTestCase {
         XCTAssertGreaterThan(firstIssue.frame.height, 44, "issue rows should have a usable target")
         firstIssue.click()
         XCTAssertTrue(app.staticTexts["Surface Jira update notifications in the desktop feed"].waitForExistence(timeout: 3))
+        XCTAssertTrue(firstIssue.isSelected, "the opened issue row should expose its selected state")
+        XCTAssertFalse(searchedIssue.isSelected, "other cached rows should remain unselected")
+
+        let properties = try require(app.groups["issue-detail-properties"], "grouped issue metadata")
+        assertBounded(properties, inside: window, name: "issue detail properties")
+        XCTAssertGreaterThan(properties.frame.height, 60, "metadata should occupy a visible grouped region")
+        XCTAssertGreaterThan(properties.descendants(matching: .staticText).count, 3,
+                             "properties group should expose multiple metadata values")
+        let actions = try require(app.groups["issue-detail-actions"], "outlined issue action group")
+        assertBounded(actions, inside: window, name: "issue detail actions")
+        XCTAssertGreaterThan(actions.frame.width, 240, "action group should have usable width")
+        XCTAssertGreaterThan(actions.descendants(matching: .button).count, 2,
+                             "the grouped action surface should expose issue actions")
 
         let divider = try require(app.descendants(matching: .any)["issues-list-detail-divider"], "issue list/detail divider")
         assertBounded(divider, inside: window, name: "issue list/detail region")
@@ -84,7 +144,8 @@ final class JiraDeskUITests: XCTestCase {
         activity.click()
         let account = try require(app.buttons["shell-account"], "Account settings affordance")
         account.click()
-        XCTAssertTrue(settings.isSelected, "Account should open Settings without signing out")
+        attachWindowScreenshot(named: "nsh-account-settings", window: window)
+        XCTAssertTrue(waitForSelected(settings, timeout: 4), "Account should open Settings without signing out")
     }
 
     func testNshCompactWorkspaceFixture() throws {
@@ -101,6 +162,11 @@ final class JiraDeskUITests: XCTestCase {
             assertBounded(element, inside: window, name: "compact \(name) navigation")
         }
         XCTAssertTrue(issues.isSelected)
+        let listToolbar = try require(app.groups["issues-list-toolbar"], "compact issue list search and filters")
+        assertBounded(listToolbar, inside: window, name: "compact issue list toolbar")
+        XCTAssertTrue(listToolbar.descendants(matching: .any)["issues-search"].exists
+                      || listToolbar.textFields["Issue key or summary"].exists)
+        XCTAssertTrue(app.buttons["Filter issues: All"].exists)
 
         let firstIssue = try require(
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open DESK-184:")).firstMatch,
@@ -115,6 +181,8 @@ final class JiraDeskUITests: XCTestCase {
         attachWindowScreenshot(named: "nsh-compact-issue-detail", window: window)
         back.click()
         XCTAssertTrue(firstIssue.waitForExistence(timeout: 3), "Back should restore the compact issue list")
+        XCTAssertTrue(listToolbar.waitForExistence(timeout: 3), "Back should restore search and filters")
+        XCTAssertTrue(app.buttons["Filter issues: To do"].exists)
 
         activity.click()
         XCTAssertTrue(activity.isSelected)
@@ -176,6 +244,38 @@ final class JiraDeskUITests: XCTestCase {
         screenshot.name = name
         screenshot.lifetime = .keepAlways
         add(screenshot)
+    }
+
+    private func waitForWidth(of element: XCUIElement, greaterThan threshold: CGFloat) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { object, _ in
+                guard let element = object as? XCUIElement else { return false }
+                return element.frame.width > threshold
+            },
+            object: element
+        )
+        return XCTWaiter.wait(for: [expectation], timeout: 3) == .completed
+    }
+
+    private func waitForWidth(of element: XCUIElement, within tolerance: CGFloat, of expected: CGFloat) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { object, _ in
+                guard let element = object as? XCUIElement else { return false }
+                return abs(element.frame.width - expected) <= tolerance
+            },
+            object: element
+        )
+        return XCTWaiter.wait(for: [expectation], timeout: 3) == .completed
+    }
+
+    private func waitForSelected(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { object, _ in
+                (object as? XCUIElement)?.isSelected == true
+            },
+            object: element
+        )
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
     private func require(_ element: XCUIElement, _ identifier: String) throws -> XCUIElement {
