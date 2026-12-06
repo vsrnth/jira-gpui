@@ -325,6 +325,7 @@ pub(crate) fn render_settings(context: WorkspaceContext) -> AnyElement {
     );
     let category = context.settings_category;
     scroll()
+        .bounces(|| !reduce_motion())
         .test_id("settings-screen")
         .flex_1()
         .min_h(px(0.0))

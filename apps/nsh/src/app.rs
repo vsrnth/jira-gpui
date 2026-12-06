@@ -324,7 +324,7 @@ fn onboarding(
         .test_id("onboarding-screen")
         .flex_1()
         .min_h(px(0.0))
-        .child(scroll().flex_1().child(
+        .child(scroll().bounces(|| !reduce_motion()).flex_1().child(
             view()
                 .h_full()
                 .min_h(px(700.0))
@@ -1579,6 +1579,56 @@ mod ui_automation_tests {
     use super::*;
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn onboarding_scroll_bounces_follow_reduce_motion_environment() {
+        use std::sync::{Arc, Mutex};
+
+        use nsh_core::{ApproxTextEngine, MountBatch, MountItem, platform::Os};
+        use nsh_engine::{LocalEngine, MountSink};
+
+        #[derive(Clone, Default)]
+        struct ScrollBehaviorSink(Arc<Mutex<Vec<(nsh_core::NodeId, bool, bool)>>>);
+
+        impl MountSink for ScrollBehaviorSink {
+            fn submit(&self, batch: MountBatch) {
+                let mut seen = self.0.lock().expect("mount sink lock");
+                for item in batch.items {
+                    if let MountItem::ScrollBehavior { id, behavior } = item {
+                        seen.push((id, behavior.enabled, behavior.bounces));
+                    }
+                }
+            }
+        }
+
+        let mut config = EngineConfig::new(Root::of::<FixtureOnboardingRoot>());
+        config.environment.os = Os::MacOs;
+        config.environment.reduce_motion = false;
+        let mut environment = config.environment;
+        let sink = ScrollBehaviorSink::default();
+        let mounted = sink.0.clone();
+        let mut engine = LocalEngine::start(config, ApproxTextEngine, sink)
+            .expect("local onboarding fixture starts on the MacOS target");
+
+        let initial = mounted.lock().expect("mount sink lock").clone();
+        assert_eq!(initial.len(), 1, "fixture has one app-declared scroll");
+        let (scroll_id, enabled, bounces) = initial[0];
+        assert!(enabled, "reduce motion leaves scrolling enabled");
+        assert!(bounces, "ordinary scroll edges recoil by default");
+
+        environment.reduce_motion = true;
+        engine.control().set_environment(environment);
+        engine.pump();
+        let reduced = mounted.lock().expect("mount sink lock").clone();
+        assert_eq!(reduced.last(), Some(&(scroll_id, true, false)));
+
+        environment.reduce_motion = false;
+        engine.control().set_environment(environment);
+        engine.pump();
+        let restored = mounted.lock().expect("mount sink lock").clone();
+        assert_eq!(restored.last(), Some(&(scroll_id, true, true)));
+    }
 
     #[test]
     fn onboarding_has_semantic_identity_and_fits_a_narrow_window() {

@@ -351,6 +351,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
                                         .into_element()
                                     })
                                 })
+                                .bounces(|| !reduce_motion())
                                 .keys(move || {
                                     row_keys
                                         .iter()
@@ -1368,7 +1369,7 @@ fn detail_panel(
                 detail.set(DetailState { issue_id: None, detail: None, loading: false, error: None });
             }).child(text("Back to issues")).into_element()
         }))
-        .child(scroll().flex_1().child(dynamic(move || {
+        .child(scroll().bounces(|| !reduce_motion()).flex_1().child(dynamic(move || {
         let state = detail.get();
         if state.loading {
             return text("Loading Jira issue…").into_element();

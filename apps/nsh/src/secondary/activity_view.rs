@@ -439,6 +439,7 @@ fn activity_list(
                         .into_element()
                 } else {
                     scroll()
+                        .bounces(|| !reduce_motion())
                         .flex_1()
                         .min_h(px(0.0))
                         .child(view().flex_col().children(rows))
@@ -728,6 +729,7 @@ fn update_reading_pane(
         .map(|issue| issue.project.name.clone())
         .unwrap_or_else(|| "Jira project".to_owned());
     scroll()
+        .bounces(|| !reduce_motion())
         .test_id("update-reading-pane")
         .role(AccessibilityRole::Group)
         .label(format!("{key}: {summary}"))

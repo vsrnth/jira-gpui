@@ -266,6 +266,7 @@ fn team_table(
         .map(|row| row.issue_id.clone())
         .collect::<Vec<_>>();
     let table = data_table()
+        .bounces(|| !reduce_motion())
         .test_id("team-ticket-table")
         .h_full()
         .flex_1()
@@ -404,6 +405,7 @@ fn compact_team_list(
         return empty_team_detail(configured);
     }
     scroll()
+        .bounces(|| !reduce_motion())
         .test_id("team-compact-list")
         .flex_1()
         .min_h(px(0.0))
@@ -515,6 +517,7 @@ fn team_issue_detail(
         .clone()
         .unwrap_or_else(|| "Uncategorized".to_owned());
     scroll()
+        .bounces(|| !reduce_motion())
         .test_id("team-issue-detail")
         .role(AccessibilityRole::Group)
         .label(format!("{key}: {}", issue.summary))
