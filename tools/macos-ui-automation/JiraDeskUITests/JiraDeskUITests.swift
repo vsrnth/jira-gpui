@@ -21,15 +21,40 @@ final class JiraDeskUITests: XCTestCase {
         let siteGroup = try require(app.groups["onboarding-site"], "Jira site input group")
         let emailGroup = try require(app.groups["onboarding-email"], "Atlassian email input group")
         let tokenGroup = try require(app.groups["onboarding-token"], "scoped API token input group")
+        let siteLabel = try require(app.staticTexts["Jira site"], "visible Jira site label")
+        let emailLabel = try require(app.staticTexts["Atlassian email"], "visible Atlassian email label")
+        let tokenLabel = try require(app.staticTexts["Scoped API token"], "visible scoped token label")
         let site = try require(siteGroup.descendants(matching: .textField).firstMatch, "Jira site field")
         let email = try require(emailGroup.descendants(matching: .textField).firstMatch, "Atlassian email field")
         let token = try require(tokenGroup.secureTextFields.firstMatch, "scoped API token field")
         let connect = try require(app.buttons["connect-to-jira"], "Connect to Jira")
+        for (label, field, name) in [
+            (siteLabel, site, "site"),
+            (emailLabel, email, "email"),
+            (tokenLabel, token, "token"),
+        ] {
+            assertBounded(label, inside: window, name: "\(name) sign-in label")
+            assertBounded(field, inside: window, name: "\(name) sign-in field")
+            XCTAssertLessThan(label.frame.minY, field.frame.minY,
+                              "the \(name) label should remain above its input")
+            XCTAssertLessThanOrEqual(label.frame.maxY, field.frame.minY + 4,
+                                     "the \(name) label should not overlap its input")
+            XCTAssertGreaterThanOrEqual(field.frame.minX, label.frame.minX - 2,
+                                        "the \(name) field should stay aligned with its label")
+        }
+        XCTAssertLessThan(siteLabel.frame.minY, emailLabel.frame.minY,
+                          "sign-in fields should retain their vertical order")
+        XCTAssertLessThan(emailLabel.frame.minY, tokenLabel.frame.minY,
+                          "sign-in fields should retain their vertical order")
         XCTAssertFalse(connect.isEnabled, "fixture connection must remain inert")
         site.click()
         site.typeText("\n")
-        XCTAssertFalse(connect.isEnabled, "Enter must not submit or enable fixture connection")
+        XCTAssertFalse(connect.isEnabled, "Enter must not enable fixture connection")
         XCTAssertTrue(siteGroup.exists, "Enter must leave onboarding mounted")
+        XCTAssertTrue(siteLabel.exists && emailLabel.exists && tokenLabel.exists,
+                      "field labels should remain visible after Enter")
+        XCTAssertTrue(site.exists && email.exists && token.exists,
+                      "all sign-in inputs should remain available after validation")
 
         for (element, name) in [(site, "site"), (email, "email"), (token, "token"), (connect, "connect")] {
             assertFiniteBounded(element.frame, name: "NSH onboarding \(name)")
@@ -139,6 +164,14 @@ final class JiraDeskUITests: XCTestCase {
                           "issue actions should remain bounded by the detail pane")
         XCTAssertGreaterThan(actions.descendants(matching: .button).count, 2,
                              "the grouped action surface should expose issue actions")
+        let commentsToggle = try require(app.buttons["issue-comments-toggle"], "named issue comments disclosure")
+        let attachmentsToggle = try require(app.buttons["issue-attachments-toggle"], "named issue attachments disclosure")
+        XCTAssertTrue(commentsToggle.label.hasPrefix("Comments,"), "comments disclosure should have a useful accessible name")
+        XCTAssertTrue(attachmentsToggle.label.hasPrefix("Attachments,"), "attachments disclosure should have a useful accessible name")
+        assertBounded(commentsToggle, inside: window, name: "issue comments disclosure")
+        assertBounded(attachmentsToggle, inside: window, name: "issue attachments disclosure")
+        XCTAssertTrue(commentsToggle.isHittable, "comments disclosure should be routable")
+        XCTAssertTrue(attachmentsToggle.isHittable, "attachments disclosure should be routable")
 
         let linkedIssues = try require(app.groups["issue-detail-linked-issues"], "bordered linked issues section")
         assertBounded(linkedIssues, inside: window, name: "linked issues section")
@@ -168,6 +201,36 @@ final class JiraDeskUITests: XCTestCase {
         account.click()
         attachWindowScreenshot(named: "nsh-account-settings", window: window)
         XCTAssertTrue(waitForSelected(settings, timeout: 4), "Account should open Settings without signing out")
+        let appearanceCategory = try require(
+            app.descendants(matching: .any)["settings-category-appearance"],
+            "Settings Appearance tab"
+        )
+        assertBounded(appearanceCategory, inside: window, name: "Settings Appearance tab")
+        XCTAssertTrue(appearanceCategory.isSelected, "Appearance should be the initially selected Settings tab")
+        let systemAppearance = try require(
+            app.descendants(matching: .any)["appearance-system"],
+            "System appearance choice"
+        )
+        let lightAppearance = try require(
+            app.descendants(matching: .any)["appearance-light"],
+            "Light appearance choice"
+        )
+        let darkAppearance = try require(
+            app.descendants(matching: .any)["appearance-dark"],
+            "Dark appearance choice"
+        )
+        for (choice, name) in [(systemAppearance, "System"), (lightAppearance, "Light"), (darkAppearance, "Dark")] {
+            assertBounded(choice, inside: window, name: "\(name) appearance choice")
+        }
+        XCTAssertTrue(systemAppearance.isSelected, "System appearance should expose its selected state initially")
+        lightAppearance.click()
+        XCTAssertTrue(waitForSelected(lightAppearance, timeout: 3), "Light appearance should expose its selected state")
+        XCTAssertFalse(systemAppearance.isSelected, "System appearance should clear its selected state")
+        attachWindowScreenshot(named: "nsh-settings-light-appearance", window: window)
+        darkAppearance.click()
+        XCTAssertTrue(waitForSelected(darkAppearance, timeout: 3), "Dark appearance should expose its selected state")
+        XCTAssertFalse(lightAppearance.isSelected, "Light appearance should clear its selected state")
+        attachWindowScreenshot(named: "nsh-settings-dark-appearance", window: window)
     }
 
     func testNshCompactWorkspaceFixture() throws {
