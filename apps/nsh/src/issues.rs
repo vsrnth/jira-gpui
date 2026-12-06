@@ -444,7 +444,8 @@ fn exact_lookup_button(
         .py_1()
         .rounded_md()
         .border_1()
-        .border_color(move || nsh_base::theme().border)
+        .border_color(crate::layout::CONTROL_OUTLINE)
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
         .on_press(move || {
             let Some(key) = normalized_issue_key(&query.get()) else {
                 lookup_state.set("Enter a valid Jira issue key.".to_owned());
@@ -572,7 +573,8 @@ fn search_field(query: Signal<String>) -> impl IntoElement {
         .py_1()
         .rounded_md()
         .border_1()
-        .border_color(move || nsh_base::theme().border)
+        .border_color(crate::layout::CONTROL_OUTLINE)
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
         .on_change(move |value: &str| query.set(value.to_owned()))
 }
 
@@ -792,7 +794,7 @@ fn load_rich_images(
         spawn(async move {
             let mut resident_bytes = 0_usize;
             let mut resolved = Vec::new();
-            for (candidate_index, (attachment_id, _filename, mime_type, source)) in
+            for (candidate_index, (attachment_id, _filename, _alt_text, mime_type, source)) in
                 requests.into_iter().enumerate()
             {
                 if cancellation.is_cancelled() || session_generation.get() != session_at_start {
@@ -1007,6 +1009,10 @@ fn issue_row(
     let selected_for_background = selected;
     let style_fill_id = style_issue_id.clone();
     let style_background_id = style_issue_id.clone();
+    let style_issue_type_id = style_issue_id.clone();
+    let style_assignee_id = style_issue_id.clone();
+    let style_priority_id = style_issue_id.clone();
+    let style_updated_id = style_issue_id.clone();
     let (status_background, status_foreground) =
         status_colors(status.as_str(), status_category.as_str());
     button()
@@ -1090,7 +1096,15 @@ fn issue_row(
                                 .child(
                                     text(view_model.issue_type.clone())
                                         .text_size(px(13.0))
-                                        .text_color(move || nsh_base::theme().muted_foreground),
+                                        .text_color(move || {
+                                            if selected_for_semantics.get().as_ref()
+                                                == Some(&style_issue_type_id)
+                                            {
+                                                AdaptiveColor::rgb(0x536075, 0x8B96A8)
+                                            } else {
+                                                nsh_base::theme().muted_foreground
+                                            }
+                                        }),
                                 ),
                         )
                         .child(
@@ -1115,21 +1129,27 @@ fn issue_row(
                         .flex_row()
                         .flex_wrap()
                         .gap_3()
-                        .child(
-                            text(assignee)
-                                .text_size(px(13.0))
-                                .text_color(move || nsh_base::theme().muted_foreground),
-                        )
-                        .child(
-                            text(priority)
-                                .text_size(px(13.0))
-                                .text_color(move || nsh_base::theme().muted_foreground),
-                        )
-                        .child(
-                            text(updated)
-                                .text_size(px(13.0))
-                                .text_color(move || nsh_base::theme().muted_foreground),
-                        ),
+                        .child(text(assignee).text_size(px(13.0)).text_color(move || {
+                            if selected_for_semantics.get().as_ref() == Some(&style_assignee_id) {
+                                AdaptiveColor::rgb(0x536075, 0x8B96A8)
+                            } else {
+                                nsh_base::theme().muted_foreground
+                            }
+                        }))
+                        .child(text(priority).text_size(px(13.0)).text_color(move || {
+                            if selected_for_semantics.get().as_ref() == Some(&style_priority_id) {
+                                AdaptiveColor::rgb(0x536075, 0x8B96A8)
+                            } else {
+                                nsh_base::theme().muted_foreground
+                            }
+                        }))
+                        .child(text(updated).text_size(px(13.0)).text_color(move || {
+                            if selected_for_semantics.get().as_ref() == Some(&style_updated_id) {
+                                AdaptiveColor::rgb(0x536075, 0x8B96A8)
+                            } else {
+                                nsh_base::theme().muted_foreground
+                            }
+                        })),
                 ),
         )
 }
@@ -1273,6 +1293,36 @@ fn linked_issue_section(
         );
     }
     section.child(rows).into_element()
+}
+
+fn issue_section_trigger(
+    test_id: &'static str,
+    label: &'static str,
+    count: usize,
+    expanded: Signal<bool>,
+    full_width: bool,
+) -> AnyElement {
+    let trigger = view()
+        .test_id(test_id)
+        .role(AccessibilityRole::Button)
+        .label(format!("{label}, {count}"))
+        .accessibility_state(move || nsh_core::AccessibilityState {
+            expanded: Some(expanded.get()),
+            ..nsh_core::AccessibilityState::default()
+        })
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+        .on_press(move || expanded.update(|open| *open = !*open))
+        .child(text(format!("{label}  {count}")).font_weight(FontWeight(700)));
+    let trigger = if full_width {
+        trigger
+            .w_full()
+            .py_2()
+            .border_t_1()
+            .border_color(move || nsh_base::theme().border)
+    } else {
+        trigger
+    };
+    trigger.into_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1433,6 +1483,29 @@ fn detail_panel(
             .child(transition_control(detail, workspace, owner, transitions, request_generation))
             .child(assignee_control(detail, workspace, owner, assignee, assignee_query, request_generation))
             .child(watch_control(detail, workspace, owner, watch_state, authenticated_user, request_generation));
+        let image_docs = std::iter::once(issue.rich_description.as_ref())
+            .chain(detail_view.comments.iter().map(|comment| comment.rich_body.as_ref()))
+            .flatten()
+            .collect::<Vec<_>>();
+        let image_labels = rich_content::image_ids(&image_docs)
+            .into_iter()
+            .map(|(id, filename, alt_text, _, _)| {
+                let label = alt_text
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|alt| !alt.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        let filename = filename.trim();
+                        if filename.is_empty() {
+                            format!("Jira image {id}")
+                        } else {
+                            filename.to_owned()
+                        }
+                    });
+                (id, label)
+            })
+            .collect();
         let mut content = view()
             .flex_col()
             .gap_4()
@@ -1460,7 +1533,7 @@ fn detail_panel(
                 .flex_col().gap_2()
                 .child(text("Details").text_size(px(15.0)).font_weight(FontWeight(700)))
                 .child(property_table))
-            .child(rich_content::render_gallery(preview_images))
+            .child(rich_content::render_gallery(preview_images, image_labels))
             .child(linked_issue_section(
                 &issue,
                 actions,
@@ -1469,9 +1542,13 @@ fn detail_panel(
                 compact_mode,
             ))
             .child(view().flex_row().items_center().justify_between().border_t_1().border_color(move || nsh_base::theme().border).pt_3()
-                .child(button().accessibility_label(format!("{} comments, toggle section", issue_detail.comments.len()))
-                    .on_press(move || comments_open.update(|open| *open = !*open))
-                    .child(text(format!("Comments  {}", issue_detail.comments.len())).font_weight(FontWeight(700))))
+                .child(issue_section_trigger(
+                    "issue-comments-toggle",
+                    "Comments",
+                    issue_detail.comments.len(),
+                    comments_open,
+                    false,
+                ))
                 .child(button().accessibility_label("Comment options")
                     .on_press(move || comment_options_open.update(|open| *open = !*open))
                     .child(text("···"))))
@@ -1497,8 +1574,10 @@ fn detail_panel(
                         .child(text("Write comment")))
                     .into_element()
             }))
-            .child(if comments_open.get() {
-                view().flex_col().gap_2().children(detail_view.comments.iter().map(|comment| {
+            .child(dynamic({
+                let comments = detail_view.comments.clone();
+                move || if comments_open.get() {
+                view().flex_col().gap_2().children(comments.iter().map(|comment| {
                     let body = comment.rich_body.as_ref().map(|doc| rich_content::render_document(doc, preview_images).into_element())
                         .unwrap_or_else(|| text(comment.body.clone()).into_element());
                     view().flex_col().gap_1().p_2().border_b_1().border_color(move || nsh_base::theme().border).child(view().flex_row().items_center().justify_between()
@@ -1507,11 +1586,19 @@ fn detail_panel(
                         .child(body)
                         .child(if let Some(updated) = comment.updated.as_ref() { text(format!("Edited {updated}")).text_size(px(10.0)).into_element() } else { view().into_element() })
                 })).into_element()
-            } else { view().into_element() })
-            .child(button().w_full().py_2().border_t_1().border_color(move || nsh_base::theme().border).accessibility_label(format!("{} attachments, toggle section", issue_detail.core.attachments.len()))
-                .on_press(move || attachments_open.update(|open| *open = !*open))
-                .child(text(format!("Attachments  {}", issue_detail.core.attachments.len())).font_weight(FontWeight(700))))
-            .child(if attachments_open.get() { view().flex_col().gap_2().children(issue_detail.core.attachments.iter().cloned().map(|attachment| {
+            } else { view().into_element() }
+            }))
+            .child(issue_section_trigger(
+                "issue-attachments-toggle",
+                "Attachments",
+                issue_detail.core.attachments.len(),
+                attachments_open,
+                true,
+            ))
+            .child(dynamic({
+                let attachments = issue_detail.core.attachments.clone();
+                let attachment_issue_id = issue.id.clone();
+                move || if attachments_open.get() { view().flex_col().gap_2().children(attachments.iter().cloned().map(|attachment| {
                 view()
                     .flex_row()
                     .items_center()
@@ -1520,12 +1607,13 @@ fn detail_panel(
                     .child(media::download_button(
                         owner,
                         workspace,
-                        issue.id.clone(),
+                        attachment_issue_id.clone(),
                         attachment,
                         download_message,
                         download_busy,
                     ))
-            })).into_element() } else { view().into_element() })
+            })).into_element() } else { view().into_element() }
+            }))
             .child(text(move || download_message.get()));
         let target_id = issue.id.clone();
         let target_key = issue.key.to_string();
@@ -1732,6 +1820,88 @@ mod comment_recovery_tests {
             Some(&issue_id),
             &issue_id
         ));
+    }
+}
+
+#[cfg(all(test, feature = "ui-automation", target_os = "macos"))]
+mod accessibility_fixture_tests {
+    use super::*;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+
+    #[component]
+    fn IssueAccessibilityFixture() -> impl IntoElement {
+        let comments_open = signal(false);
+        let attachments_open = signal(false);
+        let image = jira_domain::RichImage {
+            attachment_id: "fixture-image-1".to_owned(),
+            filename: "diagram.png".to_owned(),
+            mime_type: "image/png".to_owned(),
+            alt_text: Some("Authored diagram".to_owned()),
+            width: Some(1),
+            height: Some(1),
+        };
+        let document =
+            jira_domain::RichTextDocument::new(vec![jira_domain::RichBlock::Image(image)], false);
+        let images = signal(vec![(
+            "fixture-image-1".to_owned(),
+            ImageSrc::rgba(1, 1, [30_u8, 80, 160, 255]),
+        )]);
+        view()
+            .child(issue_section_trigger(
+                "issue-comments-toggle",
+                "Comments",
+                2,
+                comments_open,
+                false,
+            ))
+            .child(issue_section_trigger(
+                "issue-attachments-toggle",
+                "Attachments",
+                1,
+                attachments_open,
+                true,
+            ))
+            .child(rich_content::render_document(&document, images))
+    }
+
+    #[test]
+    fn disclosure_triggers_update_expanded_state_and_resolved_image_name_is_exposed() {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<IssueAccessibilityFixture>()))
+            .expect("local accessibility fixture starts without Jira access");
+        app.wait_for("id:issue-comments-toggle")
+            .expect("Comments trigger is rendered");
+        app.wait_for("id:issue-attachments-toggle")
+            .expect("Attachments trigger is rendered");
+        app.wait_for("label:Authored diagram")
+            .expect("resolved image exposes its authored alt text");
+
+        let expanded = |app: &Headless, id| {
+            app.screen()
+                .accessibility_state(id)
+                .map(|state| state.expanded)
+        };
+        assert_eq!(expanded(&app, "id:issue-comments-toggle"), Ok(Some(false)));
+        assert_eq!(
+            expanded(&app, "id:issue-attachments-toggle"),
+            Ok(Some(false))
+        );
+        assert!(app.screen().matches("label:Comments, 2").unwrap());
+        assert!(app.screen().matches("label:Attachments, 1").unwrap());
+
+        app.press("id:issue-comments-toggle")
+            .expect("Comments trigger activates locally");
+        app.wait(std::time::Duration::from_millis(50))
+            .expect("expanded state settles");
+        assert_eq!(expanded(&app, "id:issue-comments-toggle"), Ok(Some(true)));
+        app.press("id:issue-attachments-toggle")
+            .expect("Attachments trigger activates locally");
+        app.wait(std::time::Duration::from_millis(50))
+            .expect("expanded state settles");
+        assert_eq!(
+            expanded(&app, "id:issue-attachments-toggle"),
+            Ok(Some(true))
+        );
     }
 }
 

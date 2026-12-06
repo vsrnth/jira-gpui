@@ -13,13 +13,19 @@ use url::Url;
 
 pub(super) fn image_ids(
     documents: &[&RichTextDocument],
-) -> Vec<(String, String, String, crate::diagnostics::ImageSource)> {
+) -> Vec<(
+    String,
+    String,
+    Option<String>,
+    String,
+    crate::diagnostics::ImageSource,
+)> {
     use crate::diagnostics::ImageSource;
 
     fn walk(
         blocks: &[RichBlock],
         depth: usize,
-        output: &mut Vec<(String, String, String, ImageSource)>,
+        output: &mut Vec<(String, String, Option<String>, String, ImageSource)>,
     ) {
         if depth > 24 || output.len() >= 16 {
             return;
@@ -29,11 +35,12 @@ pub(super) fn image_ids(
                 RichBlock::Image(image) if !image.attachment_id.is_empty() => {
                     if !output
                         .iter()
-                        .any(|(id, _, _, _)| id == &image.attachment_id)
+                        .any(|(id, _, _, _, _)| id == &image.attachment_id)
                     {
                         output.push((
                             image.attachment_id.clone(),
                             image.filename.clone(),
+                            image.alt_text.clone(),
                             image.mime_type.clone(),
                             ImageSource::ResolvedAdf,
                         ));
@@ -85,11 +92,12 @@ pub(super) fn image_ids(
             if !image.attachment_id.is_empty()
                 && !output
                     .iter()
-                    .any(|(id, _, _, _)| id == &image.attachment_id)
+                    .any(|(id, _, _, _, _)| id == &image.attachment_id)
             {
                 output.push((
                     image.attachment_id.clone(),
                     image.filename.clone(),
+                    image.alt_text.clone(),
                     image.mime_type.clone(),
                     ImageSource::FallbackCandidate,
                 ));
@@ -99,7 +107,10 @@ pub(super) fn image_ids(
     output
 }
 
-pub(super) fn render_gallery(images: Signal<Vec<(String, ImageSrc)>>) -> impl IntoElement {
+pub(super) fn render_gallery(
+    images: Signal<Vec<(String, ImageSrc)>>,
+    labels: std::collections::HashMap<String, String>,
+) -> impl IntoElement {
     dynamic(move || {
         let resolved = images.get();
         if resolved.is_empty() {
@@ -109,11 +120,13 @@ pub(super) fn render_gallery(images: Signal<Vec<(String, ImageSrc)>>) -> impl In
             .flex_col()
             .gap_2()
             .child(text("Image previews").font_weight(FontWeight(700)))
-            .children(
-                resolved
-                    .into_iter()
-                    .map(|(_, source)| nsh_core::element::image(source).w(px(480.0))),
-            )
+            .children(resolved.into_iter().map(|(id, source)| {
+                let label = labels
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Jira image {id}"));
+                nsh_core::element::image(source).label(label).w(px(480.0))
+            }))
             .into_element()
     })
 }
@@ -347,14 +360,26 @@ fn render_blocks(
             RichBlock::Image(image) => dynamic({
                 let id = image.attachment_id.clone();
                 let filename = image.filename.clone();
+                let alt_text = image.alt_text.clone();
                 move || {
+                    let label = image_accessible_name(alt_text.as_deref(), &filename, &id);
                     images
                         .get()
                         .into_iter()
                         .find(|(candidate, _)| candidate == &id)
-                        .map(|(_, src)| nsh_core::element::image(src).w(px(480.0)).into_element())
+                        .map(|(_, src)| {
+                            nsh_core::element::image(src)
+                                .label(label.clone())
+                                .w(px(480.0))
+                                .into_element()
+                        })
                         .unwrap_or_else(|| {
-                            text(format!("Image: {filename} (preview unavailable)")).into_element()
+                            text(format!(
+                                "Image: {} (preview unavailable)",
+                                filename_for_display(&filename)
+                            ))
+                            .label(format!("{label} (preview unavailable)"))
+                            .into_element()
                         })
                 }
             })
@@ -362,6 +387,30 @@ fn render_blocks(
             RichBlock::Placeholder { label } => text(label.clone()).into_element(),
         })
         .collect()
+}
+
+fn filename_for_display(filename: &str) -> &str {
+    let filename = filename.trim();
+    if filename.is_empty() {
+        "unnamed image"
+    } else {
+        filename
+    }
+}
+
+fn image_accessible_name(alt_text: Option<&str>, filename: &str, id: &str) -> String {
+    alt_text
+        .map(str::trim)
+        .filter(|alt| !alt.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let filename = filename_for_display(filename);
+            if filename == "unnamed image" {
+                format!("Jira image {id}")
+            } else {
+                filename.to_owned()
+            }
+        })
 }
 
 fn render_inlines(inlines: &[RichInline]) -> impl IntoElement {
@@ -496,9 +545,25 @@ mod tests {
         let catalog = image_ids(&[&resolved]);
         assert_eq!(catalog.len(), 2);
         assert_eq!(catalog[0].0, "resolved");
-        assert_eq!(catalog[0].3, ImageSource::ResolvedAdf);
+        assert_eq!(catalog[0].4, ImageSource::ResolvedAdf);
         assert_eq!(catalog[1].0, "fallback");
-        assert_eq!(catalog[1].3, ImageSource::FallbackCandidate);
+        assert_eq!(catalog[1].4, ImageSource::FallbackCandidate);
+    }
+
+    #[test]
+    fn image_accessible_name_prefers_alt_then_filename_then_identity() {
+        assert_eq!(
+            image_accessible_name(Some("  Diagram  "), "file.png", "att-42"),
+            "Diagram"
+        );
+        assert_eq!(
+            image_accessible_name(Some("  "), " file.png ", "att-42"),
+            "file.png"
+        );
+        assert_eq!(
+            image_accessible_name(None, "  ", "att-42"),
+            "Jira image att-42"
+        );
     }
 
     #[test]
