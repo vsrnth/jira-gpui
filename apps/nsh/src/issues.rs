@@ -1302,18 +1302,62 @@ fn issue_section_trigger(
     count: usize,
     expanded: Signal<bool>,
     full_width: bool,
+    chevron_rotation: AnimatedValue,
 ) -> AnyElement {
     let trigger = view()
         .test_id(test_id)
         .role(AccessibilityRole::Button)
         .label(format!("{label}, {count}"))
+        .focusable(true)
         .accessibility_state(move || nsh_core::AccessibilityState {
             expanded: Some(expanded.get()),
             ..nsh_core::AccessibilityState::default()
         })
         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-        .on_press(move || expanded.update(|open| *open = !*open))
-        .child(text(format!("{label}  {count}")).font_weight(FontWeight(700)));
+        .on_press(move |event: &PressEvent| {
+            let open = !expanded.get();
+            expanded.set(open);
+            if event.clicks > 0 && !reduce_motion() {
+                chevron_rotation.timing(
+                    if open { 90.0 } else { 0.0 },
+                    120.0,
+                    crate::layout::UI_EASE_OUT,
+                );
+            } else {
+                chevron_rotation.set(if open { 90.0 } else { 0.0 });
+            }
+        })
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(text(format!("{label}  {count}")).font_weight(FontWeight(700)))
+                .child(
+                    view()
+                        .w(px(12.0))
+                        .h(px(16.0))
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .accessibility_elements_hidden(true)
+                        .child(
+                            canvas(|| {
+                                Painter::new()
+                                    .line_width(1.5)
+                                    .stroke_style_from_view(nsh_core::SvgPaint::CurrentColor)
+                                    .begin_path()
+                                    .move_to(5.0, 3.0)
+                                    .line_to(9.0, 8.0)
+                                    .line_to(5.0, 13.0)
+                                    .stroke()
+                            })
+                            .w(px(12.0))
+                            .h(px(16.0))
+                            .bind_rotate(&chevron_rotation),
+                        ),
+                ),
+        );
     let trigger = if full_width {
         trigger
             .w_full()
@@ -1324,6 +1368,36 @@ fn issue_section_trigger(
         trigger
     };
     trigger.into_element()
+}
+
+fn issue_comment_options_toggle(open: Signal<bool>, progress: AnimatedValue) -> impl IntoElement {
+    view()
+        .test_id("issue-comment-options-toggle")
+        .role(AccessibilityRole::Button)
+        .label("Comment options")
+        .focusable(true)
+        .accessibility_state(move || nsh_core::AccessibilityState {
+            expanded: Some(open.get()),
+            ..nsh_core::AccessibilityState::default()
+        })
+        .w(px(32.0))
+        .h(px(32.0))
+        .mr_3()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+        .on_press(move |event: &PressEvent| {
+            let opening = !open.get();
+            open.set(opening);
+            if opening && event.clicks > 0 && !reduce_motion() {
+                progress.set(0.0);
+                progress.timing(1.0, 150.0, crate::layout::UI_EASE_OUT);
+            } else {
+                progress.set(1.0);
+            }
+        })
+        .child(text("···"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1358,6 +1432,31 @@ fn detail_panel(
     window_width: Signal<f32>,
     list_pane_width: Signal<f32>,
 ) -> impl IntoElement {
+    // These values outlive issue-detail rerenders so a pointer toggle retargets
+    // from the current angle instead of rebuilding at the settled endpoint.
+    let comments_chevron_rotation = animated_value(if comments_open.get_untracked() {
+        90.0
+    } else {
+        0.0
+    });
+    let attachments_chevron_rotation = animated_value(if attachments_open.get_untracked() {
+        90.0
+    } else {
+        0.0
+    });
+    let menu_progress = animated_value(1.0);
+    let menu_opacity = menu_progress.interpolate(&[0.0, 1.0], &[0.85, 1.0]);
+    let menu_scale = menu_progress.interpolate(&[0.0, 1.0], &[0.97, 1.0]);
+    effect(move || {
+        let reduce = reduce_motion();
+        if reduce {
+            comments_chevron_rotation.set(if comments_open.get() { 90.0 } else { 0.0 });
+            attachments_chevron_rotation.set(if attachments_open.get() { 90.0 } else { 0.0 });
+        }
+        if reduce || !comment_options_open.get() {
+            menu_progress.set(1.0);
+        }
+    });
     view().flex_col().flex_1().min_h(px(0.0)).gap_0().pl_8().pr_4().pt_4()
         .child(dynamic(move || {
             if !compact_mode.get() || !compact_detail_visible.get() { return view().into_element(); }
@@ -1549,18 +1648,25 @@ fn detail_panel(
                     issue_detail.comments.len(),
                     comments_open,
                     false,
+                    comments_chevron_rotation,
                 ))
-                .child(button().accessibility_label("Comment options")
-                    .on_press(move || comment_options_open.update(|open| *open = !*open))
-                    .child(text("···"))))
+                .child(issue_comment_options_toggle(
+                    comment_options_open,
+                    menu_progress,
+                )))
             .child(dynamic(move || {
                 if !comment_options_open.get() { return view().into_element(); }
-                view().role(AccessibilityRole::Menu).flex_col().gap_1().p_2()
+                view().test_id("issue-comment-options-menu").role(AccessibilityRole::Menu).flex_col().items_end().gap_1().p_2().mr_3()
+                    .origin_top_right()
+                    .bind_opacity(&menu_opacity)
+                    .bind_scale(&menu_scale)
                     .child(button().accessibility_label(if comments_open.get() { "Hide comments and attachments" } else { "View comments" })
                         .on_press(move || {
                             let open = !comments_open.get();
                             comments_open.set(open);
                             attachments_open.set(open);
+                            comments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
+                            attachments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
                             comment_options_open.set(false);
                         })
                         .child(text(move || if comments_open.get() { "Hide comments and attachments" } else { "View comments" })))
@@ -1569,6 +1675,7 @@ fn detail_panel(
                         .on_press(move || {
                             if workspace.get().is_none() { return; }
                             comments_open.set(true);
+                            comments_chevron_rotation.set(90.0);
                             comment_composer_open.set(true);
                             comment_options_open.set(false);
                         })
@@ -1595,6 +1702,7 @@ fn detail_panel(
                 issue_detail.core.attachments.len(),
                 attachments_open,
                 true,
+                attachments_chevron_rotation,
             ))
             .child(dynamic({
                 let attachments = issue_detail.core.attachments.clone();
@@ -1855,6 +1963,7 @@ mod accessibility_fixture_tests {
                 2,
                 comments_open,
                 false,
+                animated_value(0.0),
             ))
             .child(issue_section_trigger(
                 "issue-attachments-toggle",
@@ -1862,8 +1971,35 @@ mod accessibility_fixture_tests {
                 1,
                 attachments_open,
                 true,
+                animated_value(0.0),
             ))
             .child(rich_content::render_document(&document, images))
+    }
+
+    #[component]
+    fn CommentOptionsFixture() -> impl IntoElement {
+        let open = signal(false);
+        let progress = animated_value(1.0);
+        let opacity = progress.interpolate(&[0.0, 1.0], &[0.85, 1.0]);
+        let scale = progress.interpolate(&[0.0, 1.0], &[0.97, 1.0]);
+        view()
+            .child(issue_comment_options_toggle(open, progress))
+            .child(dynamic(move || {
+                if !open.get() {
+                    return view().into_element();
+                }
+                view()
+                    .test_id("issue-comment-options-menu")
+                    .role(AccessibilityRole::Menu)
+                    .flex_col()
+                    .p_2()
+                    .child(
+                        button()
+                            .accessibility_label("View comments")
+                            .child(text("View comments")),
+                    )
+                    .into_element()
+            }))
     }
 
     #[test]
@@ -1892,15 +2028,67 @@ mod accessibility_fixture_tests {
 
         app.press("id:issue-comments-toggle")
             .expect("Comments trigger activates locally");
-        app.wait(std::time::Duration::from_millis(50))
-            .expect("expanded state settles");
         assert_eq!(expanded(&app, "id:issue-comments-toggle"), Ok(Some(true)));
         app.press("id:issue-attachments-toggle")
             .expect("Attachments trigger activates locally");
-        app.wait(std::time::Duration::from_millis(50))
-            .expect("expanded state settles");
         assert_eq!(
             expanded(&app, "id:issue-attachments-toggle"),
+            Ok(Some(true))
+        );
+        app.press("id:issue-comments-toggle")
+            .expect("rapid disclosure reversal remains available");
+        assert_eq!(expanded(&app, "id:issue-comments-toggle"), Ok(Some(false)));
+        app.press("id:issue-comments-toggle")
+            .expect("rapid disclosure reversal retargets immediately");
+        assert_eq!(expanded(&app, "id:issue-comments-toggle"), Ok(Some(true)));
+    }
+
+    #[test]
+    fn comment_options_pointer_press_mounts_menu_and_updates_expanded_state() {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<CommentOptionsFixture>()))
+            .expect("local comment options fixture starts without Jira access");
+        app.wait_for("id:issue-comment-options-toggle")
+            .expect("comment options trigger is rendered");
+        assert_eq!(
+            app.screen()
+                .accessibility_state("id:issue-comment-options-toggle")
+                .map(|state| state.expanded),
+            Ok(Some(false))
+        );
+        app.press("id:issue-comment-options-toggle")
+            .expect("comment options trigger receives pointer press");
+        assert_eq!(
+            app.screen()
+                .accessibility_state("id:issue-comment-options-toggle")
+                .map(|state| state.expanded),
+            Ok(Some(true))
+        );
+        app.wait_for("id:issue-comment-options-menu")
+            .expect("pointer press mounts the options menu");
+        assert!(app.screen().matches("label:View comments").unwrap());
+        assert_eq!(
+            app.screen()
+                .accessibility_state("id:issue-comment-options-toggle")
+                .map(|state| state.expanded),
+            Ok(Some(true))
+        );
+    }
+
+    #[test]
+    fn disclosure_trigger_activates_from_keyboard_without_waiting_for_motion() {
+        let mut config = EngineConfig::new(Root::of::<IssueAccessibilityFixture>());
+        config.environment.os = nsh_core::platform::Os::MacOs;
+        let mut app = Headless::start(config)
+            .expect("local macOS accessibility fixture starts without Jira access");
+        app.wait_for("id:issue-comments-toggle")
+            .expect("Comments trigger is rendered");
+        app.press_key("tab").expect("keyboard reaches a disclosure");
+        app.press_key("return")
+            .expect("keyboard activates disclosure immediately");
+        assert_eq!(
+            app.screen()
+                .accessibility_state("id:issue-comments-toggle")
+                .map(|state| state.expanded),
             Ok(Some(true))
         );
     }

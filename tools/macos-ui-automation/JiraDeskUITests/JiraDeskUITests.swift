@@ -264,6 +264,7 @@ final class JiraDeskUITests: XCTestCase {
         assertBounded(back, inside: window, name: "compact detail back action")
         XCTAssertFalse(app.descendants(matching: .any)["issues-list-detail-divider"].exists)
         attachWindowScreenshot(named: "nsh-compact-issue-detail", window: window)
+        try verifyCompactCommentOptions(in: window)
         back.click()
         XCTAssertTrue(firstIssue.waitForExistence(timeout: 3), "Back should restore the compact issue list")
         XCTAssertTrue(listToolbar.waitForExistence(timeout: 3), "Back should restore search and filters")
@@ -414,6 +415,45 @@ final class JiraDeskUITests: XCTestCase {
         teamBack.click()
         XCTAssertTrue(teamList.waitForExistence(timeout: 3), "Back should restore the compact Team ticket list")
         XCTAssertTrue(ticket.waitForExistence(timeout: 3), "Back should retain the selected fixture row")
+    }
+
+    private func verifyCompactCommentOptions(in window: XCUIElement) throws {
+        let comments = try require(app.buttons["issue-comments-toggle"], "Comments disclosure")
+        let attachments = try require(app.buttons["issue-attachments-toggle"], "Attachments disclosure")
+        assertBounded(comments, inside: window, name: "Comments disclosure")
+        assertBounded(attachments, inside: window, name: "Attachments disclosure")
+        XCTAssertTrue(comments.label.hasPrefix("Comments,"), "Comments disclosure should expose its state")
+        attachWindowScreenshot(named: "comments-disclosure-initial", window: window)
+        comments.click()
+        XCTAssertTrue(comments.waitForExistence(timeout: 3), "Comments disclosure should remain available after toggling")
+        assertBounded(comments, inside: window, name: "collapsed Comments disclosure")
+        attachWindowScreenshot(named: "comments-disclosure-collapsed", window: window)
+
+        let options = try require(app.buttons["issue-comment-options-toggle"], "Comment options disclosure")
+        assertBounded(options, inside: window, name: "Comment options disclosure")
+        options.click()
+        let menu = try require(app.descendants(matching: .any)["issue-comment-options-menu"], "Comment options menu")
+        assertBounded(menu, inside: window, name: "Comment options menu")
+        let writeComment = try require(menu.buttons["Write comment"], "Write comment menu action")
+        XCTAssertFalse(writeComment.isEnabled, "fixture without a live workspace must not enable comment writing")
+        XCTAssertTrue(menu.buttons["View comments"].exists, "a collapsed section should offer View comments")
+        attachWindowScreenshot(named: "comment-options-menu-open", window: window)
+
+        options.click()
+        XCTAssertFalse(menu.exists, "the options disclosure should dismiss its menu")
+        options.click()
+        XCTAssertTrue(menu.waitForExistence(timeout: 3), "the options disclosure should reopen its menu")
+        let reopenedViewComments = try require(menu.buttons["View comments"], "reopened View comments action")
+        reopenedViewComments.click()
+        XCTAssertFalse(menu.exists, "choosing View comments should dismiss the menu")
+        options.click()
+        XCTAssertTrue(menu.waitForExistence(timeout: 3), "menu should reopen to expose the routed section state")
+        XCTAssertTrue(menu.buttons["Hide comments and attachments"].exists,
+                      "View comments should expand the comments section and route to its hide action")
+        assertBounded(comments, inside: window, name: "Comments disclosure after menu routing")
+        attachWindowScreenshot(named: "comment-options-view-comments", window: window)
+        options.click()
+        XCTAssertFalse(menu.exists, "the options disclosure should close after routing is verified")
     }
 
     private func launchNshFixture(scenario: String) throws {

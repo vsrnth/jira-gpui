@@ -7,6 +7,9 @@ use nsh_core::prelude::*;
 pub const COMPACT_BREAKPOINT: f32 = 760.0;
 /// Adaptive outline for functional controls on both supported appearances.
 pub(crate) const CONTROL_OUTLINE: AdaptiveColor = AdaptiveColor::rgb(0x758191, 0x657387);
+/// Shared ease-out curve for small native UI transitions.
+pub(crate) const UI_EASE_OUT: nsh_core::animation::Easing =
+    nsh_core::animation::Easing::Bezier(0.23, 1.0, 0.32, 1.0);
 const MIN_FIRST_PANE: f32 = 280.0;
 const MIN_SECOND_PANE: f32 = 320.0;
 
