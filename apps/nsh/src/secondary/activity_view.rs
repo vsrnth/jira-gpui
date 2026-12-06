@@ -15,6 +15,8 @@ use crate::{
 use super::action_button;
 use super::updates::{unread_event_count, visible_update_group_indices};
 
+const ACTIVITY_SECONDARY: AdaptiveColor = AdaptiveColor::rgb(0x536075, 0xaab5c7);
+
 fn issue_for_group<'a>(group: &UpdateGroupViewModel, issues: &'a [Issue]) -> Option<&'a Issue> {
     issues.iter().find(|issue| issue.id == group.issue_id)
 }
@@ -47,7 +49,7 @@ fn activity_action_button(
         .py_2()
         .rounded_md()
         .border_1()
-        .border_color(move || nsh_base::theme().border)
+        .border_color(crate::layout::CONTROL_OUTLINE)
         .bg(move || nsh_base::theme().background)
         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
         .on_press(move |_: &()| action())
@@ -189,7 +191,8 @@ fn activity_toolbar(
                 .py_1()
                 .rounded_md()
                 .border_1()
-                .border_color(move || nsh_base::theme().border),
+                .border_color(crate::layout::CONTROL_OUTLINE)
+                .app_class("focus-visible:ring-2 focus-visible:ring-primary"),
         )
         .child(
             view()
@@ -225,7 +228,7 @@ fn activity_toolbar(
                             if filter.get() == UpdateFilter::Unread {
                                 AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)
                             } else {
-                                nsh_base::theme().muted_foreground
+                                ACTIVITY_SECONDARY
                             }
                         })
                         .child(text(move || {
@@ -265,7 +268,7 @@ fn activity_toolbar(
                             if update_filter.get() == UpdateFilter::All {
                                 AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)
                             } else {
-                                nsh_base::theme().muted_foreground
+                                ACTIVITY_SECONDARY
                             }
                         })
                         .child(text(move || {
@@ -410,7 +413,7 @@ fn activity_list(
                                 unread_event_count(&groups)
                             ))
                             .text_size(px(12.0))
-                            .text_color(move || nsh_base::theme().muted_foreground),
+                            .text_color(ACTIVITY_SECONDARY),
                         )
                         .child(if compact {
                             view().into_element()
@@ -431,7 +434,7 @@ fn activity_list(
                             } else {
                                 "No matching activity"
                             })
-                            .text_color(move || nsh_base::theme().muted_foreground),
+                            .text_color(ACTIVITY_SECONDARY),
                         )
                         .into_element()
                 } else {
@@ -569,9 +572,9 @@ fn activity_row(
                                                 }),
                                         )
                                         .child(
-                                            text(issue_type).text_size(px(12.0)).text_color(
-                                                move || nsh_base::theme().muted_foreground,
-                                            ),
+                                            text(issue_type)
+                                                .text_size(px(12.0))
+                                                .text_color(ACTIVITY_SECONDARY),
                                         )
                                         .child(if unread {
                                             text(format!("{} unread", unread_count))
@@ -586,9 +589,7 @@ fn activity_row(
                                         } else {
                                             text("Read")
                                                 .text_size(px(11.0))
-                                                .text_color(move || {
-                                                    nsh_base::theme().muted_foreground
-                                                })
+                                                .text_color(ACTIVITY_SECONDARY)
                                                 .into_element()
                                         }),
                                 )
@@ -610,7 +611,7 @@ fn activity_row(
                 .child(
                     text(latest_at)
                         .text_size(px(11.0))
-                        .text_color(move || nsh_base::theme().muted_foreground),
+                        .text_color(ACTIVITY_SECONDARY),
                 )
                 .child(text(activity_value).text_size(px(12.0)))
                 .child(
@@ -632,7 +633,7 @@ fn activity_row(
                             };
                             text(copy)
                                 .text_size(px(12.0))
-                                .text_color(move || nsh_base::theme().muted_foreground)
+                                .text_color(ACTIVITY_SECONDARY)
                                 .into_element()
                         })),
                 )
@@ -696,7 +697,7 @@ fn update_reading_pane(
                         .child(
                             text(event.occurred_at.clone())
                                 .text_size(px(12.0))
-                                .text_color(move || nsh_base::theme().muted_foreground),
+                                .text_color(ACTIVITY_SECONDARY),
                         )
                         .child(text(event.change.clone()).text_size(px(13.0)))
                         .into_element()
@@ -746,7 +747,7 @@ fn update_reading_pane(
                 .child(
                     text(format!("{project}  /  {key}"))
                         .text_size(px(13.0))
-                        .text_color(move || nsh_base::theme().muted_foreground)
+                        .text_color(ACTIVITY_SECONDARY)
                         .flex_1(),
                 ),
         )
@@ -763,11 +764,11 @@ fn update_reading_pane(
                 .child(
                     text(issue_type)
                         .text_size(px(13.0))
-                        .text_color(move || nsh_base::theme().muted_foreground),
+                        .text_color(ACTIVITY_SECONDARY),
                 )
-                .child(text("·").text_color(move || nsh_base::theme().muted_foreground))
+                .child(text("·").text_color(ACTIVITY_SECONDARY))
                 .child(text(status).text_size(px(13.0)))
-                .child(text("·").text_color(move || nsh_base::theme().muted_foreground))
+                .child(text("·").text_color(ACTIVITY_SECONDARY))
                 .child(text(priority).text_size(px(13.0))),
         )
         .child(

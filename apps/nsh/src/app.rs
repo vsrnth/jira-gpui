@@ -323,11 +323,16 @@ fn onboarding(
     view()
         .test_id("onboarding-screen")
         .flex_1()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .p_6()
-        .child(
+        .min_h(px(0.0))
+        .child(scroll().flex_1().child(
+            view()
+                .h_full()
+                .min_h(px(700.0))
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .p_6()
+                .child(
             view()
                 .test_id("onboarding-card")
                 .flex_col()
@@ -341,16 +346,17 @@ fn onboarding(
                 .child(text("Jira Desk").text_size(px(28.0)).font_weight(FontWeight::BOLD))
                 .child(text("Your assigned and watched Jira issues, with local updates and team tracking."))
                 .child(text("Have your Jira Cloud site, Atlassian email, and scoped API token ready.").text_size(px(13.0)))
-                .child(input().test_id("onboarding-site").label("Jira site").placeholder("your-team or https://your-team.atlassian.net").w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || base_url.get()).on_change(move |value: &str| base_url.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_site(); } }))
-                .child(input().test_id("onboarding-email").label("Atlassian email").placeholder("you@example.com").w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || email.get()).on_change(move |value: &str| email.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_email(); } }))
-                .child(input().test_id("onboarding-token").label("Scoped API token").placeholder("Paste your scoped Jira API token").masked(true).w_full().px_3().py_2().rounded_md().border_1().border_color(move || nsh_base::theme().input).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).value(move || api_token.get()).on_change(move |value: &str| api_token.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_token(); } }))
+                .child(view().flex_col().gap_1().child(text("Jira site").text_size(px(12.0)).font_weight(FontWeight(600))).child(input().test_id("onboarding-site").label("Jira site").placeholder("your-team or https://your-team.atlassian.net").w_full().px_3().py_2().rounded_md().border_1().border_color(crate::layout::CONTROL_OUTLINE).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).app_class("focus-visible:ring-2 focus-visible:ring-primary").value(move || base_url.get()).on_change(move |value: &str| base_url.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_site(); } })))
+                .child(view().flex_col().gap_1().child(text("Atlassian email").text_size(px(12.0)).font_weight(FontWeight(600))).child(input().test_id("onboarding-email").label("Atlassian email").placeholder("you@example.com").w_full().px_3().py_2().rounded_md().border_1().border_color(crate::layout::CONTROL_OUTLINE).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).app_class("focus-visible:ring-2 focus-visible:ring-primary").value(move || email.get()).on_change(move |value: &str| email.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_email(); } })))
+                .child(view().flex_col().gap_1().child(text("Scoped API token").text_size(px(12.0)).font_weight(FontWeight(600))).child(input().test_id("onboarding-token").label("Scoped API token").placeholder("Paste your scoped Jira API token").masked(true).w_full().px_3().py_2().rounded_md().border_1().border_color(crate::layout::CONTROL_OUTLINE).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).app_class("focus-visible:ring-2 focus-visible:ring-primary").value(move || api_token.get()).on_change(move |value: &str| api_token.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_token(); } })))
                 .child(text("Needs read:jira-user, read:jira-work, and write:jira-work scopes.").text_size(px(12.0)))
-                .child(checkbox().test_id("remember-credentials").indicator_class(Some("h-4 w-4 rounded-sm border border-input bg-background checked:bg-primary checked:border-primary".into())).checked(move || remember.get()).child(text("Remember securely in system keyring")).on_change(move |checked: &bool| remember.set(*checked)))
+                .child(checkbox().test_id("remember-credentials").indicator_class(Some("h-4 w-4 rounded-sm border border-input bg-background checked:bg-primary checked:border-primary".into())).checked(move || remember.get()).child(text("Remember securely in system keyring")).app_class("focus-visible:ring-2 focus-visible:ring-primary").on_change(move |checked: &bool| remember.set(*checked)))
                 .child(text("Credentials stay in the system keyring, never in app data. Jira writes always require explicit confirmation.").text_size(px(12.0)))
-                .child(button().test_id("connect-to-jira").disabled(move || busy.get() || !connection_enabled).disabled_style(|style| style.bg(rgb(0x9ca3af)).text_color(rgb(0xffffff))).w_full().px_4().py_2().rounded_md().bg(move || nsh_base::theme().primary).text_color(move || nsh_base::theme().primary_foreground).items_center().justify_center().child(text(busy_copy)).on_press(move |_: &()| connect()))
-                .child(text(move || error.get()).test_id("onboarding-error").text_color(rgb(0xb42318)))
+                .child(button().test_id("connect-to-jira").disabled(move || busy.get() || !connection_enabled).disabled_style(|style| style.bg(rgb(0x9ca3af)).text_color(rgb(0xffffff))).w_full().px_4().py_2().rounded_md().bg(move || nsh_base::theme().primary).text_color(move || nsh_base::theme().primary_foreground).items_center().justify_center().app_class("focus-visible:ring-2 focus-visible:ring-primary").child(text(busy_copy)).on_press(move |_: &()| connect()))
+                .child(text(move || error.get()).test_id("onboarding-error").text_color(AdaptiveColor::rgb(0x9f1d16, 0xff8a80)))
                 .child(text(move || context.status.get()).test_id("onboarding-status").text_size(px(12.0))),
-        )
+                ),
+        ))
 }
 
 fn workspace_shell(
@@ -368,6 +374,7 @@ fn workspace_shell(
         button()
             .test_id(id)
             .selected(move || section.get() == selected_section)
+            .app_class("focus-visible:ring-2 focus-visible:ring-primary")
             .child(text(label))
             .on_press(move |_: &()| section.set(selected_section))
     };
@@ -554,6 +561,7 @@ fn navigation_rail(
                 .test_id(id)
                 .accessibility_label(label)
                 .selected(move || section.get() == target)
+                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                 .w_full()
                 .px_3()
                 .py_2()
@@ -611,7 +619,13 @@ fn navigation_rail(
                                             AdaptiveColor::rgb(0xe1e6ee, 0x506078)
                                         }
                                     })
-                                    .text_color(AdaptiveColor::rgb(0x31435f, 0xffffff))
+                                    .text_color(move || {
+                                        if section.get() == target {
+                                            AdaptiveColor::rgb(0xffffff, 0xffffff)
+                                        } else {
+                                            AdaptiveColor::rgb(0x31435f, 0xffffff)
+                                        }
+                                    })
                                     .text_size(px(11.0))
                                     .into_element()
                             }
@@ -680,6 +694,7 @@ fn navigation_rail(
                                 .w(px(24.0))
                                 .h(px(24.0))
                                 .rounded_md()
+                                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                                 .items_center()
                                 .justify_center()
                                 .text_color(move || nsh_base::theme().secondary_foreground)
@@ -1572,6 +1587,12 @@ mod ui_automation_tests {
         app.wait_for("id:onboarding-screen")
             .expect("onboarding is visible");
         assert!(app.screen().texts().contains(&"Jira Desk"));
+        for label in ["Jira site", "Atlassian email", "Scoped API token"] {
+            assert!(
+                app.screen().texts().contains(&label),
+                "onboarding keeps the visible {label} label adjacent to its field"
+            );
+        }
         assert!(
             app.screen()
                 .matches("label:Jira site")
@@ -1605,6 +1626,12 @@ mod ui_automation_tests {
             .expect("activity navigation works");
         app.wait_for("id:updates-screen")
             .expect("activity screen is visible");
+        assert!(
+            app.screen()
+                .matches("label:Search issues or activity")
+                .expect("Activity search accessibility label selector is valid"),
+            "Activity search retains its accessible name"
+        );
         app.wait_for("id:updates-filter-unread")
             .expect("Activity unread count is visible");
         assert!(

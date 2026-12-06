@@ -5,6 +5,8 @@ use nsh_core::prelude::*;
 
 /// Below this content width, issue and team details use a single-pane flow.
 pub const COMPACT_BREAKPOINT: f32 = 760.0;
+/// Adaptive outline for functional controls on both supported appearances.
+pub(crate) const CONTROL_OUTLINE: AdaptiveColor = AdaptiveColor::rgb(0x758191, 0x657387);
 const MIN_FIRST_PANE: f32 = 280.0;
 const MIN_SECOND_PANE: f32 = 320.0;
 
@@ -42,7 +44,8 @@ pub fn split_pane_controls(
                 .justify_center()
                 .rounded_md()
                 .border_1()
-                .border_color(move || nsh_base::theme().border)
+                .border_color(CONTROL_OUTLINE)
+                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                 .child(text("−"))
                 .on_press(move |_: &()| {
                     narrow_width.update(|width| {
@@ -60,7 +63,8 @@ pub fn split_pane_controls(
                 .justify_center()
                 .rounded_md()
                 .border_1()
-                .border_color(move || nsh_base::theme().border)
+                .border_color(CONTROL_OUTLINE)
+                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                 .child(text("+"))
                 .on_press(move |_: &()| {
                     widen_width.update(|width| {
