@@ -7,7 +7,7 @@ mod updates;
 
 #[cfg(test)]
 use jira_domain::Issue;
-use nsh_base::{button, input};
+use nsh_base::{button, input, tab, tabs};
 use nsh_core::prelude::*;
 
 use crate::{
@@ -338,10 +338,9 @@ pub(crate) fn render_settings(context: WorkspaceContext) -> AnyElement {
                 .py_4()
                 .child(text("Settings").text_size(px(20.0)).font_weight(FontWeight(600)))
                 .child(
-                    view()
+                    tabs()
                         .test_id("settings-category-navigation")
-                        .role(AccessibilityRole::Tablist)
-                        .label("Settings categories")
+                        .accessibility_label("Settings categories")
                         .flex_row()
                         .flex_wrap()
                         .gap_1()
@@ -396,9 +395,18 @@ fn settings_category_button(
         "account" => "settings-category-account",
         _ => "settings-category-appearance",
     };
-    button()
+    tab()
         .test_id(id)
         .selected(move || current.get() == category)
+        .selected_style(|style| {
+            style
+                .border_b_1()
+                .border_color(AdaptiveColor::rgb(0x315E91, 0x91BCEB))
+                .bg(AdaptiveColor::rgb(0xE7F1FC, 0x1B3045))
+        })
+        .border_b_1()
+        .border_color(move || nsh_base::theme().border)
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
         .child(text(label))
         .on_press(move |_: &()| current.set(category.to_owned()))
         .into_element()
@@ -489,6 +497,7 @@ fn appearance_button(
     current: Signal<AppearancePreference>,
     actions: Signal<crate::workspace::WorkspaceActions>,
 ) -> impl IntoElement {
+    let is_selected = move || current.get() == preference;
     button()
         .selected(move || current.get() == preference)
         .test_id(match preference {
@@ -496,7 +505,23 @@ fn appearance_button(
             AppearancePreference::Light => "appearance-light",
             AppearancePreference::Dark => "appearance-dark",
         })
-        .child(text(label))
+        .selected_style(|style| {
+            style
+                .border_2()
+                .border_color(AdaptiveColor::rgb(0x315E91, 0x91BCEB))
+                .bg(AdaptiveColor::rgb(0xE7F1FC, 0x1B3045))
+        })
+        .accessibility_label(label)
+        .border_2()
+        .border_color(move || nsh_base::theme().border)
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+        .child(text(move || {
+            if is_selected() {
+                format!("✓ {label}")
+            } else {
+                format!("  {label}")
+            }
+        }))
         .on_press(move |_: &()| (actions.get().set_appearance)(preference))
 }
 
@@ -567,6 +592,10 @@ mod tests {
         let users = sample_users();
         context.users.set(users);
         context.configured.set(true);
+        let appearance = context.appearance;
+        let mut actions = crate::workspace::WorkspaceActions::default();
+        actions.set_appearance = std::rc::Rc::new(move |preference| appearance.set(preference));
+        context.actions.set(actions);
         render_settings(context)
     }
 
@@ -676,10 +705,41 @@ mod tests {
 
         #[test]
         fn settings_exposes_name_search_and_removable_team_preferences() {
-            let mut app = Headless::start(EngineConfig::new(Root::of::<SettingsFixtureRoot>()))
-                .expect("fixture settings screen starts locally");
+            let mut config = EngineConfig::new(Root::of::<SettingsFixtureRoot>());
+            config.environment.os = nsh_core::platform::Os::MacOs;
+            config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+            let mut app = Headless::start(config).expect("fixture settings screen starts locally");
             app.wait_for("id:settings-screen")
                 .expect("settings screen is visible");
+            assert!(
+                app.screen()
+                    .matches("role:tablist[Settings categories]")
+                    .unwrap()
+            );
+            assert!(app.screen().matches("role:tab[Appearance]").unwrap());
+            assert_eq!(
+                app.screen().selected("id:settings-category-appearance"),
+                Ok(true)
+            );
+            app.press_key("tab").expect("Tab enters the category list");
+            app.press_key("right")
+                .expect("Right selects the next category");
+            assert_eq!(
+                app.screen().selected("id:settings-category-scope"),
+                Ok(true)
+            );
+
+            app.press("id:settings-category-appearance")
+                .expect("appearance category can be opened");
+            app.wait_for("id:appearance-system")
+                .expect("appearance choices are visible");
+            assert_eq!(app.screen().selected("id:appearance-system"), Ok(true));
+            assert!(app.screen().matches("text:✓ System").unwrap());
+            app.press("id:appearance-light")
+                .expect("appearance choice is operable");
+            assert_eq!(app.screen().selected("id:appearance-light"), Ok(true));
+            assert!(app.screen().matches("text:✓ Light").unwrap());
+
             app.press("id:settings-category-team")
                 .expect("team preference tab is accessible");
             app.wait_for("id:settings-team-editor")

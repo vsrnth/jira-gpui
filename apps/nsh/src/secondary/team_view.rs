@@ -131,6 +131,7 @@ fn team_action_button(
         .rounded_md()
         .border_1()
         .border_color(move || nsh_base::theme().border)
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
         .px_3()
         .py_2()
         .child(text(label))
@@ -271,6 +272,7 @@ fn team_table(
         .min_h(px(0.0))
         .min_w(px(0.0))
         .accessibility_label("In-progress team tickets")
+        .app_class("focus-within:ring-2 focus-within:ring-primary")
         .row_height(px(44.0))
         .columns(columns)
         .data(values)
@@ -278,7 +280,6 @@ fn team_table(
             let mut classes = DataTableClasses::default();
             classes.root = Some("border border-border rounded-md bg-background".into());
             classes.header = Some("bg-muted".into());
-            classes.header_cell = Some("text-muted-foreground".into());
             classes.cell = Some("text-foreground".into());
             classes
         })
@@ -295,7 +296,10 @@ fn team_table(
                     .text_color(AdaptiveColor::rgb(0x172B4D, 0xEAF2FB)),
             )));
             styles.header_cell = Some(nsh_base::text_view::PartStyle(Style::from(
-                nsh_core::element::StyleRefinement::default().px_2().py_1(),
+                nsh_core::element::StyleRefinement::default()
+                    .px_2()
+                    .py_1()
+                    .text_color(AdaptiveColor::rgb(0x536075, 0xA1A1A1)),
             )));
             styles.cell = Some(nsh_base::text_view::PartStyle(Style::from(
                 nsh_core::element::StyleRefinement::default().px_2(),
@@ -420,6 +424,7 @@ fn compact_team_list(
                 .py_3()
                 .border_b_1()
                 .border_color(move || nsh_base::theme().border)
+                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                 .child(
                     view()
                         .flex_row()
