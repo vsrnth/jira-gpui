@@ -7,6 +7,7 @@
 //! remain reusable by a future Tauri frontend.
 
 use std::sync::{Arc, RwLock};
+use std::time::Instant;
 
 use jira_application::{
     AddCommentRequest, ApplicationError, AssignIssueRequest, AssignableUserSearchRequest,
@@ -33,7 +34,10 @@ const TEAM_STATUS_SCOPE: &str = "statusCategory = \"In Progress\"";
 const ISSUE_PAGE_SIZE: usize = 1_000;
 const MAX_CACHED_ISSUES: usize = 10_000;
 const MAX_FEED_EVENTS: usize = 500;
+const MAX_DETAIL_SNAPSHOTS: usize = 32;
 
+#[path = "live_workspace/detail_cache.rs"]
+mod detail_cache;
 #[path = "live_workspace/media.rs"]
 mod media;
 #[path = "live_workspace/partition.rs"]
@@ -71,6 +75,7 @@ pub struct LiveWorkspace {
     catalog: IssueCatalogService,
     feed: UpdateFeedService,
     detail: IssueDetailService,
+    detail_cache: detail_cache::DetailResponseCache,
     media: IssueMediaService,
     comments: CommentService,
     issue_editor: IssueEditService,
@@ -213,6 +218,7 @@ impl LiveWorkspace {
         let cache_port: Arc<dyn IssueCachePort> = cache.clone();
         let catalog = IssueCatalogService::new(jira.clone(), cache_port.clone());
         let detail = IssueDetailService::new(jira.clone(), IssueDetailConfig::default());
+        let detail_cache = detail_cache::DetailResponseCache::new(MAX_DETAIL_SNAPSHOTS);
         let media = IssueMediaService::new_with_cache(
             jira.clone(),
             cache.clone() as Arc<dyn jira_application::IssueMediaCachePort>,
@@ -253,6 +259,7 @@ impl LiveWorkspace {
             catalog,
             feed,
             detail,
+            detail_cache,
             media,
             comments,
             issue_editor,
@@ -429,15 +436,45 @@ impl LiveWorkspace {
         locator: IssueLocator,
         cancellation: &CancellationToken,
     ) -> Result<IssueDetail, ApplicationError> {
-        self.detail
+        let request_lease = match &locator {
+            IssueLocator::Id(id) => Some(self.detail_cache.begin(id)),
+            IssueLocator::Key(_) => None,
+        };
+        let result = self
+            .detail
             .fetch(
                 IssueDetailRequest {
                     site_id: self.site_id.clone(),
-                    locator,
+                    locator: locator.clone(),
                 },
                 cancellation,
             )
-            .await
+            .await;
+        match result {
+            Ok(detail) => {
+                if let Some(lease) = &request_lease {
+                    lease.store(detail.clone());
+                }
+                Ok(detail)
+            }
+            Err(error) => {
+                if let Some(lease) = &request_lease {
+                    lease.finish_error(matches!(
+                        error.kind(),
+                        jira_application::ErrorKind::NotFound
+                            | jira_application::ErrorKind::Authorization
+                            | jira_application::ErrorKind::Authentication
+                    ));
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Read a complete in-memory detail snapshot by stable issue ID. Key locators are
+    /// intentionally not served from this cache so exact-key lookup remains authoritative.
+    pub fn cached_issue_detail(&self, locator: &IssueLocator) -> Option<(IssueDetail, bool)> {
+        self.detail_cache.get(locator, Instant::now())
     }
 
     /// Persist the exact successfully fetched issue snapshot for the local detail cache.

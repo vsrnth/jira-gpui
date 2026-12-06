@@ -25,6 +25,9 @@ use self::writes::{AssigneeState, TransitionState, WatchState, consume_watch};
 struct DetailState {
     issue_id: Option<IssueId>,
     detail: Option<IssueDetail>,
+    /// `false` means only the issue list snapshot is available; comments and
+    /// attachments must not be presented as authoritative empty collections.
+    complete: bool,
     loading: bool,
     error: Option<String>,
 }
@@ -92,12 +95,15 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
     let detail = signal(DetailState {
         issue_id: None,
         detail: None,
+        complete: false,
         loading: false,
         error: None,
     });
     let lookup_state = signal(String::new());
     let request_generation = signal(0_u64);
     let request_cancellation = signal_with(None::<CancellationToken>, SignalEquals::Never);
+    let observed_refresh_epoch = signal(context.issue_detail_refresh_epoch.get_untracked());
+    let refresh_in_progress = signal(false);
     let screen_owner = Owner::current();
     let comment_text = signal(String::new());
     let comment_text_issue = signal(None::<IssueId>);
@@ -150,6 +156,125 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
             }
             handoff.set(None);
         }
+    });
+
+    let refresh_epoch = context.issue_detail_refresh_epoch;
+    let refresh_workspace = context.workspace;
+    let refresh_detail = detail;
+    let refresh_selected = selected;
+    let refresh_session = context.generation;
+    let refresh_generation = request_generation;
+    let refresh_owner = screen_owner;
+    let refresh_watch = watch_state;
+    let refresh_transition = transition_state;
+    let refresh_assignee = assignee_state;
+    let refresh_comment = comment_state;
+    let refresh_images = preview_images;
+    let refresh_cancellation = request_cancellation;
+    effect(move || {
+        let epoch = refresh_epoch.get();
+        if epoch == observed_refresh_epoch.get() {
+            return;
+        }
+        observed_refresh_epoch.set(epoch);
+        if refresh_in_progress.get()
+            || !can_refresh_issue_detail(
+                refresh_watch,
+                refresh_transition,
+                refresh_assignee,
+                refresh_comment,
+            )
+        {
+            return;
+        }
+        let Some(issue_id) = refresh_selected.get() else {
+            return;
+        };
+        let Some(workspace) = refresh_workspace.get() else {
+            return;
+        };
+        let previous = refresh_detail.get();
+        if previous.issue_id.as_ref() != Some(&issue_id) || previous.loading {
+            return;
+        }
+        let Some(cancellation) = refresh_cancellation.get() else {
+            return;
+        };
+        refresh_in_progress.set(true);
+        let session_at_start = refresh_session.get();
+        let generation_at_start = refresh_generation.get();
+        let pending = DetailState {
+            loading: true,
+            error: None,
+            ..previous.clone()
+        };
+        refresh_detail.set(pending.clone());
+        refresh_owner.run(|| {
+            spawn(async move {
+                let result = workspace
+                    .fetch_issue_detail(IssueLocator::Id(issue_id.clone()), &cancellation)
+                    .await;
+                if !refresh_owner.is_live() {
+                    return;
+                }
+                if refresh_session.get() != session_at_start
+                    || refresh_generation.get() != generation_at_start
+                    || refresh_selected.get().as_ref() != Some(&issue_id)
+                    || refresh_detail.get() != pending
+                {
+                    refresh_in_progress.set(false);
+                    return;
+                }
+                if !can_refresh_issue_detail(
+                    refresh_watch,
+                    refresh_transition,
+                    refresh_assignee,
+                    refresh_comment,
+                ) {
+                    refresh_in_progress.set(false);
+                    refresh_detail.set(previous);
+                    return;
+                }
+                match result {
+                    Ok(value) => {
+                        if refresh_session.get() == session_at_start
+                            && refresh_generation.get() == generation_at_start
+                            && refresh_selected.get().as_ref() == Some(&issue_id)
+                        {
+                            refresh_detail.set(DetailState {
+                                issue_id: Some(issue_id),
+                                detail: Some(value.clone()),
+                                complete: true,
+                                loading: false,
+                                error: None,
+                            });
+                            load_rich_images(
+                                workspace,
+                                value,
+                                generation_at_start,
+                                refresh_generation,
+                                refresh_detail,
+                                refresh_images,
+                                cancellation,
+                                refresh_owner,
+                                refresh_session,
+                                session_at_start,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        let denied = matches!(
+                            error.kind(),
+                            jira_application::ErrorKind::NotFound
+                                | jira_application::ErrorKind::Authorization
+                                | jira_application::ErrorKind::Authentication
+                        );
+                        refresh_detail.set(failed_detail_read_state(previous, issue_id, denied));
+                    }
+                }
+                refresh_in_progress.set(false);
+            })
+        });
     });
 
     let issues_context = context;
@@ -482,8 +607,9 @@ fn exact_lookup_button(
                     comment_composer_open.set(false);
                     comment_options_open.set(false);
                     detail.set(DetailState {
-                        issue_id: Some(issue_id),
+                        issue_id: Some(issue_id.clone()),
                         detail: Some(local_detail),
+                        complete: fixture_details.get().contains_key(&issue_id),
                         loading: false,
                         error: None,
                     });
@@ -513,6 +639,7 @@ fn exact_lookup_button(
             detail.set(DetailState {
                 issue_id: None,
                 detail: None,
+                complete: false,
                 loading: true,
                 error: None,
             });
@@ -529,12 +656,14 @@ fn exact_lookup_button(
                         Ok(value) => DetailState {
                             issue_id: Some(value.core.issue.id.clone()),
                             detail: Some(value),
+                            complete: true,
                             loading: false,
                             error: None,
                         },
                         Err(_) => DetailState {
                             issue_id: None,
                             detail: None,
+                            complete: false,
                             loading: false,
                             error: Some("Jira could not find that issue.".to_owned()),
                         },
@@ -584,10 +713,13 @@ fn cached_detail_for_issue(
 ) -> Option<IssueDetail> {
     fixture_details.get().get(issue_id).cloned().or_else(|| {
         cached
-            .get()
-            .issues
-            .into_iter()
-            .find(|issue| &issue.id == issue_id)
+            .with_untracked(|snapshot| {
+                snapshot
+                    .issues
+                    .iter()
+                    .find(|issue| &issue.id == issue_id)
+                    .cloned()
+            })
             .map(|issue| {
                 IssueDetail::new(
                     jira_domain::IssueDetailCore::new(issue, Vec::new()),
@@ -595,6 +727,65 @@ fn cached_detail_for_issue(
                 )
             })
     })
+}
+
+fn initial_issue_detail_state(
+    issue_id: IssueId,
+    full_cache: Option<(IssueDetail, bool)>,
+    local_snapshot: Option<IssueDetail>,
+) -> (DetailState, bool) {
+    let complete = full_cache.is_some();
+    let fetch_required = !full_cache.as_ref().is_some_and(|(_, fresh)| *fresh);
+    let detail = full_cache.map(|(detail, _)| detail).or(local_snapshot);
+    (
+        DetailState {
+            issue_id: Some(issue_id),
+            detail,
+            complete,
+            loading: fetch_required,
+            error: None,
+        },
+        fetch_required,
+    )
+}
+
+fn can_refresh_issue_detail(
+    watch: Signal<WatchState>,
+    transitions: Signal<TransitionState>,
+    assignee: Signal<AssigneeState>,
+    comment: Signal<CommentPostState>,
+) -> bool {
+    matches!(
+        watch.get_untracked(),
+        WatchState::Idle | WatchState::Ready { .. }
+    ) && matches!(
+        transitions.get_untracked(),
+        TransitionState::Idle | TransitionState::Ready { .. }
+    ) && matches!(
+        assignee.get_untracked(),
+        AssigneeState::Idle | AssigneeState::Choosing { .. }
+    ) && matches!(comment.get_untracked(), CommentPostState::Idle)
+}
+
+fn failed_detail_read_state(previous: DetailState, issue_id: IssueId, denied: bool) -> DetailState {
+    DetailState {
+        issue_id: Some(issue_id),
+        detail: if denied && previous.complete {
+            None
+        } else {
+            previous.detail
+        },
+        complete: previous.complete && !denied,
+        loading: false,
+        error: Some(
+            if denied {
+                "Jira no longer allows access to this issue."
+            } else {
+                "Could not refresh issue details. Showing the last available issue data."
+            }
+            .to_owned(),
+        ),
+    }
 }
 
 fn status_button(
@@ -679,14 +870,16 @@ fn open_issue_detail(
         detail.set(
             match cached_detail_for_issue(&issue_id, cached, fixture_details) {
                 Some(issue_detail) => DetailState {
-                    issue_id: Some(issue_id),
+                    issue_id: Some(issue_id.clone()),
                     detail: Some(issue_detail),
+                    complete: fixture_details.get().contains_key(&issue_id),
                     loading: false,
                     error: None,
                 },
                 None => DetailState {
                     issue_id: Some(issue_id),
                     detail: None,
+                    complete: false,
                     loading: false,
                     error: Some(
                         "No local detail is cached. Connect to Jira to load this issue.".to_owned(),
@@ -696,63 +889,122 @@ fn open_issue_detail(
         );
         return;
     };
-    detail.set(DetailState {
-        issue_id: Some(issue_id.clone()),
-        detail: None,
-        loading: true,
-        error: None,
-    });
+    let full_cached = workspace.cached_issue_detail(&IssueLocator::Id(issue_id.clone()));
+    let local_snapshot = full_cached
+        .is_none()
+        .then(|| cached_detail_for_issue(&issue_id, cached, fixture_details))
+        .flatten();
+    let (initial_state, fetch_required) =
+        initial_issue_detail_state(issue_id.clone(), full_cached, local_snapshot);
+    let complete = initial_state.complete;
+    let initial_detail = initial_state.detail.clone();
+    let pending_state = initial_state.clone();
+    detail.set(initial_state);
+    if complete && let Some(value) = initial_detail {
+        load_rich_images(
+            workspace.clone(),
+            value,
+            generation,
+            request_generation,
+            detail,
+            preview_images,
+            cancellation.clone(),
+            owner,
+            session_generation,
+            session_at_start,
+        );
+    }
+    if !fetch_required {
+        return;
+    }
     owner.run(|| {
         spawn(async move {
             let result = workspace
                 .fetch_issue_detail(IssueLocator::Id(issue_id.clone()), &cancellation)
                 .await;
-            if request_generation.get() != generation
-                || session_generation.get() != session_at_start
-                || detail.get().issue_id != Some(issue_id.clone())
-            {
+            if !owner.is_live() {
                 return;
-            }
-            if let Ok(value) = &result {
-                let _ = workspace.cache_detail_issue(&value.core.issue).await;
             }
             if request_generation.get() != generation
                 || session_generation.get() != session_at_start
-                || detail.get().issue_id != Some(issue_id.clone())
+                || detail.get() != pending_state
             {
                 return;
             }
-            detail.set(match result {
+            if !can_refresh_issue_detail(
+                watch_state,
+                transition_state,
+                assignee_state,
+                comment_state,
+            ) {
+                detail.set(DetailState {
+                    loading: false,
+                    ..pending_state
+                });
+                return;
+            }
+            match result {
                 Ok(value) => {
                     let preview_detail = value.clone();
-                    let issue_id = value.core.issue.id.clone();
+                    let cached_issue = preview_detail.core.issue.clone();
+                    let _ = workspace.cache_detail_issue(&cached_issue).await;
+                    if !owner.is_live() {
+                        return;
+                    }
+                    if request_generation.get() != generation
+                        || session_generation.get() != session_at_start
+                        || detail.get() != pending_state
+                    {
+                        return;
+                    }
+                    if !can_refresh_issue_detail(
+                        watch_state,
+                        transition_state,
+                        assignee_state,
+                        comment_state,
+                    ) {
+                        detail.set(DetailState {
+                            loading: false,
+                            ..pending_state
+                        });
+                        return;
+                    }
                     detail.set(DetailState {
                         issue_id: Some(issue_id.clone()),
                         detail: Some(value),
+                        complete: true,
                         loading: false,
                         error: None,
                     });
-                    load_rich_images(
-                        workspace.clone(),
-                        preview_detail,
-                        generation,
-                        request_generation,
-                        detail,
-                        preview_images,
-                        cancellation.clone(),
-                        owner,
-                        session_generation,
-                        session_at_start,
-                    );
-                    return;
+                    if !complete {
+                        load_rich_images(
+                            workspace.clone(),
+                            preview_detail,
+                            generation,
+                            request_generation,
+                            detail,
+                            preview_images,
+                            cancellation.clone(),
+                            owner,
+                            session_generation,
+                            session_at_start,
+                        );
+                    }
                 }
-                Err(_) => DetailState {
-                    issue_id: Some(issue_id),
-                    detail: None,
-                    loading: false,
-                    error: Some("Could not load Jira issue details.".to_owned()),
-                },
-            });
+                Err(error) => {
+                    let auth_or_missing = matches!(
+                        error.kind(),
+                        jira_application::ErrorKind::NotFound
+                            | jira_application::ErrorKind::Authorization
+                            | jira_application::ErrorKind::Authentication
+                    );
+                    detail.set(failed_detail_read_state(
+                        pending_state,
+                        issue_id,
+                        auth_or_missing,
+                    ));
+                }
+            }
         })
     });
 }
@@ -786,7 +1038,37 @@ fn load_rich_images(
         .flatten()
         .collect::<Vec<_>>();
     let requests = rich_content::image_ids(&docs);
+    let requested_ids = requests
+        .iter()
+        .map(|(attachment_id, ..)| attachment_id.clone())
+        .collect::<std::collections::HashSet<_>>();
+    let current_detail = selected_detail.get_untracked();
+    let current_detail_ids = current_detail
+        .detail
+        .as_ref()
+        .map(issue_image_ids)
+        .unwrap_or_default();
+    if current_detail_ids != requested_ids {
+        return;
+    }
+    let current_images = images.get_untracked();
+    let filtered_images = current_images
+        .iter()
+        .filter(|(attachment_id, _)| requested_ids.contains(attachment_id))
+        .cloned()
+        .collect::<Vec<_>>();
+    if filtered_images.len() != current_images.len() {
+        images.set(filtered_images.clone());
+    }
     if requests.is_empty() {
+        images.set(Vec::new());
+        return;
+    }
+    let current_preview_ids = filtered_images
+        .into_iter()
+        .map(|(attachment_id, _)| attachment_id)
+        .collect::<std::collections::HashSet<_>>();
+    if requested_ids.is_subset(&current_preview_ids) {
         return;
     }
     owner.run(|| {
@@ -965,11 +1247,32 @@ fn load_rich_images(
                 && session_generation.get() == session_at_start
                 && current_generation.get() == generation
                 && selected_detail.get().issue_id.as_ref() == Some(&detail.core.issue.id)
+                && selected_detail
+                    .get()
+                    .detail
+                    .as_ref()
+                    .is_some_and(|current| issue_image_ids(current) == requested_ids)
             {
                 images.set(resolved);
             }
         })
     });
+}
+
+fn issue_image_ids(detail: &IssueDetail) -> std::collections::HashSet<String> {
+    let docs = std::iter::once(detail.core.issue.rich_description.as_ref())
+        .chain(
+            detail
+                .comments
+                .iter()
+                .map(|comment| comment.rich_body.as_ref()),
+        )
+        .flatten()
+        .collect::<Vec<_>>();
+    rich_content::image_ids(&docs)
+        .into_iter()
+        .map(|(attachment_id, ..)| attachment_id)
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1481,6 +1784,7 @@ fn detail_panel(
                         detail.set(DetailState {
                             issue_id: None,
                             detail: None,
+                            complete: false,
                             loading: false,
                             error: None,
                         });
@@ -1490,13 +1794,13 @@ fn detail_panel(
         }))
         .child(scroll().bounces(|| !reduce_motion()).flex_1().child(dynamic(move || {
         let state = detail.get();
-        if state.loading {
-            return text("Loading Jira issue…").into_element();
-        }
-        if let Some(error) = state.error {
-            return text(error).into_element();
-        }
         let Some(issue_detail) = state.detail else {
+            if state.loading {
+                return text("Loading Jira issue details…").into_element();
+            }
+            if let Some(error) = state.error {
+                return text(error).into_element();
+            }
             return text("Select an issue or find an exact Jira key.").into_element();
         };
         let issue = issue_detail.core.issue.clone();
@@ -1591,7 +1895,8 @@ fn detail_panel(
                             .child(text(label.clone()).text_size(px(11.0)))
                     })),
             );
-        let action_controls = view()
+        let action_controls = if state.complete {
+            view()
             .test_id("issue-detail-actions")
             .role(AccessibilityRole::Group)
             .label("Issue actions")
@@ -1602,7 +1907,11 @@ fn detail_panel(
             .mt_2()
             .child(transition_control(detail, workspace, owner, transitions, request_generation))
             .child(assignee_control(detail, workspace, owner, assignee, assignee_query, request_generation))
-            .child(watch_control(detail, workspace, owner, watch_state, authenticated_user, request_generation));
+            .child(watch_control(detail, workspace, owner, watch_state, authenticated_user, request_generation))
+            .into_element()
+        } else {
+            view().into_element()
+        };
         let image_docs = std::iter::once(issue.rich_description.as_ref())
             .chain(detail_view.comments.iter().map(|comment| comment.rich_body.as_ref()))
             .flatten()
@@ -1631,7 +1940,7 @@ fn detail_panel(
             .gap_4()
             .child(view().flex_col().gap_1()
                 .child(text(format!("{}  /  {}", issue.project.name, issue_key_for_breadcrumb)).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
-                .child(text(issue.summary.clone()).w_full().mt_1().text_size(px(28.0)).font_weight(FontWeight(700)))
+                .child(text(issue.summary.clone()).test_id("issue-detail-heading").w_full().mt_1().text_size(px(28.0)).font_weight(FontWeight(700)))
                 .child(view().flex_row().flex_wrap().items_center().gap_2().mt_1()
                     .child(text(issue.status.name.clone()).flex_shrink_0().max_w(relative(1.0)).px_2().py_1().rounded(px(6.0)).bg(move || detail_status_bg).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(move || detail_status_fg))
                     .child(if show_distinct_category { text(status_category).text_size(px(11.0)).text_color(move || nsh_base::theme().muted_foreground).into_element() } else { view().into_element() })
@@ -1660,7 +1969,7 @@ fn detail_panel(
                 list_pane_width,
                 compact_mode,
             ))
-            .child(view().flex_row().items_center().justify_between().border_t_1().border_color(move || nsh_base::theme().border).pt_3()
+            .child(if state.complete { view().flex_row().items_center().justify_between().border_t_1().border_color(move || nsh_base::theme().border).pt_3()
                 .child(issue_section_trigger(
                     "issue-comments-toggle",
                     "Comments",
@@ -1672,7 +1981,7 @@ fn detail_panel(
                 .child(issue_comment_options_toggle(
                     comment_options_open,
                     menu_progress,
-                )))
+                )).into_element() } else { view().into_element() })
             .child(dynamic(move || {
                 if !comment_options_open.get() { return view().into_element(); }
                 view().test_id("issue-comment-options-menu").role(AccessibilityRole::Menu).flex_col().items_end().gap_1().p_2().mr_3()
@@ -1703,7 +2012,7 @@ fn detail_panel(
             }))
             .child(dynamic({
                 let comments = detail_view.comments.clone();
-                move || if comments_open.get() {
+                move || if state.complete && comments_open.get() {
                 view().flex_col().gap_2().children(comments.iter().map(|comment| {
                     let body = comment.rich_body.as_ref().map(|doc| rich_content::render_document(doc, preview_images).into_element())
                         .unwrap_or_else(|| text(comment.body.clone()).into_element());
@@ -1715,18 +2024,18 @@ fn detail_panel(
                 })).into_element()
             } else { view().into_element() }
             }))
-            .child(issue_section_trigger(
+            .child(if state.complete { issue_section_trigger(
                 "issue-attachments-toggle",
                 "Attachments",
                 issue_detail.core.attachments.len(),
                 attachments_open,
                 true,
                 attachments_chevron_rotation,
-            ))
+            ) } else { view().into_element() })
             .child(dynamic({
                 let attachments = issue_detail.core.attachments.clone();
                 let attachment_issue_id = issue.id.clone();
-                move || if attachments_open.get() { view().flex_col().gap_2().children(attachments.iter().cloned().map(|attachment| {
+                move || if state.complete && attachments_open.get() { view().flex_col().gap_2().children(attachments.iter().cloned().map(|attachment| {
                 view()
                     .flex_row()
                     .items_center()
@@ -1780,7 +2089,7 @@ fn detail_panel(
                                         && comment_completion_is_current(request_generation.get(), generation, current_session.get(), write_session_generation, selected.get().as_ref(), &confirmed_id)
                                         && detail.get().issue_id == Some(confirmed_id.clone()) {
                                         if let Ok(value) = refreshed {
-                                            detail.set(DetailState { issue_id: Some(confirmed_id.clone()), detail: Some(value), loading: false, error: None });
+                                            detail.set(DetailState { issue_id: Some(confirmed_id.clone()), detail: Some(value), complete: true, loading: false, error: None });
                                         }
                                         comment_text.set(String::new());
                                         comment_composer_open.set(false);
@@ -1827,7 +2136,7 @@ fn detail_panel(
                             if !owner.is_live() || request_generation.get() != generation || detail.get().issue_id != Some(task_issue_id.clone()) { return; }
                             match refreshed {
                                 Ok(value) => {
-                                    detail.set(DetailState { issue_id: Some(task_issue_id), detail: Some(value), loading: false, error: None });
+                                    detail.set(DetailState { issue_id: Some(task_issue_id), detail: Some(value), complete: true, loading: false, error: None });
                                     comment_text.set(String::new());
                                     comment_state.set(CommentPostState::Idle);
                                     comment_message.set("Issue refreshed. Review comments before drafting another comment.".to_owned());
@@ -1877,6 +2186,19 @@ fn detail_panel(
         }
         content
             .child(rich_content::render_gallery(preview_images, image_labels))
+            .child(if state.loading {
+                text(if state.complete { "Refreshing issue details…" } else { "Loading comments and attachments…" })
+                    .test_id("issue-detail-refresh-status")
+                    .text_size(px(12.0))
+                    .text_color(move || nsh_base::theme().muted_foreground)
+                    .into_element()
+            } else if let Some(error) = state.error.as_ref() {
+                text(error.clone())
+                    .test_id("issue-detail-refresh-status")
+                    .text_size(px(12.0))
+                    .text_color(move || nsh_base::theme().muted_foreground)
+                    .into_element()
+            } else { view().into_element() })
             .into_element()
     })))
 }
@@ -1899,6 +2221,7 @@ mod comment_recovery_tests {
         let previous = DetailState {
             issue_id: Some(issue_id.clone()),
             detail: Some(detail_snapshot.clone()),
+            complete: true,
             loading: false,
             error: None,
         };
@@ -2072,6 +2395,7 @@ mod accessibility_fixture_tests {
         let detail = signal(DetailState {
             issue_id: None,
             detail: None,
+            complete: false,
             loading: false,
             error: None,
         });
@@ -2441,6 +2765,201 @@ mod accessibility_fixture_tests {
             Ok(Some(true))
         );
     }
+
+    #[component]
+    fn CachedIssueRefreshFixture() -> impl IntoElement {
+        let mut issue = crate::sample_data::sample_issues()
+            .into_iter()
+            .next()
+            .expect("sample issue exists");
+        let issue_id = issue.id.clone();
+        issue.summary = "Cached detail remains visible while Jira refreshes".to_owned();
+        let attachment = jira_domain::AttachmentMetadata::new(
+            "cached-attachment",
+            "cached-diagram.png",
+            128,
+            Some("image/png"),
+        )
+        .expect("fixture attachment is valid");
+        let comment = jira_domain::IssueComment::new(
+            "cached-comment",
+            None,
+            "Cached comment remains visible",
+            time::OffsetDateTime::UNIX_EPOCH,
+            None,
+            Vec::new(),
+        )
+        .expect("fixture comment is valid");
+        let initial = IssueDetail::new(
+            jira_domain::IssueDetailCore::new(issue, vec![attachment]),
+            vec![comment],
+        );
+        let (initial_state, fetch_required) =
+            initial_issue_detail_state(issue_id, Some((initial, false)), None);
+        assert!(
+            fetch_required,
+            "stale full cache remains visible while refreshing"
+        );
+        let state = signal(initial_state);
+        let workspace = signal_with(None::<Arc<LiveWorkspace>>, SignalEquals::Never);
+        let request_generation = signal(0_u64);
+        let request_cancellation = signal_with(None::<CancellationToken>, SignalEquals::Never);
+        let selected = signal(None::<IssueId>);
+        let owner = Owner::current();
+        let comments_open = signal(true);
+        let attachments_open = signal(true);
+        view()
+            .w(px(720.0))
+            .flex_col()
+            .child(
+                button()
+                    .test_id("fixture-refresh-failure")
+                    .on_press(move || {
+                        let current = state.get();
+                        let issue_id = current
+                            .issue_id
+                            .clone()
+                            .expect("fixture detail has a selected issue");
+                        state.set(failed_detail_read_state(current, issue_id, false));
+                    })
+                    .child(text("Fail refresh")),
+            )
+            .child(detail_panel(
+                state,
+                workspace,
+                owner,
+                signal(String::new()),
+                signal(None::<IssueId>),
+                signal(CommentPostState::Idle),
+                signal(String::new()),
+                comments_open,
+                signal(false),
+                signal(false),
+                attachments_open,
+                signal(false),
+                signal(String::new()),
+                signal_with(WatchState::Idle, SignalEquals::Never),
+                signal(None::<User>),
+                signal_with(TransitionState::Idle, SignalEquals::Never),
+                signal_with(AssigneeState::Idle, SignalEquals::Never),
+                signal(String::new()),
+                request_generation,
+                signal_with(Vec::<(String, ImageSrc)>::new(), SignalEquals::Never),
+                signal_with(
+                    crate::workspace::WorkspaceActions::default(),
+                    SignalEquals::Never,
+                ),
+                selected,
+                request_cancellation,
+                computed(|| false),
+                signal(false),
+                signal(0_u64),
+                signal(Vec::new()),
+                signal(720.0),
+                signal(354.0),
+            ))
+    }
+
+    #[test]
+    fn cached_detail_survives_pending_and_failed_refresh_without_geometry_shift() {
+        let mut config = EngineConfig::new(Root::of::<CachedIssueRefreshFixture>());
+        config.viewport = Size::new(px(720.0), px(900.0));
+        config.environment.window = config.viewport;
+        config.environment.os = nsh_core::platform::Os::MacOs;
+        let mut app = Headless::start(config)
+            .expect("cached issue refresh fixture starts without Jira access");
+        app.wait_for("id:issue-detail-heading")
+            .expect("cached summary is immediately visible during refresh");
+        app.wait_for("id:issue-detail-refresh-status")
+            .expect("pending detail refresh is reported");
+        assert!(
+            app.screen()
+                .matches("label:Comments, 1")
+                .expect("comments count query is valid")
+        );
+        assert!(
+            app.screen()
+                .matches("label:Attachments, 1")
+                .expect("attachments count query is valid")
+        );
+        assert!(
+            app.screen()
+                .matches("text:Cached comment remains visible")
+                .expect("comment text query is valid")
+        );
+        let heading_bounds = |app: &Headless| {
+            app.screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.test_id.as_deref() == Some("issue-detail-heading"))
+                .expect("cached heading remains laid out")
+                .bounds
+        };
+        let pending = heading_bounds(&app);
+        app.press("id:fixture-refresh-failure")
+            .expect("fixture switches to the transient refresh failure state");
+        app.wait_for(
+            "text:Could not refresh issue details. Showing the last available issue data.",
+        )
+        .expect("failure is shown inline while cached content remains visible");
+        assert!(
+            app.screen()
+                .matches("label:Comments, 1")
+                .expect("comments count query is valid")
+        );
+        assert!(
+            app.screen()
+                .matches("label:Attachments, 1")
+                .expect("attachments count query is valid")
+        );
+        assert!(
+            app.screen()
+                .matches("text:Cached comment remains visible")
+                .expect("comment text query is valid")
+        );
+        let failed = heading_bounds(&app);
+        assert_eq!(
+            pending.origin, failed.origin,
+            "refresh status below the content must not move the issue heading"
+        );
+    }
+
+    #[test]
+    fn fresh_full_detail_skips_fetch_and_missing_full_detail_uses_local_snapshot() {
+        let issue = crate::sample_data::sample_issues()
+            .into_iter()
+            .next()
+            .expect("fixture issue exists");
+        let issue_id = issue.id.clone();
+        let full = IssueDetail::new(
+            jira_domain::IssueDetailCore::new(issue.clone(), Vec::new()),
+            Vec::new(),
+        );
+        let (fresh, should_fetch) =
+            initial_issue_detail_state(issue_id.clone(), Some((full.clone(), true)), None);
+        assert!(!should_fetch);
+        assert!(fresh.complete);
+        assert!(!fresh.loading);
+        assert_eq!(fresh.detail, Some(full));
+
+        let local = IssueDetail::new(
+            jira_domain::IssueDetailCore::new(issue, Vec::new()),
+            Vec::new(),
+        );
+        let (cold, should_fetch) =
+            initial_issue_detail_state(issue_id.clone(), None, Some(local.clone()));
+        assert!(should_fetch);
+        assert!(!cold.complete);
+        assert!(cold.loading);
+        assert_eq!(cold.detail, Some(local));
+
+        let denied = failed_detail_read_state(fresh, issue_id, true);
+        assert!(
+            denied.detail.is_none(),
+            "authorization failures must not expose cached full detail"
+        );
+        assert!(!denied.complete);
+    }
 }
 
 fn watch_control(
@@ -2770,7 +3289,7 @@ fn transition_control(
                                         let refreshed = workspace.fetch_issue_detail(IssueLocator::Id(write_id.clone()), &CancellationToken::new()).await;
                                         if !owner.is_live() || detail.get().issue_id != Some(write_id.clone()) || request_generation.get() != generation { return; }
                                         if let Ok(updated) = refreshed {
-                                            detail.set(DetailState { issue_id: Some(write_id.clone()), detail: Some(updated), loading: false, error: None });
+                                            detail.set(DetailState { issue_id: Some(write_id.clone()), detail: Some(updated), complete: true, loading: false, error: None });
                                         }
                                         state.set(TransitionState::Idle);
                                     }
@@ -2970,7 +3489,7 @@ fn assignee_control(
                                     let refreshed = workspace.fetch_issue_detail(IssueLocator::Id(write_id.clone()), &CancellationToken::new()).await;
                                     if !owner.is_live() || detail.get().issue_id != Some(write_id.clone()) || request_generation.get() != generation { return; }
                                     if let Ok(updated) = refreshed {
-                                        detail.set(DetailState { issue_id: Some(write_id.clone()), detail: Some(updated), loading: false, error: None });
+                                        detail.set(DetailState { issue_id: Some(write_id.clone()), detail: Some(updated), complete: true, loading: false, error: None });
                                     }
                                     state.set(AssigneeState::Idle);
                                 }

@@ -109,6 +109,8 @@ pub struct WorkspaceContext {
     pub window_width: Signal<f32>,
     /// Session generation, used to discard stale async completions.
     pub generation: Signal<u64>,
+    /// Successful primary issue refreshes, used to refresh visible issue details.
+    pub issue_detail_refresh_epoch: Signal<u64>,
     /// Whether a primary or team synchronization is in progress.
     pub is_syncing: Signal<bool>,
     /// Whether the shell has an active Jira session or local fixture workspace.
@@ -159,6 +161,7 @@ impl WorkspaceContext {
             team_selected_issue: signal_with(None, SignalEquals::Never),
             window_width: signal(1024.0),
             generation: signal(0),
+            issue_detail_refresh_epoch: signal(0),
             is_syncing: signal(false),
             configured: signal(false),
             status: signal(String::new()),

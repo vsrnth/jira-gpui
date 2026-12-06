@@ -1319,6 +1319,9 @@ fn refresh_workspace(context: WorkspaceContext, owner: Owner, team: bool, automa
                     context.team_cached.set(result.cached);
                 } else {
                     context.cached.set(result.cached);
+                    context
+                        .issue_detail_refresh_epoch
+                        .update(|epoch| *epoch = epoch.saturating_add(1));
                     if !workspace.team_members().is_empty()
                         && let Ok(team_result) =
                             workspace.refresh_team(&CancellationToken::new()).await
@@ -1725,6 +1728,9 @@ fn start_automatic_refresh(context: WorkspaceContext, owner: Owner) {
                 Ok(result) => {
                     failures = 0;
                     context.cached.set(result.cached);
+                    context
+                        .issue_detail_refresh_epoch
+                        .update(|epoch| *epoch = epoch.saturating_add(1));
                     context.status.set("Jira refresh complete".to_owned());
                     delay = policy.next_delay_after_success();
                 }
