@@ -157,6 +157,8 @@ pub fn App() -> impl IntoElement {
     let onboarding_busy = signal(false);
     let onboarding_error = signal(String::new());
     let fixture = fixture_argument();
+    let requested_fixture_data = fixture_data_argument();
+    let fixture_data = signal(requested_fixture_data.unwrap_or_default());
 
     let fixture_mode = cfg!(feature = "ui-automation") && fixture.is_some();
     let actions = make_actions(context, owner, section, fixture_mode);
@@ -164,7 +166,7 @@ pub fn App() -> impl IntoElement {
     start_automatic_refresh(context, owner);
 
     if fixture_mode && matches!(fixture.as_deref(), Some("workspace" | "workspace-compact")) {
-        load_workspace_fixture(context);
+        load_workspace_fixture(context, fixture_data.get());
     } else if !fixture_mode {
         match startup_from_environment() {
             StartupSelection::Live(session) => {
@@ -239,7 +241,14 @@ pub fn App() -> impl IntoElement {
 
     let content = dynamic(move || {
         if context.configured.get() {
-            workspace_shell(context, section, desktop_rail, sidebar_collapsed).into_element()
+            workspace_shell(
+                context,
+                section,
+                desktop_rail,
+                sidebar_collapsed,
+                (requested_fixture_data.is_some() && fixture_mode).then_some(fixture_data),
+            )
+            .into_element()
         } else {
             onboarding(
                 context,
@@ -288,6 +297,25 @@ fn fixture_argument() -> Option<String> {
     None
 }
 
+fn fixture_data_argument() -> Option<sample_data::FixtureData> {
+    if !cfg!(feature = "ui-automation") {
+        return None;
+    }
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--fixture-data" {
+            return args
+                .next()
+                .as_deref()
+                .and_then(sample_data::FixtureData::parse);
+        }
+        if let Some(value) = arg.strip_prefix("--fixture-data=") {
+            return sample_data::FixtureData::parse(value);
+        }
+    }
+    None
+}
+
 fn valid_connection_fields(site: &str, email: &str, token: &str) -> bool {
     let email_ok = email.split_once('@').is_some_and(|(local, domain)| {
         !local.trim().is_empty() && domain.contains('.') && !domain.chars().any(char::is_whitespace)
@@ -326,12 +354,12 @@ fn onboarding(
         .min_h(px(0.0))
         .child(scroll().bounces(|| !reduce_motion()).flex_1().child(
             view()
-                .h_full()
                 .min_h(px(700.0))
                 .flex_col()
                 .items_center()
-                .justify_center()
+                .justify_start()
                 .p_6()
+                .pt(px(80.0))
                 .child(
             view()
                 .test_id("onboarding-card")
@@ -353,8 +381,20 @@ fn onboarding(
                 .child(checkbox().test_id("remember-credentials").indicator_class(Some("h-4 w-4 rounded-sm border border-input bg-background checked:bg-primary checked:border-primary".into())).checked(move || remember.get()).child(text("Remember securely in system keyring")).app_class("focus-visible:ring-2 focus-visible:ring-primary").on_change(move |checked: &bool| remember.set(*checked)))
                 .child(text("Credentials stay in the system keyring, never in app data. Jira writes always require explicit confirmation.").text_size(px(12.0)))
                 .child(button().test_id("connect-to-jira").disabled(move || busy.get() || !connection_enabled).disabled_style(|style| style.bg(rgb(0x9ca3af)).text_color(rgb(0xffffff))).w_full().px_4().py_2().rounded_md().bg(move || nsh_base::theme().primary).text_color(move || nsh_base::theme().primary_foreground).items_center().justify_center().app_class("focus-visible:ring-2 focus-visible:ring-primary").child(text(busy_copy)).on_press(move |_: &()| connect()))
-                .child(text(move || error.get()).test_id("onboarding-error").text_color(AdaptiveColor::rgb(0x9f1d16, 0xff8a80)))
-                .child(text(move || context.status.get()).test_id("onboarding-status").text_size(px(12.0))),
+                .child(
+                    view()
+                        .test_id("onboarding-error-region")
+                        .w_full()
+                        .min_h(px(48.0))
+                        .child(text(move || error.get()).test_id("onboarding-error").text_color(AdaptiveColor::rgb(0x9f1d16, 0xff8a80))),
+                )
+                .child(
+                    view()
+                        .test_id("onboarding-status-region")
+                        .w_full()
+                        .min_h(px(36.0))
+                        .child(text(move || context.status.get()).test_id("onboarding-status").text_size(px(12.0))),
+                ),
                 ),
         ))
 }
@@ -364,6 +404,7 @@ fn workspace_shell(
     section: Signal<Section>,
     desktop_rail: Signal<bool>,
     sidebar_collapsed: Signal<bool>,
+    fixture_data: Option<Signal<sample_data::FixtureData>>,
 ) -> impl IntoElement {
     let site_label = context.site_label;
     let user = context.authenticated_user;
@@ -371,19 +412,49 @@ fn workspace_shell(
                       selected_section: Section,
                       section: Signal<Section>,
                       id: &'static str| {
+        let pressed = signal(false);
         button()
             .test_id(id)
+            .accessibility_label(label)
             .selected(move || section.get() == selected_section)
+            .min_h(px(44.0))
+            .min_w(px(44.0))
+            .items_center()
+            .justify_center()
+            .px_3()
+            .rounded_md()
+            .bg(move || {
+                if pressed.get() {
+                    AdaptiveColor::rgb(0xd5e5f5, 0x2b4a6d)
+                } else if section.get() == selected_section {
+                    AdaptiveColor::rgb(0xe6f0fb, 0x203a58)
+                } else {
+                    AdaptiveColor::TRANSPARENT
+                }
+            })
+            .text_color(move || {
+                if section.get() == selected_section {
+                    AdaptiveColor::rgb(0x145b9e, 0xf4f8ff)
+                } else {
+                    nsh_base::theme().sidebar_foreground
+                }
+            })
             .app_class("focus-visible:ring-2 focus-visible:ring-primary")
             .child(text(label))
+            .on_press_down(move |_: &()| pressed.set(true))
+            .on_press_up(move |_: &()| pressed.set(false))
             .on_press(move |_: &()| section.set(selected_section))
     };
     let header_button = |id: &'static str,
+                         accessibility_label: &'static str,
+                         compact: bool,
                          label: AnyElement,
                          disabled: Option<Signal<bool>>,
                          action: Rc<dyn Fn()>| {
         let button = button()
             .test_id(id)
+            .accessibility_label(accessibility_label)
+            .min_h(px(if compact { 44.0 } else { 0.0 }))
             .px_3()
             .py_1()
             .rounded_md()
@@ -395,6 +466,11 @@ fn workspace_shell(
             .app_class("focus-visible:ring-2 focus-visible:ring-primary")
             .child(label)
             .on_press(move |_: &()| action());
+        let button = if compact {
+            button.items_center().justify_center()
+        } else {
+            button
+        };
         if let Some(disabled) = disabled {
             button
                 .disabled(move || disabled.get())
@@ -459,8 +535,11 @@ fn workspace_shell(
                         }))
                         .child(dynamic(move || {
                             if !desktop_rail {
-                                text(move || site_label.get())
+                                let full_site_label = site_label.get();
+                                text(full_site_label)
                                     .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
                                     .text_color(move || nsh_base::theme().secondary_foreground)
                                     .into_element()
                             } else {
@@ -469,18 +548,24 @@ fn workspace_shell(
                         }))
                         .child(dynamic(move || {
                             if !desktop_rail {
-                                text(move || {
-                                    user.get().map(|user| user.display_name).unwrap_or_default()
-                                })
-                                .text_size(px(12.0))
-                                .text_color(move || nsh_base::theme().secondary_foreground)
-                                .into_element()
+                                let account_name =
+                                    user.get().map(|user| user.display_name).unwrap_or_default();
+                                text(account_name)
+                                    .max_w(relative(0.30))
+                                    .min_w(px(0.0))
+                                    .flex_shrink(1.0)
+                                    .truncate()
+                                    .text_size(px(12.0))
+                                    .text_color(move || nsh_base::theme().secondary_foreground)
+                                    .into_element()
                             } else {
                                 view().into_element()
                             }
                         }))
                         .child(header_button(
                             "refresh-jira",
+                            "Refresh Jira",
+                            !desktop_rail,
                             text("Refresh Jira").into_element(),
                             Some(context.is_syncing),
                             Rc::new(move || (context.actions.get().refresh)()),
@@ -489,6 +574,8 @@ fn workspace_shell(
                             if desktop_rail {
                                 header_button(
                                     "shell-account",
+                                    "Account",
+                                    false,
                                     text("Account").into_element(),
                                     None,
                                     Rc::new(move || (context.actions.get().open_settings)()),
@@ -503,6 +590,7 @@ fn workspace_shell(
                         view()
                             .test_id("shell-nav")
                             .flex_row()
+                            .flex_wrap()
                             .gap_2()
                             .px_4()
                             .py_2()
@@ -524,30 +612,100 @@ fn workspace_shell(
                         view().into_element()
                     }
                 }))
-                .child(dynamic(move || match section.get() {
-                    Section::Issues => issues::issues_screen(context, desktop_rail).into_element(),
-                    Section::Updates => secondary::render_updates(context),
-                    Section::Team => secondary::render_team(context),
-                    Section::Settings => secondary::render_settings(context),
+                .child(dynamic(move || {
+                    // Rebuild the active secondary screen when the fixture changes so local
+                    // selections and edit state from the previous dataset cannot leak across.
+                    if let Some(selection) = fixture_data {
+                        let _ = selection.get();
+                    }
+                    view()
+                        .test_id("workspace-active-screen")
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .child(match section.get() {
+                            Section::Issues => {
+                                issues::issues_screen(context, desktop_rail).into_element()
+                            }
+                            Section::Updates => secondary::render_updates(context),
+                            Section::Team => secondary::render_team(context),
+                            Section::Settings => secondary::render_settings(context),
+                        })
                 }))
                 .child(dynamic(move || {
                     let status = context.status.get();
-                    if status.is_empty() {
-                        view().into_element()
-                    } else {
-                        text(status)
-                            .test_id("workspace-status")
-                            .text_size(px(12.0))
-                            .px_4()
-                            .py_2()
-                            .border_t_1()
-                            .border_color(move || nsh_base::theme().sidebar_border)
-                            .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923))
-                            .text_color(move || nsh_base::theme().secondary_foreground)
-                            .into_element()
+                    if let Some(selection) = fixture_data {
+                        let mut footer = view()
+                            .test_id("fixture-status-footer")
+                            .flex_col()
+                            .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923));
+                        footer = footer.child(workspace_status_region(status));
+                        return footer
+                            .child(fixture_data_switch(context, selection))
+                            .into_element();
                     }
+                    workspace_status_region(status).into_element()
                 })),
         )
+}
+
+fn workspace_status_region(status: String) -> impl IntoElement {
+    scroll()
+        .test_id("workspace-status-region")
+        .bounces(|| !reduce_motion())
+        .h(px(48.0))
+        .min_h(px(48.0))
+        .flex_none()
+        .border_t_1()
+        .border_color(move || nsh_base::theme().sidebar_border)
+        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923))
+        .child(
+            text(status)
+                .test_id("workspace-status")
+                .text_size(px(12.0))
+                .px_4()
+                .py_2()
+                .text_color(move || nsh_base::theme().secondary_foreground),
+        )
+}
+
+fn fixture_data_switch(
+    context: WorkspaceContext,
+    selection: Signal<sample_data::FixtureData>,
+) -> impl IntoElement {
+    view()
+        .test_id("fixture-data-switch")
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .px_3()
+        .pb_2()
+        .children(sample_data::FixtureData::ALL.into_iter().map(|candidate| {
+            let label = candidate.name();
+            button()
+                .test_id(candidate.control_id())
+                .accessibility_label(format!("Fixture data: {label}"))
+                .selected(move || selection.get() == candidate)
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .text_size(px(11.0))
+                .bg(move || {
+                    if selection.get() == candidate {
+                        AdaptiveColor::rgb(0xe1e6ee, 0x35445a)
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .text_color(move || nsh_base::theme().sidebar_foreground)
+                .child(text(label))
+                .on_press(move |_: &()| {
+                    selection.set(candidate);
+                    load_workspace_fixture(context, candidate);
+                })
+                .into_element()
+        }))
 }
 
 fn navigation_rail(
@@ -803,21 +961,36 @@ fn navigation_rail(
         )
 }
 
-fn load_workspace_fixture(context: WorkspaceContext) {
+fn load_workspace_fixture(context: WorkspaceContext, data: sample_data::FixtureData) {
+    context.selected_issue.set(None);
+    context.team_selected_issue.set(None);
     context
         .site_label
         .set("jira.example.atlassian.net · fixture".to_owned());
-    let users = sample_data::sample_users();
-    let issues = sample_data::sample_issues();
-    let events = sample_data::sample_updates();
+    let users = sample_data::fixture_users(data);
+    let issues = sample_data::fixture_issues(data);
+    let events = sample_data::fixture_updates(data);
     context.fixture_details.set(
         issues
             .iter()
             .cloned()
             .map(|issue| {
                 let id = issue.id.clone();
+                let attachments = if data == sample_data::FixtureData::Worst
+                    && issue.key.as_str() == "STRESS-1284"
+                {
+                    vec![jira_domain::AttachmentMetadata::new(
+                        "fixture-attachment-stress-1",
+                        "release-readiness-acceptance-matrix-with-accessibility-and-localization-verification-v12-final.pdf",
+                        2_483_901,
+                        Some("application/pdf"),
+                    )
+                    .expect("worst-case attachment metadata is valid")]
+                } else {
+                    Vec::new()
+                };
                 let detail = jira_domain::IssueDetail::new(
-                    jira_domain::IssueDetailCore::new(issue, Vec::new()),
+                    jira_domain::IssueDetailCore::new(issue, attachments),
                     Vec::new(),
                 );
                 (id, detail)
@@ -831,11 +1004,17 @@ fn load_workspace_fixture(context: WorkspaceContext) {
         events: events.clone(),
     });
     context.cached.set(CachedWorkspace { issues, events });
-    // These are the real sample account IDs that own every in-progress sample
-    // issue, so the configured-team count matches the fixture rows.
-    context
-        .team_members
-        .set(vec!["amina".to_owned(), "marco".to_owned()]);
+    let team_members = match data {
+        sample_data::FixtureData::Demo | sample_data::FixtureData::Worst => {
+            vec!["amina".to_owned(), "marco".to_owned()]
+        }
+        sample_data::FixtureData::Empty => Vec::new(),
+        sample_data::FixtureData::One => vec!["amina".to_owned()],
+        sample_data::FixtureData::Large => {
+            vec!["amina".to_owned(), "devon".to_owned(), "marco".to_owned()]
+        }
+    };
+    context.team_members.set(team_members);
     context.configured.set(true);
     context
         .status
@@ -1592,6 +1771,40 @@ fn FixtureOnboardingRoot() -> impl IntoElement {
 
 #[cfg(all(test, feature = "ui-automation"))]
 #[component]
+fn FixtureOnboardingErrorRoot() -> impl IntoElement {
+    let context = WorkspaceContext::new();
+    let error = signal(String::new());
+    let error_for_action = error;
+    let status_for_action = context.status;
+    view()
+        .flex_col()
+        .size_full()
+        .child(
+            button()
+                .test_id("fixture-onboarding-error")
+                .child(text("Show connection error"))
+                .on_press(move |_: &()| {
+                    let error = "The Jira connection could not be verified because the local network request timed out while checking the configured site. Confirm the site URL and network connection, then try again.";
+                    let status = "The connection attempt is complete. Review the error above, confirm the Jira site and network connection, then retry with the same scoped credentials.";
+                    error_for_action.set(std::iter::repeat_n(error, 8).collect::<Vec<_>>().join(" "));
+                    status_for_action.set(std::iter::repeat_n(status, 8).collect::<Vec<_>>().join(" "));
+                }),
+        )
+        .child(onboarding(
+            context,
+            signal(String::new()),
+            signal(String::new()),
+            signal(String::new()),
+            signal(true),
+            signal(false),
+            error,
+            Rc::new(|| {}),
+            false,
+        ))
+}
+
+#[cfg(all(test, feature = "ui-automation"))]
+#[component]
 fn FixtureWorkspaceRoot() -> impl IntoElement {
     let context = WorkspaceContext::new();
     let owner = Owner::current();
@@ -1599,8 +1812,73 @@ fn FixtureWorkspaceRoot() -> impl IntoElement {
     context
         .actions
         .set(make_actions(context, owner, section, true));
-    load_workspace_fixture(context);
-    workspace_shell(context, section, signal(true), signal(false))
+    load_workspace_fixture(context, sample_data::FixtureData::Demo);
+    workspace_shell(context, section, signal(true), signal(false), None)
+}
+
+#[cfg(all(test, feature = "ui-automation"))]
+#[component]
+fn FixtureCompactWorkspaceRoot() -> impl IntoElement {
+    let context = WorkspaceContext::new();
+    let owner = Owner::current();
+    let section = signal(Section::Issues);
+    context
+        .actions
+        .set(make_actions(context, owner, section, true));
+    load_workspace_fixture(context, sample_data::FixtureData::Worst);
+    context.site_label.set(
+        "jira-enterprise-north-america-and-europe.atlassian.net · local stress fixture".to_owned(),
+    );
+    context.authenticated_user.update(|user| {
+        if let Some(user) = user.as_mut() {
+            user.display_name =
+                "Bartholomew Fitzgerald-Wiśniewska Long Enterprise Account Name".to_owned();
+        }
+    });
+    workspace_shell(context, section, signal(false), signal(false), None)
+}
+
+#[cfg(all(test, feature = "ui-automation"))]
+#[component]
+fn FixtureWorkspaceStatusRoot() -> impl IntoElement {
+    workspace_status_fixture(true)
+}
+
+#[cfg(all(test, feature = "ui-automation"))]
+#[component]
+fn FixtureCompactWorkspaceStatusRoot() -> impl IntoElement {
+    workspace_status_fixture(false)
+}
+
+#[cfg(all(test, feature = "ui-automation"))]
+fn workspace_status_fixture(desktop_rail: bool) -> impl IntoElement {
+    let context = WorkspaceContext::new();
+    let owner = Owner::current();
+    let section = signal(Section::Issues);
+    context
+        .actions
+        .set(make_actions(context, owner, section, true));
+    load_workspace_fixture(context, sample_data::FixtureData::Demo);
+    context.status.set(String::new());
+    let status = context.status;
+    view()
+        .flex_col()
+        .size_full()
+        .child(
+            button()
+                .test_id("fixture-long-status")
+                .child(text("Show status"))
+                .on_press(move |_: &()| {
+                    status.set("Connected. Could not save your Jira login securely (The local system keyring returned a detailed diagnostic explaining that the requested credential operation could not be completed); sign in again next time.".to_owned());
+                }),
+        )
+        .child(workspace_shell(
+            context,
+            section,
+            signal(desktop_rail),
+            signal(false),
+            None,
+        ))
 }
 
 #[cfg(all(test, feature = "ui-automation"))]
@@ -1753,5 +2031,202 @@ mod ui_automation_tests {
             "shell fits the headless phone width"
         );
         assert!(!shell.hidden);
+    }
+
+    #[test]
+    fn compact_shell_keeps_navigation_targets_and_refresh_reachable() {
+        use nsh_core::Size;
+
+        for width in [390.0, 720.0] {
+            let mut config = EngineConfig::new(Root::of::<FixtureCompactWorkspaceRoot>());
+            config.viewport = Size::new(px(width), px(844.0));
+            config.environment.window = config.viewport;
+            let mut app = Headless::start(config)
+                .expect("compact workspace stress fixture starts headlessly");
+            app.wait_for("id:workspace-shell")
+                .expect("compact shell is visible");
+
+            assert!(
+                app.screen()
+                    .matches("label:Refresh Jira")
+                    .expect("Refresh retains its explicit accessible name"),
+                "Refresh remains an accessible action at {width}pt"
+            );
+            assert!(app.screen().texts().contains(
+                &"jira-enterprise-north-america-and-europe.atlassian.net · local stress fixture"
+            ));
+            assert!(
+                app.screen()
+                    .texts()
+                    .contains(&"Bartholomew Fitzgerald-Wiśniewska Long Enterprise Account Name")
+            );
+            assert_eq!(app.screen().selected("id:nav-issues"), Ok(true));
+            let nodes = app.screen().layout_nodes();
+            let bounds = |id: &str| {
+                nodes
+                    .iter()
+                    .find(|node| node.test_id.as_deref() == Some(id))
+                    .unwrap_or_else(|| panic!("{id} has stable layout identity at {width}pt"))
+                    .bounds
+            };
+            let nav = bounds("shell-nav");
+            let header = bounds("shell-header");
+            let refresh = bounds("refresh-jira");
+            assert_eq!(
+                header.size.height.0, 52.0,
+                "header remains fixed at {width}pt"
+            );
+            assert!(refresh.size.width.0 > 0.0 && refresh.size.height.0 >= 43.5);
+            assert!(refresh.origin.x.0 >= header.origin.x.0);
+            assert!(
+                refresh.origin.x.0 + refresh.size.width.0
+                    <= header.origin.x.0 + header.size.width.0 + 0.5,
+                "Refresh remains inside the compact header at {width}pt"
+            );
+            assert!(
+                nav.size.height.0 >= 44.0,
+                "navigation is at least 44pt high"
+            );
+            for id in ["nav-issues", "nav-updates", "nav-team", "nav-settings"] {
+                let target = bounds(id);
+                assert!(
+                    target.size.height.0 >= 43.5,
+                    "{id} has a usable target at {width}pt"
+                );
+                assert!(target.origin.y.0 >= nav.origin.y.0);
+                assert!(
+                    target.origin.y.0 + target.size.height.0
+                        <= nav.origin.y.0 + nav.size.height.0 + 0.5,
+                    "{id} stays within the compact navigation at {width}pt"
+                );
+            }
+            app.press("id:refresh-jira")
+                .expect("Refresh is an available fixture action");
+            let after_refresh = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.test_id.as_deref() == Some("shell-header"))
+                .expect("header remains present after Refresh")
+                .bounds;
+            assert_eq!(
+                header.size.height, after_refresh.size.height,
+                "refresh feedback does not resize the compact header at {width}pt"
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_status_arrival_bounds() {
+        use nsh_core::Size;
+
+        fn pane_bounds(app: &Headless) -> Bounds<Points> {
+            app.screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.test_id.as_deref() == Some("workspace-active-screen"))
+                .expect("active workspace screen has stable identity")
+                .bounds
+        }
+
+        for (width, height, root) in [
+            (
+                390.0,
+                844.0,
+                Root::of::<FixtureCompactWorkspaceStatusRoot>(),
+            ),
+            (1440.0, 900.0, Root::of::<FixtureWorkspaceStatusRoot>()),
+        ] {
+            let mut config = EngineConfig::new(root);
+            config.viewport = Size::new(px(width), px(height));
+            config.environment.window = config.viewport;
+            let mut app =
+                Headless::start(config).expect("workspace status fixture starts headlessly");
+            app.wait_for("id:workspace-shell")
+                .expect("workspace shell is visible");
+            let before = pane_bounds(&app);
+            app.press("id:fixture-long-status")
+                .expect("long status can be shown locally");
+            let after = pane_bounds(&app);
+            eprintln!(
+                "workspace active screen bounds at {width}pt: before={:?}, after={:?}",
+                before, after
+            );
+            assert_eq!(
+                before.size.height, after.size.height,
+                "status arrival keeps the active workspace screen height stable at {width}pt"
+            );
+            assert!(
+                app.screen().texts().contains(&"Connected. Could not save your Jira login securely (The local system keyring returned a detailed diagnostic explaining that the requested credential operation could not be completed); sign in again next time."),
+                "the complete connection warning remains available to assistive technology"
+            );
+            if width < 500.0 {
+                app.scroll("id:workspace-status-region", px(24.0))
+                    .expect("long status remains reachable by scrolling its reserved region");
+            }
+        }
+    }
+
+    #[test]
+    fn onboarding_error_arrival_bounds() {
+        use nsh_core::Size;
+
+        fn field_bounds(app: &Headless, test_id: &str) -> Bounds<Points> {
+            app.screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.test_id.as_deref() == Some(test_id))
+                .unwrap_or_else(|| panic!("onboarding field {test_id} has stable identity"))
+                .bounds
+        }
+
+        for (width, height) in [(390.0, 844.0), (1440.0, 900.0)] {
+            let mut config = EngineConfig::new(Root::of::<FixtureOnboardingErrorRoot>());
+            config.viewport = Size::new(px(width), px(height));
+            config.environment.window = config.viewport;
+            let mut app = Headless::start(config).expect("onboarding fixture starts headlessly");
+            app.wait_for("id:onboarding-screen")
+                .expect("onboarding is visible");
+            let ids = [
+                "onboarding-site",
+                "onboarding-email",
+                "onboarding-token",
+                "connect-to-jira",
+            ];
+            let expected_error = std::iter::repeat_n(
+                "The Jira connection could not be verified because the local network request timed out while checking the configured site. Confirm the site URL and network connection, then try again.",
+                8,
+            )
+            .collect::<Vec<_>>()
+            .join(" ");
+            let expected_status = std::iter::repeat_n(
+                "The connection attempt is complete. Review the error above, confirm the Jira site and network connection, then retry with the same scoped credentials.",
+                8,
+            )
+            .collect::<Vec<_>>()
+            .join(" ");
+            let before: Vec<_> = ids.iter().map(|id| field_bounds(&app, id)).collect();
+            app.press("id:fixture-onboarding-error")
+                .expect("connection error can be shown locally");
+            let after: Vec<_> = ids.iter().map(|id| field_bounds(&app, id)).collect();
+            eprintln!("onboarding field bounds at {width}pt: before={before:?}, after={after:?}");
+            assert_eq!(
+                before, after,
+                "connection feedback keeps onboarding fields and Connect fixed at {width}pt"
+            );
+            assert!(
+                app.screen().texts().contains(&expected_error.as_str()),
+                "the complete connection error remains available to assistive technology"
+            );
+            assert!(
+                app.screen().texts().contains(&expected_status.as_str()),
+                "the complete connection status remains available to assistive technology"
+            );
+            if width < 500.0 {
+                app.scroll("id:onboarding-error", px(24.0)).expect(
+                    "long connection feedback remains reachable through the onboarding scroll",
+                );
+            }
+        }
     }
 }

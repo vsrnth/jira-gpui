@@ -154,7 +154,7 @@ fn team_preferences_editor(
                     .justify_between()
                     .gap_3()
                     .py_1()
-                    .child(text(name).flex_1())
+                    .child(text(name).flex_1().min_w(px(0.0)))
                     .child(
                         button()
                             .test_id("settings-team-add")
@@ -224,16 +224,25 @@ fn team_preferences_editor(
                         .py_2()
                         .border_b_1()
                         .border_color(move || nsh_base::theme().border)
-                        .child(text(display_name).flex_1())
-                        .child(action_button("Remove", "settings-team-remove", move || {
-                            members.update(|current| {
-                                *current = current
-                                    .lines()
-                                    .filter(|line| line.trim() != remove)
-                                    .collect::<Vec<_>>()
-                                    .join("\n");
-                            })
-                        }))
+                        .child(
+                            text(display_name)
+                                .test_id("settings-team-member-name")
+                                .flex_1()
+                                .min_w(px(0.0)),
+                        )
+                        .child(view().flex_shrink_0().child(action_button(
+                            "Remove",
+                            "settings-team-remove",
+                            move || {
+                                members.update(|current| {
+                                    *current = current
+                                        .lines()
+                                        .filter(|line| line.trim() != remove)
+                                        .collect::<Vec<_>>()
+                                        .join("\n");
+                                })
+                            },
+                        )))
                 }))
         }))
         .child(
@@ -539,7 +548,10 @@ mod tests {
     #[cfg(all(feature = "ui-automation", target_os = "macos"))]
     use crate::{
         live_workspace::CachedWorkspace,
-        sample_data::{sample_issues, sample_updates, sample_users},
+        sample_data::{
+            FixtureData, fixture_issues, fixture_updates, fixture_users, sample_issues,
+            sample_updates, sample_users,
+        },
     };
 
     #[test]
@@ -588,6 +600,44 @@ mod tests {
 
     #[cfg(all(feature = "ui-automation", target_os = "macos"))]
     #[component]
+    fn TeamWorstFixtureRoot() -> impl IntoElement {
+        let context = crate::workspace::WorkspaceContext::new();
+        let issues = fixture_issues(FixtureData::Worst);
+        let first_issue_id = issues[0].id.clone();
+        context.team_cached.set(CachedWorkspace {
+            issues,
+            events: fixture_updates(FixtureData::Worst),
+        });
+        context.users.set(fixture_users(FixtureData::Worst));
+        context.team_members.set(vec!["amina".to_owned()]);
+        context.team_selected_issue.set(Some(first_issue_id));
+        context.configured.set(true);
+        context.window_width.set(900.0);
+        render_team(context)
+    }
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[component]
+    fn TeamWorstMissingPriorityFixtureRoot() -> impl IntoElement {
+        let context = crate::workspace::WorkspaceContext::new();
+        let issues = fixture_issues(FixtureData::Worst);
+        let missing_priority_issue_id = issues[1].id.clone();
+        context.team_cached.set(CachedWorkspace {
+            issues,
+            events: fixture_updates(FixtureData::Worst),
+        });
+        context.users.set(fixture_users(FixtureData::Worst));
+        context.team_members.set(vec!["amina".to_owned()]);
+        context
+            .team_selected_issue
+            .set(Some(missing_priority_issue_id));
+        context.configured.set(true);
+        context.window_width.set(900.0);
+        render_team(context)
+    }
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[component]
     fn SettingsFixtureRoot() -> impl IntoElement {
         let context = crate::workspace::WorkspaceContext::new();
         let users = sample_users();
@@ -597,6 +647,22 @@ mod tests {
         let mut actions = crate::workspace::WorkspaceActions::default();
         actions.set_appearance = std::rc::Rc::new(move |preference| appearance.set(preference));
         context.actions.set(actions);
+        render_settings(context)
+    }
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[component]
+    fn SettingsWorstFixtureRoot() -> impl IntoElement {
+        let context = crate::workspace::WorkspaceContext::new();
+        let users = fixture_users(FixtureData::Worst);
+        context.team_members.set(
+            users
+                .iter()
+                .map(|user| user.account_id.to_string())
+                .collect(),
+        );
+        context.users.set(users);
+        context.configured.set(true);
         render_settings(context)
     }
 
@@ -705,6 +771,57 @@ mod tests {
         }
 
         #[test]
+        fn team_worst_case_detail_keeps_long_summary_and_open_action_in_narrow_split() {
+            let mut config = EngineConfig::new(Root::of::<TeamWorstFixtureRoot>());
+            config.viewport = Size::new(px(900.0), px(820.0));
+            config.environment.window = config.viewport;
+            let mut app = Headless::start(config).expect("worst-case Team fixture starts locally");
+            app.wait_for("id:team-ticket-table")
+                .expect("Team table is mounted");
+            app.wait_for("id:team-issue-detail")
+                .expect("worst-case issue detail is mounted");
+
+            assert!(app.screen().matches("text:Aleksandra Wiśniewska-Kowalczyk — review the cross-platform synchronization behavior for https://docs.example.com/projects/enterprise-integration/release-candidates/2026/q4/acceptance-matrix-with-required-verification-steps").unwrap());
+            assert!(app.screen().matches("text:Lowest").unwrap());
+            let nodes = app.screen().layout_nodes();
+            let detail = nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("team-issue-detail"))
+                .expect("detail pane geometry is recorded");
+            let open_action = nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("team-open-in-issues"))
+                .expect("Open in Issues action geometry is recorded");
+            assert!(detail.bounds.size.width.0 >= 320.0);
+            assert!(!detail.hidden && !open_action.hidden);
+            assert!(open_action.bounds.size.width.0 > 0.0);
+            assert!(
+                open_action.bounds.origin.x.0 + open_action.bounds.size.width.0 <= 900.0,
+                "Open in Issues remains inside the narrow window"
+            );
+        }
+
+        #[test]
+        fn team_detail_shows_fallback_for_issue_without_priority() {
+            let mut config = EngineConfig::new(Root::of::<TeamWorstMissingPriorityFixtureRoot>());
+            config.viewport = Size::new(px(900.0), px(820.0));
+            config.environment.window = config.viewport;
+            let mut app =
+                Headless::start(config).expect("missing-priority Team fixture starts locally");
+            app.wait_for("id:team-ticket-table")
+                .expect("Team table is mounted");
+            app.wait_for("id:team-issue-detail")
+                .expect("selected issue detail is mounted");
+
+            assert!(
+                app.screen()
+                    .matches("text:Jo · optional fields are unavailable")
+                    .unwrap()
+            );
+            assert!(app.screen().matches("text:No priority").unwrap());
+        }
+
+        #[test]
         fn settings_exposes_name_search_and_removable_team_preferences() {
             let mut config = EngineConfig::new(Root::of::<SettingsFixtureRoot>());
             config.environment.os = nsh_core::platform::Os::MacOs;
@@ -751,6 +868,62 @@ mod tests {
                     .unwrap()
             );
             assert!(app.screen().matches("id:settings-team-save").unwrap());
+        }
+
+        #[test]
+        fn settings_worst_case_names_keep_remove_actions_visible_in_narrow_pane() {
+            let mut config = EngineConfig::new(Root::of::<SettingsWorstFixtureRoot>());
+            config.viewport = Size::new(px(520.0), px(820.0));
+            config.environment.window = config.viewport;
+            config.environment.os = nsh_core::platform::Os::MacOs;
+            config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+            let mut app =
+                Headless::start(config).expect("worst-case settings fixture starts locally");
+            app.wait_for("id:settings-screen")
+                .expect("settings screen is visible");
+            app.press("id:settings-category-team")
+                .expect("team preferences are available");
+            app.wait_for("id:settings-team-members")
+                .expect("worst-case configured members are rendered");
+
+            assert!(
+                app.screen()
+                    .matches("text:Aleksandra Wiśniewska-Kowalczyk")
+                    .unwrap()
+            );
+            assert!(
+                app.screen()
+                    .matches("text:Christopher Alexander Montgomery III")
+                    .unwrap()
+            );
+            let nodes = app.screen().layout_nodes();
+            let rows = nodes
+                .iter()
+                .filter(|node| node.test_id.as_deref() == Some("settings-team-member"))
+                .collect::<Vec<_>>();
+            let removes = nodes
+                .iter()
+                .filter(|node| node.test_id.as_deref() == Some("settings-team-remove"))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                rows.len(),
+                5,
+                "all configured fixture members remain visible"
+            );
+            assert_eq!(
+                removes.len(),
+                rows.len(),
+                "each member keeps its Remove action"
+            );
+            assert!(
+                rows.iter()
+                    .all(|row| !row.hidden && row.bounds.size.width.0 > 0.0)
+            );
+            assert!(removes.iter().all(|remove| {
+                !remove.hidden
+                    && remove.bounds.size.width.0 > 0.0
+                    && remove.bounds.origin.x.0 + remove.bounds.size.width.0 <= 520.0
+            }));
         }
     }
 }

@@ -27,6 +27,7 @@ pub(crate) fn render_team(context: WorkspaceContext) -> AnyElement {
             view()
                 .flex_row()
                 .items_center()
+                .flex_wrap()
                 .justify_between()
                 .gap_3()
                 .px_5()
@@ -36,6 +37,7 @@ pub(crate) fn render_team(context: WorkspaceContext) -> AnyElement {
                 .child(
                     view().flex_col().gap_1().child(
                         text("Team tracker")
+                            .test_id("team-title")
                             .text_size(px(20.0))
                             .font_weight(FontWeight(600)),
                     ),
@@ -128,6 +130,7 @@ fn team_action_button(
 ) -> AnyElement {
     button()
         .test_id(id)
+        .accessibility_label(label)
         .rounded_md()
         .border_1()
         .border_color(move || nsh_base::theme().border)
@@ -137,6 +140,87 @@ fn team_action_button(
         .child(text(label))
         .on_press(move |_: &()| action())
         .into_element()
+}
+
+#[cfg(all(test, feature = "ui-automation", target_os = "macos"))]
+mod compact_header_geometry_tests {
+    use super::*;
+    use crate::{live_workspace::CachedWorkspace, sample_data::sample_users};
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+
+    #[component]
+    fn TeamHeaderFixtureRoot() -> impl IntoElement {
+        let context = WorkspaceContext::new();
+        context.team_cached.set(CachedWorkspace {
+            issues: crate::sample_data::sample_issues(),
+            events: crate::sample_data::sample_updates(),
+        });
+        context.users.set(sample_users());
+        context.team_members.set(vec!["fixture-member".to_owned()]);
+        context.configured.set(true);
+        context
+            .window_width
+            .set(nsh_core::element::window().width.0);
+        render_team(context)
+    }
+
+    #[test]
+    fn compact_team_header_keeps_title_and_actions_inside_viewport() {
+        for width in [390.0, 320.0] {
+            let mut config = EngineConfig::new(Root::of::<TeamHeaderFixtureRoot>());
+            config.viewport = Size::new(px(width), px(760.0));
+            config.environment.window = config.viewport;
+            let mut app = Headless::start(config).expect("fixture Team screen starts locally");
+            app.wait_for("id:team-screen")
+                .expect("Team tracker is visible");
+            app.wait_for("id:team-configure")
+                .expect("Configure team action is rendered");
+            app.wait_for("id:team-refresh")
+                .expect("Refresh action is rendered");
+            app.wait_for("id:team-compact-list")
+                .expect("compact Team ticket list is rendered");
+            assert!(
+                app.screen()
+                    .matches("label:DESK-171: Read-only Jira desktop MVP")
+                    .unwrap()
+            );
+
+            let nodes = app.screen().layout_nodes();
+            let bounds = |id| {
+                nodes
+                    .iter()
+                    .find(|node| node.test_id.as_deref() == Some(id))
+                    .expect("stable Team header geometry is recorded")
+                    .bounds
+            };
+            assert!(app.screen().matches("text:Team tracker").unwrap());
+            for (id, label) in [
+                ("team-configure", "Configure team"),
+                ("team-refresh", "Refresh"),
+            ] {
+                assert!(app.screen().matches(&format!("id:{id}")).unwrap());
+                assert!(app.screen().matches(&format!("label:{label}")).unwrap());
+                let rect = bounds(id);
+                assert!(
+                    rect.size.width.0 > 0.0,
+                    "{id} has visible width at {width}pt"
+                );
+                assert!(
+                    rect.origin.x.0 >= 0.0,
+                    "{id} starts inside {width}pt viewport"
+                );
+                assert!(
+                    rect.origin.x.0 + rect.size.width.0 <= width,
+                    "{id} ends inside {width}pt viewport"
+                );
+            }
+            let title = bounds("team-title");
+            assert!(title.size.width.0 > 0.0);
+            assert!(title.origin.x.0 + title.size.width.0 <= width);
+            assert!(app.screen().texts().contains(&"DESK-171"));
+        }
+    }
 }
 
 fn team_table_pane(
@@ -413,11 +497,13 @@ fn compact_team_list(
             let id = row.issue_id.clone();
             let key = row.key.clone();
             let summary = row.summary.clone();
+            let accessibility_label = format!("{key}: {summary}");
             let assignee = row.assignee.clone();
             let age = row.age.clone();
             let selected_id = id.clone();
             button()
                 .test_id("team-ticket-select")
+                .accessibility_label(accessibility_label)
                 .selected(move || selected.get().as_ref() == Some(&selected_id))
                 .flex_col()
                 .items_start()

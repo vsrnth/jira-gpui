@@ -125,10 +125,25 @@ pub(super) fn render_gallery(
                     .get(&id)
                     .cloned()
                     .unwrap_or_else(|| format!("Jira image {id}"));
-                nsh_core::element::image(source).label(label).w(px(480.0))
+                nsh_core::element::image(source)
+                    .label(label)
+                    .w_full()
+                    .max_w(px(480.0))
             }))
             .into_element()
     })
+}
+
+const MAX_IMAGE_WIDTH: f32 = 480.0;
+const MAX_IMAGE_HEIGHT: f32 = 360.0;
+
+fn image_frame_ratio(width: Option<u32>, height: Option<u32>) -> f32 {
+    match (width, height) {
+        (Some(width), Some(height)) if width > 0 && height > 0 => {
+            (width as f32 / height as f32).clamp(MAX_IMAGE_WIDTH / MAX_IMAGE_HEIGHT, 4.0)
+        }
+        _ => 4.0 / 3.0,
+    }
 }
 
 /// Recognize the legacy Jira representation where an otherwise structureless ADF
@@ -361,6 +376,7 @@ fn render_blocks(
                 let id = image.attachment_id.clone();
                 let filename = image.filename.clone();
                 let alt_text = image.alt_text.clone();
+                let aspect_ratio = image_frame_ratio(image.width, image.height);
                 move || {
                     let label = image_accessible_name(alt_text.as_deref(), &filename, &id);
                     images
@@ -368,18 +384,40 @@ fn render_blocks(
                         .into_iter()
                         .find(|(candidate, _)| candidate == &id)
                         .map(|(_, src)| {
-                            nsh_core::element::image(src)
-                                .label(label.clone())
-                                .w(px(480.0))
+                            view()
+                                .w_full()
+                                .max_w(px(MAX_IMAGE_WIDTH))
+                                .child(
+                                    view().w_full().aspect_ratio(aspect_ratio).child(
+                                        nsh_core::element::image(src)
+                                            .label(label.clone())
+                                            .w_full()
+                                            .h_full()
+                                            .object_fit(nsh_core::element::ResizeMode::Contain),
+                                    ),
+                                )
                                 .into_element()
                         })
                         .unwrap_or_else(|| {
-                            text(format!(
-                                "Image: {} (preview unavailable)",
-                                filename_for_display(&filename)
-                            ))
-                            .label(format!("{label} (preview unavailable)"))
-                            .into_element()
+                            view()
+                                .w_full()
+                                .max_w(px(MAX_IMAGE_WIDTH))
+                                .child(
+                                    view()
+                                        .w_full()
+                                        .aspect_ratio(aspect_ratio)
+                                        .flex_col()
+                                        .justify_center()
+                                        .p_2()
+                                        .child(
+                                            text(format!(
+                                                "Image: {} (preview unavailable)",
+                                                filename_for_display(&filename)
+                                            ))
+                                            .label(format!("{label} (preview unavailable)")),
+                                        ),
+                                )
+                                .into_element()
                         })
                 }
             })

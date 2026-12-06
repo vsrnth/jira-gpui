@@ -258,10 +258,8 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
                         .gap_2()
                         .child(
                             text(move || {
-                                format!(
-                                    "{} cached issues",
-                                    issues_context.cached.get().issues.len()
-                                )
+                                let count = issues_context.cached.get().issues.len();
+                                format!("{count} cached issue{}", if count == 1 { "" } else { "s" })
                             })
                             .text_size(px(12.0))
                             .text_color(move || nsh_base::theme().muted_foreground),
@@ -1074,20 +1072,23 @@ fn issue_row(
                 .flex_col()
                 .items_start()
                 .flex_1()
+                .w_full()
                 .min_w(px(0.0))
                 .gap_1()
                 .pl_3()
                 .child(
                     view()
                         .flex_row()
+                        .flex_wrap()
                         .w_full()
-                        .items_center()
-                        .justify_between()
+                        .items_start()
                         .gap_2()
                         .child(
                             view()
                                 .flex_row()
                                 .items_center()
+                                .flex_1()
+                                .min_w(px(0.0))
                                 .gap_2()
                                 .child(
                                     text(issue_key)
@@ -1096,6 +1097,7 @@ fn issue_row(
                                 )
                                 .child(
                                     text(view_model.issue_type.clone())
+                                        .min_w(px(0.0))
                                         .text_size(px(13.0))
                                         .text_color(move || {
                                             if selected_for_semantics.get().as_ref()
@@ -1110,6 +1112,9 @@ fn issue_row(
                         )
                         .child(
                             text(status)
+                                .test_id("issue-status-badge")
+                                .flex_shrink_0()
+                                .max_w(relative(1.0))
                                 .px_2()
                                 .py_1()
                                 .rounded(px(6.0))
@@ -1252,7 +1257,7 @@ fn linked_issue_section(
                                 .text_size(px(11.0))
                                 .text_color(move || nsh_base::theme().muted_foreground),
                         )
-                        .child(text(summary)),
+                        .child(text(summary).flex_1().min_w(px(0.0))),
                 )
                 .into_element(),
         );
@@ -1288,7 +1293,7 @@ fn linked_issue_section(
                                 .text_size(px(11.0))
                                 .text_color(move || nsh_base::theme().muted_foreground),
                         )
-                        .child(text(summary)),
+                        .child(text(summary).flex_1().min_w(px(0.0))),
                 )
                 .into_element(),
         );
@@ -1613,7 +1618,7 @@ fn detail_panel(
                 .child(text(format!("{}  /  {}", issue.project.name, issue_key_for_breadcrumb)).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
                 .child(text(issue.summary.clone()).w_full().mt_1().text_size(px(28.0)).font_weight(FontWeight(700)))
                 .child(view().flex_row().flex_wrap().items_center().gap_2().mt_1()
-                    .child(text(issue.status.name.clone()).px_2().py_1().rounded(px(6.0)).bg(move || detail_status_bg).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(move || detail_status_fg))
+                    .child(text(issue.status.name.clone()).flex_shrink_0().max_w(relative(1.0)).px_2().py_1().rounded(px(6.0)).bg(move || detail_status_bg).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(move || detail_status_fg))
                     .child(if show_distinct_category { text(status_category).text_size(px(11.0)).text_color(move || nsh_base::theme().muted_foreground).into_element() } else { view().into_element() })
                     .child(text(issue.issue_type.name.clone()).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
                     .child(text(issue_view.priority.clone()).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground)))
@@ -1633,7 +1638,6 @@ fn detail_panel(
                 .flex_col().gap_2()
                 .child(text("Details").text_size(px(15.0)).font_weight(FontWeight(700)))
                 .child(property_table))
-            .child(rich_content::render_gallery(preview_images, image_labels))
             .child(linked_issue_section(
                 &issue,
                 actions,
@@ -1712,7 +1716,7 @@ fn detail_panel(
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(text(format!("{} · {} bytes", attachment.filename, attachment.size_bytes)).flex_1())
+                    .child(text(format!("{} · {} bytes", attachment.filename, attachment.size_bytes)).flex_1().min_w(px(0.0)))
                     .child(media::download_button(
                         owner,
                         workspace,
@@ -1856,7 +1860,9 @@ fn detail_panel(
                 .child(text(move || comment_message.get())),
         };
         }
-        content.into_element()
+        content
+            .child(rich_content::render_gallery(preview_images, image_labels))
+            .into_element()
     })))
 }
 
@@ -1939,6 +1945,177 @@ mod accessibility_fixture_tests {
     use nsh_testing::Headless;
 
     #[component]
+    fn DelayedInlineImageFixture() -> impl IntoElement {
+        let images = signal(Vec::<(String, ImageSrc)>::new());
+        let image = jira_domain::RichImage {
+            attachment_id: "delayed-image".to_owned(),
+            filename: "local-fixture.png".to_owned(),
+            mime_type: "image/png".to_owned(),
+            alt_text: Some("Delayed fixture image".to_owned()),
+            width: Some(4),
+            height: Some(2),
+        };
+        let document = jira_domain::RichTextDocument::new(
+            vec![
+                jira_domain::RichBlock::Image(image),
+                jira_domain::RichBlock::Paragraph(vec![jira_domain::RichInline::Text {
+                    text: "Following content".to_owned(),
+                    marks: Vec::new(),
+                }]),
+            ],
+            false,
+        );
+        view()
+            .w_full()
+            .flex_col()
+            .child(
+                button()
+                    .test_id("decode-local-fixture")
+                    .on_press(move || {
+                        images.set(vec![(
+                            "delayed-image".to_owned(),
+                            ImageSrc::rgba(4, 2, vec![80_u8, 100, 160, 255].repeat(8)),
+                        )]);
+                    })
+                    .child(text("Decode local fixture")),
+            )
+            .child(rich_content::render_document(&document, images))
+            .child(text("Following content").test_id("following-content"))
+            .child(rich_content::render_gallery(
+                images,
+                std::collections::HashMap::from([(
+                    "delayed-image".to_owned(),
+                    "Delayed fixture image".to_owned(),
+                )]),
+            ))
+    }
+
+    #[test]
+    fn delayed_local_image_decode_keeps_following_content_stationary_at_both_widths() {
+        for width in [390.0, 1440.0] {
+            let mut config = EngineConfig::new(Root::of::<DelayedInlineImageFixture>());
+            config.viewport = Size::new(px(width), px(900.0));
+            config.environment.window = config.viewport;
+            let mut app =
+                Headless::start(config).expect("delayed image fixture starts without Jira access");
+            app.wait_for("label:Delayed fixture image (preview unavailable)")
+                .expect("the initial pending image retains accessible fallback text");
+            let bounds = |app: &Headless| {
+                app.screen()
+                    .layout_nodes()
+                    .into_iter()
+                    .find(|node| node.test_id.as_deref() == Some("following-content"))
+                    .expect("following content is laid out")
+                    .bounds
+            };
+            let before = bounds(&app);
+            assert!(
+                before.origin.y.0 <= if width > 1000.0 { 300.0 } else { 250.0 },
+                "pending image slot remains bounded at {width}pt; following content begins at {}pt",
+                before.origin.y.0
+            );
+            app.press("id:decode-local-fixture")
+                .expect("fixture decode injects local RGBA bytes only");
+            app.wait_for("label:Delayed fixture image")
+                .expect("resolved image exposes authored alt text");
+            let after = bounds(&app);
+            eprintln!(
+                "delayed image layout at {width}pt: following content y={}pt before, {}pt after; shift={}pt",
+                before.origin.y.0,
+                after.origin.y.0,
+                after.origin.y.0 - before.origin.y.0
+            );
+            assert!(
+                (after.origin.y.0 - before.origin.y.0).abs() <= 1.0,
+                "following content moved after delayed image decode at {width}pt: before={}pt after={}pt",
+                before.origin.y.0,
+                after.origin.y.0
+            );
+            let images = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .filter(|node| node.kind == nsh_core::ViewKind::Image)
+                .collect::<Vec<_>>();
+            assert_eq!(images.len(), 2, "inline and gallery previews resolve");
+            for image in &images {
+                assert!(image.bounds.size.width.0 <= width.min(480.0) + 1.0);
+            }
+            let image = images.first().expect("the local RGBA image is rendered");
+            assert!(
+                (image.bounds.size.width.0 / image.bounds.size.height.0 - 2.0).abs() < 0.05,
+                "resolved inline image should retain its 2:1 aspect ratio, got {}×{}pt",
+                image.bounds.size.width.0,
+                image.bounds.size.height.0
+            );
+        }
+    }
+
+    #[component]
+    fn IssueRowAlignmentFixture() -> impl IntoElement {
+        let selected = signal(None::<IssueId>);
+        let detail = signal(DetailState {
+            issue_id: None,
+            detail: None,
+            loading: false,
+            error: None,
+        });
+        let workspace = signal_with(None::<Arc<LiveWorkspace>>, SignalEquals::Never);
+        let users = signal(crate::sample_data::fixture_users(
+            crate::sample_data::FixtureData::Worst,
+        ));
+        let owner = Owner::current();
+        let session_generation = signal(0_u64);
+        let request_generation = signal(0_u64);
+        let request_cancellation = signal_with(None::<CancellationToken>, SignalEquals::Never);
+        let watch_state = signal(WatchState::Idle);
+        let transition_state = signal(TransitionState::Idle);
+        let assignee_state = signal(AssigneeState::Idle);
+        let comment_state = signal(CommentPostState::Idle);
+        let handoff = signal(None::<IssueId>);
+        let preview_images = signal(Vec::<(String, ImageSrc)>::new());
+        let cached = signal_with(
+            CachedWorkspace {
+                issues: Vec::new(),
+                events: Vec::new(),
+            },
+            SignalEquals::Never,
+        );
+        let fixture_details = signal(std::collections::HashMap::new());
+        let compact_detail_visible = signal(false);
+        view()
+            .test_id("issue-row-alignment-fixture")
+            .w(px(720.0))
+            .flex_col()
+            .children(
+                crate::sample_data::fixture_issues(crate::sample_data::FixtureData::Worst)
+                    .into_iter()
+                    .map(|issue| {
+                        issue_row(
+                            issue,
+                            selected,
+                            detail,
+                            workspace,
+                            users,
+                            owner,
+                            session_generation,
+                            request_generation,
+                            request_cancellation,
+                            watch_state,
+                            transition_state,
+                            assignee_state,
+                            comment_state,
+                            handoff,
+                            preview_images,
+                            cached,
+                            fixture_details,
+                            compact_detail_visible,
+                        )
+                    }),
+            )
+    }
+
+    #[component]
     fn IssueAccessibilityFixture() -> impl IntoElement {
         let comments_open = signal(false);
         let attachments_open = signal(false);
@@ -1947,14 +2124,14 @@ mod accessibility_fixture_tests {
             filename: "diagram.png".to_owned(),
             mime_type: "image/png".to_owned(),
             alt_text: Some("Authored diagram".to_owned()),
-            width: Some(1),
-            height: Some(1),
+            width: Some(4),
+            height: Some(2),
         };
         let document =
             jira_domain::RichTextDocument::new(vec![jira_domain::RichBlock::Image(image)], false);
         let images = signal(vec![(
             "fixture-image-1".to_owned(),
-            ImageSrc::rgba(1, 1, [30_u8, 80, 160, 255]),
+            ImageSrc::rgba(4, 2, vec![30_u8, 80, 160, 255].repeat(8)),
         )]);
         view()
             .child(issue_section_trigger(
@@ -1973,7 +2150,24 @@ mod accessibility_fixture_tests {
                 true,
                 animated_value(0.0),
             ))
-            .child(rich_content::render_document(&document, images))
+            .child(
+                view()
+                    .test_id("fixture-inline-image-width")
+                    .w(px(272.0))
+                    .child(rich_content::render_document(&document, images)),
+            )
+            .child(
+                view()
+                    .test_id("fixture-gallery-image-width")
+                    .w(px(272.0))
+                    .child(rich_content::render_gallery(
+                        images,
+                        std::collections::HashMap::from([(
+                            "fixture-image-1".to_owned(),
+                            "Authored diagram".to_owned(),
+                        )]),
+                    )),
+            )
     }
 
     #[component]
@@ -1993,6 +2187,9 @@ mod accessibility_fixture_tests {
                     .role(AccessibilityRole::Menu)
                     .flex_col()
                     .p_2()
+                    .origin_top_right()
+                    .bind_opacity(&opacity)
+                    .bind_scale(&scale)
                     .child(
                         button()
                             .accessibility_label("View comments")
@@ -2003,8 +2200,57 @@ mod accessibility_fixture_tests {
     }
 
     #[test]
+    fn issue_status_badges_align_at_the_right_edge_of_worst_case_rows() {
+        let mut config = EngineConfig::new(Root::of::<IssueRowAlignmentFixture>());
+        config.viewport = Size::new(px(720.0), px(760.0));
+        config.environment.window = config.viewport;
+        let mut app =
+            Headless::start(config).expect("local issue row fixture starts without Jira access");
+        app.wait_for("id:issue-status-badge")
+            .expect("worst-case issue status badge is rendered");
+        for label in [
+            "Open STRESS-1284: Aleksandra Wiśniewska-Kowalczyk — review the cross-platform synchronization behavior for https://docs.example.com/projects/enterprise-integration/release-candidates/2026/q4/acceptance-matrix-with-required-verification-steps",
+            "Open STRESS-2: Jo · optional fields are unavailable",
+            "Open STRESS-3: J",
+            "Open STRESS-4: Đặng Thị Ngọc Hân — cập nhật tài liệu và xác nhận dấu tiếng Việt",
+            "Open STRESS-5: Konstantin Oberhauser-Wettstein: compound names and the last actionable word",
+        ] {
+            assert!(
+                app.screen().matches(&format!("label:{label}")).unwrap(),
+                "issue rows retain accessible identity labels"
+            );
+        }
+
+        let nodes = app.screen().layout_nodes();
+        let statuses = nodes
+            .iter()
+            .filter(|node| node.test_id.as_deref() == Some("issue-status-badge"))
+            .collect::<Vec<_>>();
+        assert_eq!(statuses.len(), 5, "all worst-case issue rows are rendered");
+        let status_right_edges = statuses
+            .iter()
+            .map(|status| {
+                assert!(
+                    status.bounds.size.width.0 < 720.0,
+                    "long status text stays bounded by its issue row"
+                );
+                status.bounds.origin.x.0 + status.bounds.size.width.0
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            status_right_edges
+                .iter()
+                .all(|right| (right - status_right_edges[0]).abs() <= 1.0),
+            "status badges align to the same right edge across short and long rows: {status_right_edges:?}"
+        );
+    }
+
+    #[test]
     fn disclosure_triggers_update_expanded_state_and_resolved_image_name_is_exposed() {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<IssueAccessibilityFixture>()))
+        let mut config = EngineConfig::new(Root::of::<IssueAccessibilityFixture>());
+        config.viewport = Size::new(px(320.0), px(760.0));
+        config.environment.window = config.viewport;
+        let mut app = Headless::start(config)
             .expect("local accessibility fixture starts without Jira access");
         app.wait_for("id:issue-comments-toggle")
             .expect("Comments trigger is rendered");
@@ -2012,6 +2258,33 @@ mod accessibility_fixture_tests {
             .expect("Attachments trigger is rendered");
         app.wait_for("label:Authored diagram")
             .expect("resolved image exposes its authored alt text");
+
+        let image_nodes = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .filter(|node| node.kind == nsh_core::ViewKind::Image)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            image_nodes.len(),
+            2,
+            "inline and gallery images are rendered"
+        );
+        assert!(
+            image_nodes
+                .iter()
+                .all(|node| node.bounds.size.width.0 <= 272.0),
+            "resolved images stay within the narrow fixture pane"
+        );
+        assert!(
+            image_nodes
+                .iter()
+                .all(
+                    |node| (node.bounds.size.width.0 / node.bounds.size.height.0 - 2.0).abs()
+                        < 0.05
+                ),
+            "resized images retain their 2:1 source aspect ratio"
+        );
 
         let expanded = |app: &Headless, id| {
             app.screen()
@@ -2072,6 +2345,67 @@ mod accessibility_fixture_tests {
                 .map(|state| state.expanded),
             Ok(Some(true))
         );
+        app.press("id:issue-comment-options-toggle")
+            .expect("pointer press closes the menu");
+        assert_eq!(
+            app.screen()
+                .accessibility_state("id:issue-comment-options-toggle")
+                .map(|state| state.expanded),
+            Ok(Some(false))
+        );
+        app.press("id:issue-comment-options-toggle")
+            .expect("rapid pointer reopen retargets the menu entrance");
+        assert_eq!(
+            app.screen()
+                .accessibility_state("id:issue-comment-options-toggle")
+                .map(|state| state.expanded),
+            Ok(Some(true))
+        );
+        app.wait_for("id:issue-comment-options-menu")
+            .expect("reopened menu is mounted");
+    }
+
+    #[test]
+    fn comment_options_keyboard_and_reduced_motion_open_without_motion_delay() {
+        let mut config = EngineConfig::new(Root::of::<CommentOptionsFixture>());
+        config.environment.os = nsh_core::platform::Os::MacOs;
+        config.environment.reduce_motion = false;
+        let mut app = Headless::start(config)
+            .expect("local macOS keyboard fixture starts without Jira access");
+        app.wait_for("id:issue-comment-options-toggle")
+            .expect("comment options trigger is rendered");
+        app.press_key("tab")
+            .expect("keyboard reaches comment options");
+        app.press_key("return")
+            .expect("keyboard opens comment options immediately");
+        assert_eq!(
+            app.screen()
+                .accessibility_state("id:issue-comment-options-toggle")
+                .map(|state| state.expanded),
+            Ok(Some(true))
+        );
+        app.wait_for("id:issue-comment-options-menu")
+            .expect("keyboard activation mounts menu without an entrance animation");
+    }
+
+    #[test]
+    fn comment_options_pointer_press_with_reduced_motion_mounts_immediately() {
+        let mut config = EngineConfig::new(Root::of::<CommentOptionsFixture>());
+        config.environment.reduce_motion = true;
+        let mut app = Headless::start(config)
+            .expect("local reduced-motion fixture starts without Jira access");
+        app.wait_for("id:issue-comment-options-toggle")
+            .expect("comment options trigger is rendered");
+        app.press("id:issue-comment-options-toggle")
+            .expect("pointer activates comment options with Reduce Motion enabled");
+        assert_eq!(
+            app.screen()
+                .accessibility_state("id:issue-comment-options-toggle")
+                .map(|state| state.expanded),
+            Ok(Some(true))
+        );
+        app.wait_for("id:issue-comment-options-menu")
+            .expect("reduced-motion pointer activation mounts the menu immediately");
     }
 
     #[test]
