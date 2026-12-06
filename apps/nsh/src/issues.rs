@@ -1465,13 +1465,28 @@ fn detail_panel(
     view().flex_col().flex_1().min_h(px(0.0)).gap_0().pl_8().pr_4().pt_4()
         .child(dynamic(move || {
             if !compact_mode.get() || !compact_detail_visible.get() { return view().into_element(); }
-            button().accessibility_label("Back to issue list").mb_3().on_press(move || {
-                if let Some(cancel) = request_cancellation.get() { cancel.cancel(); }
-                request_generation.update(|value| *value = value.wrapping_add(1));
-                selected.set(None);
-                compact_detail_visible.set(false);
-                detail.set(DetailState { issue_id: None, detail: None, loading: false, error: None });
-            }).child(text("Back to issues")).into_element()
+            view()
+                .mb_3()
+                .child(crate::layout::compact_back_button(
+                    "Back to issues",
+                    "Back to issue list",
+                    "issues-detail-back",
+                    move || {
+                        if let Some(cancel) = request_cancellation.get() {
+                            cancel.cancel();
+                        }
+                        request_generation.update(|value| *value = value.wrapping_add(1));
+                        selected.set(None);
+                        compact_detail_visible.set(false);
+                        detail.set(DetailState {
+                            issue_id: None,
+                            detail: None,
+                            loading: false,
+                            error: None,
+                        });
+                    },
+                ))
+                .into_element()
         }))
         .child(scroll().bounces(|| !reduce_motion()).flex_1().child(dynamic(move || {
         let state = detail.get();

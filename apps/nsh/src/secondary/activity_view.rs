@@ -1119,11 +1119,17 @@ fn mobile_reading_pane(pane: AnyElement, selected: Signal<Option<IssueId>>) -> A
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
-        .child(view().px_5().py_3().child(activity_action_button(
-            "Back to activity",
-            "update-reading-back",
-            move || selected.set(None),
-        )))
+        .child(
+            view()
+                .px_5()
+                .py_3()
+                .child(crate::layout::compact_back_button(
+                    "Back to activity",
+                    "Back to activity",
+                    "update-reading-back",
+                    move || selected.set(None),
+                )),
+        )
         .child(pane)
         .into_element()
 }

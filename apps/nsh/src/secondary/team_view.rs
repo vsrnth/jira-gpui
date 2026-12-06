@@ -471,11 +471,17 @@ fn compact_team_detail(detail: AnyElement, selected: Signal<Option<IssueId>>) ->
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
-        .child(view().px_4().pt_3().child(team_action_button(
-            "Back to team tickets",
-            "team-detail-back",
-            move || selected.set(None),
-        )))
+        .child(
+            view()
+                .px_4()
+                .pt_3()
+                .child(crate::layout::compact_back_button(
+                    "Back to team tickets",
+                    "Back to team tickets",
+                    "team-detail-back",
+                    move || selected.set(None),
+                )),
+        )
         .child(detail)
         .into_element()
 }

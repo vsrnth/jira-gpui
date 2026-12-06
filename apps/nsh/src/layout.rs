@@ -18,6 +18,37 @@ pub fn compact(width: f32) -> bool {
     width < COMPACT_BREAKPOINT
 }
 
+/// Render the shared compact-detail back control.
+pub(crate) fn compact_back_button(
+    label: &'static str,
+    accessibility_label: &'static str,
+    id: &'static str,
+    action: impl Fn() + 'static,
+) -> AnyElement {
+    button()
+        .test_id(id)
+        .accessibility_label(accessibility_label)
+        .flex_row()
+        .items_center()
+        .justify_start()
+        .self_start()
+        .gap_2()
+        .min_h(px(44.0))
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(CONTROL_OUTLINE)
+        .bg(move || nsh_base::theme().background)
+        .app_class(
+            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+        )
+        .child(text("←").text_size(px(14.0)))
+        .child(text(label))
+        .on_press(move |_: &()| action())
+        .into_element()
+}
+
 /// Keep both panes usable while respecting the available viewport.
 pub fn clamp_split_width(requested: f32, available: f32) -> f32 {
     let max = (available - MIN_SECOND_PANE).max(MIN_FIRST_PANE);
@@ -118,4 +149,51 @@ pub fn split_panes_body(
                 .into_element(),
         )
         .into_element()
+}
+
+#[cfg(all(test, feature = "ui-automation", target_os = "macos"))]
+mod compact_back_button_tests {
+    use super::*;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+
+    #[component]
+    fn CompactBackFixture() -> impl IntoElement {
+        let returns = signal(0_u32);
+        view()
+            .child(compact_back_button(
+                "Back to issue list",
+                "Back to issue list",
+                "issues-detail-back",
+                move || returns.update(|count| *count += 1),
+            ))
+            .child(dynamic(move || text(format!("returns: {}", returns.get()))))
+    }
+
+    #[test]
+    fn compact_back_button_exposes_its_label_target_and_return_action() {
+        let mut config = EngineConfig::new(Root::of::<CompactBackFixture>());
+        config.viewport = Size::new(px(390.0), px(700.0));
+        config.environment.window = config.viewport;
+        let mut app = Headless::start(config).expect("compact back fixture starts locally");
+        app.wait_for("label:Back to issue list")
+            .expect("the original accessible name remains available");
+        let bounds = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.test_id.as_deref() == Some("issues-detail-back"))
+            .expect("the compact back control has a stable test id")
+            .bounds;
+        assert!(
+            bounds.size.height.0 >= 44.0,
+            "back target is at least 44pt high"
+        );
+        assert!(bounds.origin.x.0 >= 0.0);
+        assert!(bounds.origin.x.0 + bounds.size.width.0 <= 390.0);
+        app.press("id:issues-detail-back")
+            .expect("the compact back control accepts activation");
+        app.wait_for("text:returns: 1")
+            .expect("activation invokes the supplied return action once");
+    }
 }
