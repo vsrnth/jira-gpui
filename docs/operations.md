@@ -135,8 +135,9 @@ diagnostic stage, outcome, bounded image limits, and decode/fallback category.
 Diagnostics never include tokens or `Authorization`, URLs or hosts, issue or
 attachment IDs, filenames or alt text, descriptions or comments, response
 bodies or raw bytes, or raw error text. In particular, a decode fallback
-diagnostic identifies the safe `gpui_decode_fallback` category without copying
-the remote payload or error into the log.
+diagnostic identifies the safe `gpui_decode_fallback` compatibility category
+without copying the remote payload or error into the log. The category name is
+retained for compatibility with existing diagnostic records.
 
 ## Identity and rich content
 
@@ -165,7 +166,7 @@ oversize, and other thumbnail errors do not fall back. Cached attachment metadat
 must remain an allowlisted image MIME. Authenticated thumbnail responses may
 report `application/octet-stream` or Jira's `image/jpg`; the response is still
 preflighted and the payload must carry a strict image signature before selecting
-the GPUI image format. Configured
+the Native Shell image format. Configured
 origin, redirect, and size protections remain enforced. Arbitrary Media
 Services URLs and redirects are never followed. Thumbnail bytes are memory-only
 and are not written to SQLite or another automatic cache.
@@ -183,17 +184,20 @@ Issue snapshots, including display metadata and rich descriptions, are retained
 in the local SQLite cache. Selected issue details and comments are fetched
 remotely and held in memory; comment bodies are not persisted across restart.
 
-The dashboard is responsive: below 720 px it shows one mobile pane at a time;
-720–959 px uses a compact navigation rail; 960–1,199 px uses the standard
-desktop columns; and 1,200 px or wider uses the expanded desktop layout.
+The Native Shell workspace uses one compact threshold for issue and team
+content: below 760 px of workspace content, it shows one pane at a time with a
+Back action; at 760 px or wider, it shows a resizable list/detail split. At a
+full window width of 1,020 px or more, the shell adds its navigation rail and
+measures the content viewport separately from that rail. Resizing therefore
+can switch the pane layout independently of the outer shell navigation.
 
-The application registers the GPUI component asset bundle at startup, keeping
-title-bar and semantic icons rendered at rest. Client-side minimize, maximize,
-and close controls remain discoverable when the window is idle; hover styling
-adds emphasis but is not required to find the controls.
+The Native Shell application uses its packaged icons and native window
+controls. Linux title-bar controls remain discoverable when the window is idle;
+hover styling adds emphasis but is not required to find them.
 
 On Linux, when started from an AppImage, startup also best-effort installs the
-current launcher and icon for the current user before creating the GPUI window.
+current launcher and icon for the current user before creating the Native Shell
+window.
 With an absolute `XDG_DATA_HOME`, the files are
 `$XDG_DATA_HOME/applications/dev.jiradesk.JiraDesk.desktop` and
 `$XDG_DATA_HOME/icons/hicolor/256x256/apps/dev.jiradesk.JiraDesk.png`, plus

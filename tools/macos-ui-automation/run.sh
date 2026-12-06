@@ -9,8 +9,8 @@ trap stop_suite INT TERM HUP
 
 usage() {
     printf '%s\n' \
-        'Usage: tools/macos-ui-automation/run.sh [--scenario NAME | --suite | --list | --self-test] [--artifact-dir ABSOLUTE_DIR]' \
-        'Scenarios: onboarding, onboarding-busy, issues, issues-overview, comment-split, relationships, rich-content, comment-confirmation, issue-watch, updates, team, settings, virtualized, alert, assignee, components' >&2
+        'Usage: tools/macos-ui-automation/run.sh [--suite | --scenario NAME | --nsh-suite | --nsh-scenario NAME | --list | --self-test] [--artifact-dir ABSOLUTE_DIR]' \
+        'NSH scenarios: nsh-onboarding, nsh-workspace, nsh-compact, nsh-activity-team, nsh-activity-team-compact (aliases: onboarding, workspace, compact, activity-team, activity-team-compact)' >&2
 }
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -31,12 +31,12 @@ self_test=0
 artifact_dir=''
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --scenario)
+        --scenario|--nsh-scenario)
             [ "$#" -ge 2 ] || { usage; exit 2; }
             scenario=$2
             shift 2
             ;;
-        --suite)
+        --suite|--nsh-suite)
             suite=1
             shift
             ;;
@@ -64,16 +64,15 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-scenarios='onboarding onboarding-busy issues issues-overview comment-split relationships rich-content comment-confirmation issue-watch updates team settings virtualized alert assignee components'
 if [ "$list" -eq 1 ]; then
     if [ -n "$scenario" ] || [ "$suite" -eq 1 ] || [ "$self_test" -eq 1 ] || [ -n "$artifact_dir" ]; then
         usage
         exit 2
     fi
-    printf '%s\n' onboarding onboarding-busy issues issues-overview comment-split relationships rich-content comment-confirmation issue-watch updates team settings virtualized alert assignee components
+    printf '%s\n' nsh-onboarding nsh-workspace nsh-compact nsh-activity-team nsh-activity-team-compact
     exit 0
 fi
-if [ "$self_test" -eq 1 ] && { [ -n "$scenario" ] || [ "$suite" -eq 1 ]; }; then
+if [ "$self_test" -eq 1 ] && { [ -n "$scenario" ] || [ "$suite" -eq 1 ] || [ -n "$artifact_dir" ]; }; then
     usage
     exit 2
 fi
@@ -84,12 +83,17 @@ fi
 if [ "$self_test" -eq 0 ] && [ "$suite" -eq 0 ] && [ -z "$scenario" ]; then
     suite=1
 fi
-if [ -n "$scenario" ]; then
-    case " $scenarios " in
-        *" $scenario "*) ;;
-        *) printf 'unknown scenario: %s\n' "$scenario" >&2; exit 2 ;;
-    esac
-fi
+case "$scenario" in
+    onboarding) scenario=nsh-onboarding ;;
+    workspace) scenario=nsh-workspace ;;
+    compact) scenario=nsh-compact ;;
+    activity-team) scenario=nsh-activity-team ;;
+    activity-team-compact) scenario=nsh-activity-team-compact ;;
+esac
+case " nsh-onboarding nsh-workspace nsh-compact nsh-activity-team nsh-activity-team-compact " in
+    *" $scenario "*) ;;
+    *) if [ -n "$scenario" ]; then printf 'unknown NSH fixture: %s\n' "$scenario" >&2; exit 2; fi ;;
+esac
 
 for tool in cargo codesign plutil xcodebuild; do
     command -v "$tool" >/dev/null 2>&1 || {
@@ -98,11 +102,10 @@ for tool in cargo codesign plutil xcodebuild; do
     }
 done
 xcodebuild -version >/dev/null
-
 project=$script_dir/JiraDeskUITests.xcodeproj
 scheme=JiraDeskUITests
-host_path=$repo_root/target/debug/jira-ui-automation-host
-plist_template=$script_dir/JiraDeskUITests/JiraDeskUITests-Host-Info.plist
+host_path=$repo_root/target/debug/jira-nsh
+plist_template=$script_dir/JiraDeskUITests/JiraDeskNSH-Info.plist
 
 if [ -z "$artifact_dir" ]; then
     run_id=$(date -u '+%Y%m%dT%H%M%SZ')-$$
@@ -121,39 +124,31 @@ mkdir -p "$artifact_dir"
 if [ "$self_test" -eq 1 ]; then
     plutil -lint "$plist_template" >/dev/null
     xcodebuild -list -project "$project" >/dev/null
-    printf '%s\n' 'XCUITest project self-test passed.'
+    printf '%s\n' 'Local NSH XCUITest project self-test passed.'
     exit 0
 fi
 
 if [ ! -f "$plist_template" ]; then
-    printf '%s\n' "missing host Info.plist: $plist_template" >&2
+    printf '%s\n' "missing app Info.plist: $plist_template" >&2
     exit 2
 fi
-printf '%s\n' 'Building deterministic UI automation host…'
-cargo build -p jira-gpui --features ui-automation --bin jira-ui-automation-host
+printf '%s\n' 'Building fixture-only NSH runner…'
+cargo build --locked -p jira-nsh --features ui-automation || {
+    printf '%s\n' 'NSH fixture runner build failed.' >&2
+    exit 1
+}
 if [ ! -f "$host_path" ] || [ ! -x "$host_path" ]; then
-    printf '%s\n' "host build did not produce executable: $host_path" >&2
+    printf '%s\n' "NSH build did not produce executable: $host_path" >&2
     exit 2
 fi
 
 method_for_scenario() {
     case "$1" in
-        onboarding) printf '%s\n' testOnboarding ;;
-        onboarding-busy) printf '%s\n' testOnboardingBusy ;;
-        issues) printf '%s\n' testIssues ;;
-        issues-overview) printf '%s\n' testIssueOverviewDetails ;;
-        comment-split) printf '%s\n' testIssueCommentSplitControlGeometry ;;
-        relationships) printf '%s\n' testRelationships ;;
-        rich-content) printf '%s\n' testRichContent ;;
-        comment-confirmation) printf '%s\n' testCommentConfirmationActions ;;
-        issue-watch) printf '%s\n' testIssueWatch ;;
-        updates) printf '%s\n' testUpdates ;;
-        team) printf '%s\n' testTeam ;;
-        settings) printf '%s\n' testSettings ;;
-        virtualized) printf '%s\n' testVirtualizedCoverage ;;
-        alert) printf '%s\n' testAlertComponentSemantics ;;
-        assignee) printf '%s\n' testAssigneeListConfirmation ;;
-        components) printf '%s\n' testKitComponentSemanticsAndBoundedGeometry ;;
+        nsh-onboarding) printf '%s\n' testNshOnboardingFixture ;;
+        nsh-workspace) printf '%s\n' testNshWorkspaceFixture ;;
+        nsh-compact) printf '%s\n' testNshCompactWorkspaceFixture ;;
+        nsh-activity-team) printf '%s\n' testNshActivityTeamFixture ;;
+        nsh-activity-team-compact) printf '%s\n' testNshCompactActivityTeamFixture ;;
     esac
 }
 
@@ -164,7 +159,10 @@ run_one() {
         printf '%s\n' "refusing to reuse existing scenario artifact directory: $destination" >&2
         return 2
     fi
-    mkdir "$destination"
+    mkdir "$destination" || {
+        printf 'could not create scenario directory: %s\n' "$destination" >&2
+        return 1
+    }
 
     derived=$destination/DerivedData
     result=$destination/TestResults.xcresult
@@ -176,48 +174,64 @@ run_one() {
         -derivedDataPath "$derived" \
         CODE_SIGNING_ALLOWED=YES \
         CODE_SIGNING_IDENTITY=- \
-        CODE_SIGNING_REQUIRED=NO
+        CODE_SIGNING_REQUIRED=NO || {
+        printf 'XCUITest build failed for scenario: %s\n' "$name" >&2
+        return 1
+    }
 
     products="$derived/Build/Products/Debug"
     app="$products/Jira Desk UI Automation.app"
     data_root="$products/Jira Desk UI Automation Data"
     state_root="$products/Jira Desk UI Automation State"
     runner="$products/JiraDeskUITests-Runner.app"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$data_root" "$state_root"
-    cp "$host_path" "$app/Contents/MacOS/jira-ui-automation-host"
-    chmod 755 "$app/Contents/MacOS/jira-ui-automation-host"
-    cp "$plist_template" "$app/Contents/Info.plist"
-    plutil -lint "$app/Contents/Info.plist" >/dev/null
-    codesign --force --deep --sign - "$app" >/dev/null
-    codesign --verify --deep --strict "$app"
-    codesign --verify --deep --strict "$runner"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$data_root" "$state_root" || {
+        printf 'could not stage fixture app for scenario: %s\n' "$name" >&2
+        return 1
+    }
+    cp "$host_path" "$app/Contents/MacOS/jira-nsh" || {
+        printf 'could not stage NSH executable for scenario: %s\n' "$name" >&2
+        return 1
+    }
+    chmod 755 "$app/Contents/MacOS/jira-nsh" || return 1
+    cp "$plist_template" "$app/Contents/Info.plist" || {
+        printf 'could not stage fixture Info.plist for scenario: %s\n' "$name" >&2
+        return 1
+    }
+    plutil -lint "$app/Contents/Info.plist" >/dev/null || return 1
+    codesign --force --deep --sign - "$app" >/dev/null || {
+        printf 'could not sign fixture app for scenario: %s\n' "$name" >&2
+        return 1
+    }
+    codesign --verify --deep --strict "$app" || return 1
+    codesign --verify --deep --strict "$runner" || return 1
 
     method=$(method_for_scenario "$name")
-    printf 'Running XCUITest scenario: %s\n' "$name"
+    printf 'Running local NSH XCUITest scenario: %s\n' "$name"
     xcodebuild test-without-building \
-            -project "$project" \
-            -scheme "$scheme" \
-            -destination "platform=macOS,arch=$(uname -m)" \
-            -derivedDataPath "$derived" \
-            -resultBundlePath "$result" \
-            -only-testing:"$scheme/JiraDeskUITests/$method" \
-            CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGNING_IDENTITY=- \
-            CODE_SIGNING_REQUIRED=NO
+        -project "$project" \
+        -scheme "$scheme" \
+        -destination "platform=macOS,arch=$(uname -m)" \
+        -derivedDataPath "$derived" \
+        -resultBundlePath "$result" \
+        -only-testing:"$scheme/JiraDeskUITests/$method" \
+        CODE_SIGNING_ALLOWED=YES \
+        CODE_SIGNING_IDENTITY=- \
+        CODE_SIGNING_REQUIRED=NO || {
+        printf 'XCUITest scenario failed: %s\n' "$name" >&2
+        return 1
+    }
 }
 
 if [ "$suite" -eq 1 ]; then
     failures=0
-    for name in onboarding onboarding-busy issues issues-overview comment-split relationships rich-content comment-confirmation updates team settings virtualized alert assignee components; do
-        if ! run_one "$name"; then
-            failures=$((failures + 1))
-        fi
+    for name in nsh-onboarding nsh-workspace nsh-compact; do
+        if ! run_one "$name"; then failures=$((failures + 1)); fi
     done
     if [ "$failures" -ne 0 ]; then
-        printf '%s\n' "$failures scenario(s) failed; inspect each TestResults.xcresult and DerivedData." >&2
+        printf '%s\n' "$failures NSH scenario(s) failed; inspect each TestResults.xcresult and DerivedData." >&2
         exit 1
     fi
-    printf '%s\n' 'All local XCUITest scenarios passed.'
-    exit 0
+    printf '%s\n' 'All local NSH XCUITest fixtures passed.'
+else
+    run_one "$scenario"
 fi
-run_one "$scenario"

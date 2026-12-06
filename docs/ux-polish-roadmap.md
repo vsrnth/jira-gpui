@@ -1,5 +1,9 @@
 # UX polish roadmap
 
+> Historical GPUI UI record. Completed implementation notes and captures refer
+> to the retired GPUI shell; current UI behavior and validation use Native
+> Shell. Retained for design history, not as the active NSH backlog.
+
 ## Goal
 
 Make the existing Jira workflows calmer, clearer, and more dependable through
