@@ -1,4 +1,8 @@
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::HashSet,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use jira_domain::{Issue, IssueId};
 use nsh_base::{button, input};
@@ -16,6 +20,189 @@ use super::action_button;
 use super::updates::{unread_event_count, visible_update_group_indices};
 
 const ACTIVITY_SECONDARY: AdaptiveColor = AdaptiveColor::rgb(0x536075, 0xaab5c7);
+const UNREAD_FILTER_COUNT_WIDTH: f32 = 96.0;
+const READ_SUCCESS_CUE_DURATION: Duration = Duration::from_millis(140);
+
+#[derive(Default)]
+struct ReadSuccessCueGate {
+    eligible_at: Option<Instant>,
+}
+
+impl ReadSuccessCueGate {
+    fn begin_if_eligible(&mut self, now: Instant) -> bool {
+        if self
+            .eligible_at
+            .is_some_and(|eligible_at| now < eligible_at)
+        {
+            return false;
+        }
+        self.eligible_at = Some(now + READ_SUCCESS_CUE_DURATION);
+        true
+    }
+}
+
+fn activity_count_label(ticket_count: usize, unread_count: usize) -> String {
+    let ticket_label = if ticket_count == 1 {
+        "ticket"
+    } else {
+        "tickets"
+    };
+    let event_label = if unread_count == 1 {
+        "unread event"
+    } else {
+        "unread events"
+    };
+    format!("{ticket_count} {ticket_label} · {unread_count} {event_label}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ReadSuccessCueGate, activity_count_label};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn activity_count_label_singularizes_ticket_and_unread_event_independently() {
+        assert_eq!(activity_count_label(1, 1), "1 ticket · 1 unread event");
+        assert_eq!(activity_count_label(1, 2), "1 ticket · 2 unread events");
+        assert_eq!(activity_count_label(2, 1), "2 tickets · 1 unread event");
+        assert_eq!(activity_count_label(0, 0), "0 tickets · 0 unread events");
+    }
+
+    #[test]
+    fn read_success_cue_coalesces_overlapping_completions_and_allows_later_pulses() {
+        let start = Instant::now();
+        let mut gate = ReadSuccessCueGate::default();
+
+        assert!(gate.begin_if_eligible(start));
+        assert!(!gate.begin_if_eligible(start + Duration::from_millis(70)));
+        assert!(!gate.begin_if_eligible(start + Duration::from_millis(139)));
+        assert!(gate.begin_if_eligible(start + Duration::from_millis(140)));
+        assert!(gate.begin_if_eligible(start + Duration::from_millis(280)));
+    }
+}
+
+#[cfg(all(test, feature = "ui-automation", target_os = "macos"))]
+mod geometry_tests {
+    use super::*;
+    use crate::{live_workspace::CachedWorkspace, sample_data::sample_users};
+    use jira_domain::EventId;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+
+    fn events_with_unread_count(count: usize) -> Vec<jira_domain::UpdateEvent> {
+        let template = crate::sample_data::sample_updates()[0].clone();
+        (0..count)
+            .map(|index| {
+                let mut event = template.clone();
+                event.id = EventId::new(format!("activity-count-{index}"))
+                    .expect("fixture event ID is valid");
+                event
+            })
+            .collect()
+    }
+
+    #[component]
+    fn ActivityToolbarFixtureRoot() -> impl IntoElement {
+        let context = WorkspaceContext::new();
+        context.cached.set(CachedWorkspace {
+            issues: crate::sample_data::sample_issues(),
+            events: events_with_unread_count(9),
+        });
+        context.users.set(sample_users());
+        let cached = context.cached;
+        view()
+            .flex_col()
+            .child(activity_toolbar(
+                context,
+                signal(String::new()),
+                signal(UpdateFilter::Unread),
+                signal(IssueStatusFilter::All),
+                animated_value(0.0),
+            ))
+            .child(
+                button()
+                    .test_id("fixture-count-10")
+                    .accessibility_label("Set fixture unread count to 10")
+                    .child(text("Set count to 10"))
+                    .on_press(move |_: &()| {
+                        cached.set(CachedWorkspace {
+                            issues: crate::sample_data::sample_issues(),
+                            events: events_with_unread_count(10),
+                        });
+                    }),
+            )
+            .child(
+                button()
+                    .test_id("fixture-count-100")
+                    .accessibility_label("Set fixture unread count to 100")
+                    .child(text("Set count to 100"))
+                    .on_press(move |_: &()| {
+                        cached.set(CachedWorkspace {
+                            issues: crate::sample_data::sample_issues(),
+                            events: events_with_unread_count(100),
+                        });
+                    }),
+            )
+            .into_element()
+    }
+
+    #[test]
+    fn unread_count_reservation_keeps_filters_stable_at_phone_and_desktop_widths() {
+        for width in [390.0, 1440.0] {
+            let mut config = EngineConfig::new(Root::of::<ActivityToolbarFixtureRoot>());
+            config.viewport = Size::new(px(width), px(900.0));
+            config.environment.window = config.viewport;
+            let mut app = Headless::start(config).expect("activity toolbar fixture starts locally");
+            app.wait_for("id:updates-filter-all")
+                .expect("All filter is rendered");
+
+            let initial_all = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.test_id.as_deref() == Some("updates-filter-all"))
+                .expect("All filter has a stable layout node")
+                .bounds;
+            assert!(app.screen().texts().contains(&"Unread · 9"));
+            assert!(app.screen().matches("text:Unread · 9").unwrap());
+            assert!(
+                app.screen()
+                    .accessibility_state("id:updates-filter-unread")
+                    .unwrap()
+                    .selected
+            );
+
+            for (control, label) in [
+                ("fixture-count-10", "Unread · 10"),
+                ("fixture-count-100", "Unread · 100"),
+            ] {
+                app.press(&format!("id:{control}"))
+                    .expect("fixture changes unread count locally");
+                assert!(app.screen().texts().contains(&label));
+                assert!(app.screen().matches(&format!("text:{label}")).unwrap());
+                let updated_all = app
+                    .screen()
+                    .layout_nodes()
+                    .into_iter()
+                    .find(|node| node.test_id.as_deref() == Some("updates-filter-all"))
+                    .expect("All filter has a stable layout node")
+                    .bounds;
+                assert_eq!(
+                    updated_all, initial_all,
+                    "All filter geometry stays fixed at {width}pt"
+                );
+                assert!(
+                    app.screen()
+                        .accessibility_state("id:updates-filter-unread")
+                        .unwrap()
+                        .selected
+                );
+            }
+            assert!(initial_all.origin.x.0 >= 0.0);
+            assert!(initial_all.origin.x.0 + initial_all.size.width.0 <= width);
+        }
+    }
+}
 
 fn toggle_status_filter(
     current: IssueStatusFilter,
@@ -61,6 +248,7 @@ fn activity_mark_read_button(
 ) -> AnyElement {
     view()
         .test_id(id)
+        .flex_shrink_0()
         .role(AccessibilityRole::Button)
         .label(label)
         .px_3()
@@ -89,10 +277,15 @@ fn activity_mark_read_button(
 pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
     let cue_owner = Owner::current();
     let cue_opacity = animated_value(0.0);
+    let cue_gate = std::cell::RefCell::new(ReadSuccessCueGate::default());
     let read_success_cue: Rc<dyn Fn()> = Rc::new(move || {
-        if cue_owner.is_live() {
+        if cue_owner.is_live() && cue_gate.borrow_mut().begin_if_eligible(Instant::now()) {
             cue_opacity.set(0.16);
-            cue_opacity.timing(0.0, 140.0, crate::layout::UI_EASE_OUT);
+            cue_opacity.timing(
+                0.0,
+                READ_SUCCESS_CUE_DURATION.as_millis() as f32,
+                crate::layout::UI_EASE_OUT,
+            );
         }
     });
     let query = signal(String::new());
@@ -293,15 +486,27 @@ fn activity_toolbar(
                                         .accessibility_elements_hidden(true)
                                         .bind_opacity(&cue_opacity),
                                 )
-                                .child(text(move || {
-                                    let cached = events.get();
-                                    let groups = crate::presentation::update_groups_for_events(
-                                        &cached.events,
-                                        &cached.issues,
-                                        &users.get(),
-                                    );
-                                    format!("Unread · {}", unread_event_count(&groups))
-                                })),
+                                .child(
+                                    view()
+                                        .test_id("updates-filter-unread-count")
+                                        .w(move || {
+                                            px(UNREAD_FILTER_COUNT_WIDTH
+                                                * nsh_core::element::font_scale())
+                                        })
+                                        .child(
+                                            text(move || {
+                                                let cached = events.get();
+                                                let groups =
+                                                    crate::presentation::update_groups_for_events(
+                                                        &cached.events,
+                                                        &cached.issues,
+                                                        &users.get(),
+                                                    );
+                                                format!("Unread · {}", unread_event_count(&groups))
+                                            })
+                                            .tabular_nums(),
+                                        ),
+                                ),
                         )
                         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                         .on_press(move |_: &()| filter.set(UpdateFilter::Unread))
@@ -472,10 +677,9 @@ fn activity_list(
                         .px_3()
                         .py_1()
                         .child(
-                            text(format!(
-                                "{} tickets · {} unread events",
+                            text(activity_count_label(
                                 visible.len(),
-                                unread_event_count(&groups)
+                                unread_event_count(&groups),
                             ))
                             .text_size(px(12.0))
                             .text_color(ACTIVITY_SECONDARY),
@@ -632,11 +836,13 @@ fn activity_row(
                                 ))
                                 .selected(move || selected.get().as_ref() == Some(&selected_id))
                                 .flex_1()
+                                .min_w(px(0.0))
                                 .flex_col()
                                 .items_start()
                                 .child(
                                     view()
                                         .flex_row()
+                                        .flex_wrap()
                                         .items_center()
                                         .gap_2()
                                         .child(
@@ -648,6 +854,7 @@ fn activity_row(
                                         )
                                         .child(
                                             text(issue_type)
+                                                .min_w(px(0.0))
                                                 .text_size(px(12.0))
                                                 .text_color(ACTIVITY_SECONDARY),
                                         )
