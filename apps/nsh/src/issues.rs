@@ -526,12 +526,13 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
                     list_pane.into_element()
                 }
             } else {
-                crate::layout::split_panes_body(
+                crate::layout::split_panes_body_with_second_max(
                     list_pane,
                     detail_pane,
                     list_pane_width,
                     context.window_width,
                     "issues-list-detail-divider",
+                    None,
                 )
             }
         }))
@@ -1496,6 +1497,7 @@ fn linked_issue_section(
     window_width: Signal<f32>,
     list_pane_width: Signal<f32>,
     compact_mode: Memo<bool>,
+    wide_detail_layout: Memo<bool>,
 ) -> AnyElement {
     if issue.parent.is_none() && issue.linked_issues.is_empty() {
         return view().into_element();
@@ -1528,8 +1530,20 @@ fn linked_issue_section(
                 .max(0.0)
         }
     };
-    let key_column_width = move || px((detail_width() * 0.18).clamp(55.0, 110.0));
-    let relation_column_width = move || px((detail_width() * 0.12).clamp(48.0, 72.0));
+    let key_column_width = move || {
+        px(if wide_detail_layout.get() {
+            88.0
+        } else {
+            (detail_width() * 0.18).clamp(55.0, 110.0)
+        })
+    };
+    let relation_column_width = move || {
+        px(if wide_detail_layout.get() {
+            75.0
+        } else {
+            (detail_width() * 0.12).clamp(48.0, 72.0)
+        })
+    };
     if let Some(parent) = issue.parent.clone() {
         let target = parent.id.clone();
         let key = parent.key.to_string();
@@ -1829,8 +1843,17 @@ fn detail_panel(
                     .max(0.0)
             }
         };
-        let property_label_width = move || px((detail_width() * 0.315).clamp(85.0, 190.0));
-        let property_table = view()
+        let wide_detail_layout = computed(move || detail_width() >= 1_034.0);
+        let property_label_width = move || {
+            let width = if wide_detail_layout.get() {
+                360.0
+            } else {
+                detail_width()
+            };
+            px((width * 0.315).clamp(85.0, 190.0))
+        };
+        let issue_labels = issue.labels.clone();
+        let property_table = move || view()
             .flex_col()
             .rounded_md()
             .border_1()
@@ -1838,7 +1861,7 @@ fn detail_panel(
             .overflow_hidden()
             .child(view().flex_col().children(
                 property_rows
-                    .into_iter()
+                    .iter()
                     .enumerate()
                     .map(|(index, (name, value))| {
                         view()
@@ -1847,7 +1870,7 @@ fn detail_panel(
                             .items_stretch()
                             .py_1()
                             .child(
-                                text(name)
+                                text(*name)
                                     .w(property_label_width)
                                     .flex_shrink_0()
                                     .px_3()
@@ -1856,7 +1879,7 @@ fn detail_panel(
                                     .border_r_1()
                                     .border_color(move || nsh_base::theme().border),
                             )
-                            .child(text(value).flex_1().min_w(px(0.0)).px_3().text_size(px(13.0)))
+                            .child(text(value.clone()).flex_1().min_w(px(0.0)).px_3().text_size(px(13.0)))
                             .border_b_1()
                             .border_color(move || {
                                 if index < 4 {
@@ -1886,7 +1909,7 @@ fn detail_panel(
                             .border_r_1()
                             .border_color(move || nsh_base::theme().border),
                     )
-                    .children(issue.labels.iter().map(|label| {
+                    .children(issue_labels.iter().map(|label| {
                         view()
                             .px_2()
                             .py_1()
@@ -1935,6 +1958,89 @@ fn detail_panel(
                 (id, label)
             })
             .collect();
+        let rich_description = issue.rich_description.clone();
+        let fallback_description = issue.description_text.clone();
+        let description_section = move || {
+            let body = if let Some(source) = markdown.clone() {
+                rich_content::render_legacy_markdown(source, workspace).into_element()
+            } else if let Some(document) = rich_description.as_ref() {
+                rich_content::render_document(document, preview_images).into_element()
+            } else {
+                text(rich_content::document_text(None, fallback_description.as_deref())).into_element()
+            };
+            view()
+                .test_id("issue-detail-description")
+                .role(AccessibilityRole::Group)
+                .label("Description")
+                .flex_col()
+                .min_w(px(0.0))
+                .gap_2()
+                .child(text("Description").text_size(px(16.0)).font_weight(FontWeight(700)))
+                .child(body)
+        };
+        let details_section = move || {
+            view()
+                .test_id("issue-detail-properties")
+                .role(AccessibilityRole::Group)
+                .label("Issue details")
+                .flex_col()
+                .min_w(px(0.0))
+                .gap_2()
+                .child(text("Details").text_size(px(15.0)).font_weight(FontWeight(700)))
+                .child(property_table())
+                .into_element()
+        };
+        let section_issue = issue.clone();
+        let issue_sections = dynamic(move || {
+            if wide_detail_layout.get() {
+                view()
+                    .test_id("issue-detail-content-columns")
+                    .flex_row()
+                    .items_start()
+                    .gap_6()
+                    .child(view().test_id("issue-detail-description-column").flex_1().min_w(px(0.0)).child(description_section()))
+                    .child(
+                        view()
+                            .test_id("issue-detail-metadata-column")
+                            .w(px(360.0))
+                            .flex_shrink_0()
+                            .flex_col()
+                            .gap_4()
+                            .child(details_section())
+                            .child(linked_issue_section(
+                                &section_issue,
+                                actions,
+                                window_width,
+                                list_pane_width,
+                                compact_mode,
+                                wide_detail_layout,
+                            )),
+                    )
+                    .into_element()
+            } else {
+                view()
+                    .test_id("issue-detail-content-stacked")
+                    .flex_col()
+                    .gap_4()
+                    .child(view().test_id("issue-detail-description-column").child(description_section()))
+                    .child(
+                        view()
+                            .test_id("issue-detail-metadata-column")
+                            .flex_col()
+                            .gap_4()
+                            .child(details_section())
+                            .child(linked_issue_section(
+                                &section_issue,
+                                actions,
+                                window_width,
+                                list_pane_width,
+                                compact_mode,
+                                wide_detail_layout,
+                            )),
+                    )
+                    .into_element()
+            }
+        });
         let mut content = view()
             .flex_col()
             .gap_4()
@@ -1947,28 +2053,7 @@ fn detail_panel(
                     .child(text(issue.issue_type.name.clone()).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
                     .child(text(issue_view.priority.clone()).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground)))
                 .child(action_controls))
-            .child(view().flex_col().gap_2()
-                .child(text("Description").text_size(px(16.0)).font_weight(FontWeight(700)))
-                .child(if let Some(source) = markdown {
-                rich_content::render_legacy_markdown(source, workspace).into_element()
-            } else if let Some(document) = issue.rich_description.as_ref() {
-                rich_content::render_document(document, preview_images).into_element()
-            } else {
-                text(rich_content::document_text(None, issue.description_text.as_deref())).into_element()
-            }))
-            .child(view().test_id("issue-detail-properties")
-                .role(AccessibilityRole::Group)
-                .label("Issue details")
-                .flex_col().gap_2()
-                .child(text("Details").text_size(px(15.0)).font_weight(FontWeight(700)))
-                .child(property_table))
-            .child(linked_issue_section(
-                &issue,
-                actions,
-                window_width,
-                list_pane_width,
-                compact_mode,
-            ))
+            .child(issue_sections)
             .child(if state.complete { view().flex_row().items_center().justify_between().border_t_1().border_color(move || nsh_base::theme().border).pt_3()
                 .child(issue_section_trigger(
                     "issue-comments-toggle",
@@ -2281,6 +2366,194 @@ mod accessibility_fixture_tests {
     use super::*;
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
+
+    fn issue_layout_fixture(detail_width: f32, window_width: f32) -> impl IntoElement {
+        use jira_domain::{
+            RichBlock, RichInline, RichListItem, RichMark, RichTaskItem, RichTaskState,
+        };
+
+        let mut issue = crate::sample_data::sample_issues()
+            .into_iter()
+            .next()
+            .expect("fixture issue exists");
+        let paragraph = format!(
+            "{} {} {}",
+            "Long issue text should wrap cleanly beside the fixed details column while remaining readable across the full available pane.".repeat(4),
+            "Marked runs retain their inline position and wrap together with surrounding ADF paragraph content.".repeat(3),
+            "Additional description copy keeps the paragraph long enough to exercise native line wrapping.".repeat(3),
+        );
+        let list_text = "A long checklist item should wrap beneath its text rather than beneath the list marker. ".repeat(8);
+        issue.rich_description = Some(jira_domain::RichTextDocument::new(
+            vec![
+                RichBlock::Paragraph(vec![
+                    RichInline::Text {
+                        text: paragraph,
+                        marks: vec![RichMark::Strong],
+                    },
+                    RichInline::Text {
+                        text: " Read the acceptance notes".to_owned(),
+                        marks: vec![RichMark::Link {
+                            href: "https://example.com/acceptance".to_owned(),
+                            title: None,
+                        }],
+                    },
+                ]),
+                RichBlock::BulletList(vec![RichListItem {
+                    blocks: vec![RichBlock::Paragraph(vec![RichInline::Text {
+                        text: list_text.clone(),
+                        marks: Vec::new(),
+                    }])],
+                }]),
+                RichBlock::TaskList(vec![RichTaskItem {
+                    state: RichTaskState::Todo,
+                    content: vec![RichBlock::Paragraph(vec![RichInline::Text {
+                        text: list_text,
+                        marks: Vec::new(),
+                    }])],
+                }]),
+            ],
+            false,
+        ));
+        let issue_id = issue.id.clone();
+        let state = signal(DetailState {
+            issue_id: Some(issue_id.clone()),
+            detail: Some(IssueDetail::new(
+                jira_domain::IssueDetailCore::new(issue, Vec::new()),
+                Vec::new(),
+            )),
+            complete: true,
+            loading: false,
+            error: None,
+        });
+        let workspace = signal_with(None::<Arc<LiveWorkspace>>, SignalEquals::Never);
+        let owner = Owner::current();
+        let selected = signal(Some(issue_id));
+        let comments_open = signal(false);
+        let attachments_open = signal(false);
+        let root = view().w(px(detail_width)).flex_col().child(detail_panel(
+            state,
+            workspace,
+            owner,
+            signal(String::new()),
+            signal(None::<IssueId>),
+            signal(CommentPostState::Idle),
+            signal(String::new()),
+            comments_open,
+            signal(false),
+            signal(false),
+            attachments_open,
+            signal(false),
+            signal(String::new()),
+            signal_with(WatchState::Idle, SignalEquals::Never),
+            signal(None::<User>),
+            signal_with(TransitionState::Idle, SignalEquals::Never),
+            signal_with(AssigneeState::Idle, SignalEquals::Never),
+            signal(String::new()),
+            signal(0_u64),
+            signal_with(Vec::<(String, ImageSrc)>::new(), SignalEquals::Never),
+            signal_with(
+                crate::workspace::WorkspaceActions::default(),
+                SignalEquals::Never,
+            ),
+            selected,
+            signal_with(None::<CancellationToken>, SignalEquals::Never),
+            computed(|| false),
+            signal(false),
+            signal(0_u64),
+            signal(crate::sample_data::fixture_users(
+                crate::sample_data::FixtureData::Demo,
+            )),
+            signal(window_width),
+            signal(350.0),
+        ));
+        root
+    }
+
+    #[component]
+    fn WideIssueLayoutFixture() -> impl IntoElement {
+        issue_layout_fixture(1_360.0, 1_710.0)
+    }
+
+    #[component]
+    fn NarrowIssueLayoutFixture() -> impl IntoElement {
+        issue_layout_fixture(620.0, 970.0)
+    }
+
+    #[test]
+    fn issue_detail_columns_and_rich_text_wrap_at_wide_and_narrow_widths() {
+        for (root, width, side_by_side) in [
+            (Root::of::<WideIssueLayoutFixture>(), 1_360.0, true),
+            (Root::of::<NarrowIssueLayoutFixture>(), 620.0, false),
+        ] {
+            let mut config = EngineConfig::new(root);
+            config.viewport = Size::new(px(width), px(1_100.0));
+            config.environment.window = config.viewport;
+            let mut app =
+                Headless::start(config).expect("issue detail fixture starts without Jira access");
+            app.wait_for("id:issue-detail-description")
+                .expect("description section is available");
+            app.wait_for("text:Read the acceptance notes")
+                .expect("inline ADF link text remains visible in its paragraph");
+            assert!(
+                app.screen()
+                    .span_style("id:rich-content-link")
+                    .expect("the ADF link retains its styled text span")
+                    .decoration
+                    .underline,
+                "inline ADF link retains its visible underline affordance"
+            );
+            app.wait_for("id:issue-detail-properties")
+                .expect("Details section is available");
+            app.wait_for("id:issue-detail-linked-issues")
+                .expect("linked issue section is available");
+
+            let nodes = app.screen().layout_nodes();
+            let bounds = |id: &str| {
+                nodes
+                    .iter()
+                    .find(|node| node.test_id.as_deref() == Some(id))
+                    .unwrap_or_else(|| panic!("fixture layout includes {id}"))
+                    .bounds
+            };
+            let description = bounds("issue-detail-description-column");
+            let metadata = bounds("issue-detail-metadata-column");
+            let description_body = bounds("issue-detail-description");
+            assert!(
+                description_body.size.width.0 <= width - 48.0 + 1.0,
+                "description remains inside the content pane at {width}pt"
+            );
+            if side_by_side {
+                assert!(
+                    (description.origin.y.0 - metadata.origin.y.0).abs() <= 1.0,
+                    "wide panes place Details and Linked issues beside Description"
+                );
+                assert!(
+                    metadata.origin.x.0 >= description.origin.x.0 + description.size.width.0 - 1.0,
+                    "metadata column follows the Description column"
+                );
+            } else {
+                assert!(
+                    metadata.origin.y.0 >= description.origin.y.0 + description.size.height.0,
+                    "narrow panes stack Details below Description"
+                );
+            }
+            let paragraph_nodes = nodes
+                .iter()
+                .filter(|node| node.test_id.as_deref() == Some("rich-content-paragraph"))
+                .collect::<Vec<_>>();
+            assert!(
+                paragraph_nodes.len() >= 3,
+                "fixture renders the paragraph and two list rows"
+            );
+            assert!(
+                paragraph_nodes.iter().all(|node| {
+                    node.bounds.size.width.0 <= description.size.width.0 + 1.0
+                        && node.bounds.size.height.0 > 20.0
+                }),
+                "long marked paragraph and list rows wrap within the Description column"
+            );
+        }
+    }
 
     #[component]
     fn DelayedInlineImageFixture() -> impl IntoElement {

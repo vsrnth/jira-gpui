@@ -3,10 +3,7 @@
 use std::sync::Arc;
 
 use jira_domain::{RichBlock, RichInline, RichMark, RichTextDocument};
-use nsh_base::{
-    button,
-    text_view::{MarkdownOptions, TextViewLinkPressEvent, TextViewLinks, text_view},
-};
+use nsh_base::text_view::{MarkdownOptions, TextViewLinkPressEvent, TextViewLinks, text_view};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use url::Url;
@@ -257,6 +254,8 @@ pub(super) fn render_document(
 ) -> impl IntoElement {
     view()
         .flex_col()
+        .w_full()
+        .min_w(px(0.0))
         .gap_2()
         .children(render_blocks(&document.blocks, 0, images))
         .child(if document.truncated {
@@ -281,53 +280,81 @@ fn render_blocks(
         .map(|block| match block {
             RichBlock::Paragraph(inlines) => render_inlines(inlines).into_element(),
             RichBlock::Heading { level: _, content } => view()
-                .child(text(render_inline_text(content)).font_weight(FontWeight(700)))
+                .child(
+                    text(render_inline_text(content))
+                        .font_weight(FontWeight(700))
+                        .w_full()
+                        .min_w(px(0.0)),
+                )
                 .into_element(),
             RichBlock::BulletList(items) => view()
                 .flex_col()
+                .min_w(px(0.0))
                 .gap_1()
                 .children(items.iter().map(|item| {
-                    view().flex_row().gap_2().child(text("•")).child(
-                        view()
-                            .flex_col()
-                            .children(render_blocks(&item.blocks, depth + 1, images)),
-                    )
+                    view()
+                        .flex_row()
+                        .min_w(px(0.0))
+                        .items_start()
+                        .gap_2()
+                        .child(text("•").flex_shrink_0())
+                        .child(
+                            view()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .children(render_blocks(&item.blocks, depth + 1, images)),
+                        )
                 }))
                 .into_element(),
             RichBlock::OrderedList { order, items } => view()
                 .flex_col()
+                .min_w(px(0.0))
                 .gap_1()
                 .children(items.iter().enumerate().map(|(index, item)| {
                     view()
                         .flex_row()
+                        .min_w(px(0.0))
+                        .items_start()
                         .gap_2()
-                        .child(text(format!("{}.", order.saturating_add(index as u32))))
-                        .child(view().flex_col().children(render_blocks(
-                            &item.blocks,
-                            depth + 1,
-                            images,
-                        )))
+                        .child(
+                            text(format!("{}.", order.saturating_add(index as u32)))
+                                .flex_shrink_0(),
+                        )
+                        .child(
+                            view()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .children(render_blocks(&item.blocks, depth + 1, images)),
+                        )
                 }))
                 .into_element(),
             RichBlock::TaskList(items) => view()
                 .flex_col()
+                .min_w(px(0.0))
                 .gap_1()
                 .children(items.iter().map(|item| {
                     view()
                         .flex_row()
+                        .min_w(px(0.0))
+                        .items_start()
                         .gap_2()
-                        .child(text(
-                            if matches!(item.state, jira_domain::RichTaskState::Done) {
+                        .child(
+                            text(if matches!(item.state, jira_domain::RichTaskState::Done) {
                                 "☑"
                             } else {
                                 "☐"
-                            },
-                        ))
-                        .child(view().flex_col().children(render_blocks(
-                            &item.content,
-                            depth + 1,
-                            images,
-                        )))
+                            })
+                            .flex_shrink_0(),
+                        )
+                        .child(
+                            view()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .children(render_blocks(&item.content, depth + 1, images)),
+                        )
                 }))
                 .into_element(),
             RichBlock::DecisionList(items) => view()
@@ -336,23 +363,32 @@ fn render_blocks(
                 .children(items.iter().map(|item| {
                     view()
                         .flex_row()
+                        .min_w(px(0.0))
                         .gap_2()
                         .child(text(match item.state {
                             jira_domain::RichDecisionState::Decided => "✓",
                             jira_domain::RichDecisionState::Undecided => "○",
                             jira_domain::RichDecisionState::Unknown => "·",
                         }))
-                        .child(render_inlines(&item.content))
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(render_inlines(&item.content)),
+                        )
                 }))
                 .into_element(),
-            RichBlock::CodeBlock { text: code, .. } => {
-                view().p_2().child(text(code.clone())).into_element()
-            }
+            RichBlock::CodeBlock { text: code, .. } => view()
+                .p_2()
+                .min_w(px(0.0))
+                .child(text(code.clone()).w_full().min_w(px(0.0)))
+                .into_element(),
             RichBlock::BlockQuote(content)
             | RichBlock::Panel { content, .. }
             | RichBlock::Expand { content, .. }
             | RichBlock::NestedExpand { content, .. } => view()
                 .flex_col()
+                .min_w(px(0.0))
                 .pl_3()
                 .children(render_blocks(content, depth + 1, images))
                 .into_element(),
@@ -452,47 +488,58 @@ fn image_accessible_name(alt_text: Option<&str>, filename: &str, id: &str) -> St
 }
 
 fn render_inlines(inlines: &[RichInline]) -> impl IntoElement {
-    view()
-        .flex_row()
-        .children(inlines.iter().take(4_096).map(|inline| match inline {
-            RichInline::Text { text: label, marks } => {
-                let href = marks.iter().find_map(|mark| match mark {
-                    RichMark::Link { href, .. } | RichMark::JiraIssueLink { href, .. } => {
-                        safe_browser_url(href).then(|| href.clone())
-                    }
-                    _ => None,
+    text("")
+        .test_id("rich-content-paragraph")
+        .w_full()
+        .min_w(px(0.0))
+        .children(inlines.iter().take(4_096).map(render_inline_span))
+}
+
+fn render_inline_span(inline: &RichInline) -> AnyElement {
+    let (label, marks, issue_link) = match inline {
+        RichInline::Text { text, marks } => (text.clone(), marks.as_slice(), None),
+        RichInline::JiraIssueLink(link) => {
+            (link.issue_key.clone(), &[][..], Some(link.href.as_str()))
+        }
+        _ => (inline_text(inline), &[][..], None),
+    };
+    let href = issue_link.map(str::to_owned).or_else(|| {
+        marks.iter().find_map(|mark| match mark {
+            RichMark::Link { href, .. } | RichMark::JiraIssueLink { href, .. } => {
+                safe_browser_url(href).then(|| href.clone())
+            }
+            _ => None,
+        })
+    });
+    let mut span = text(label.clone());
+    if marks.iter().any(|mark| matches!(mark, RichMark::Strong)) {
+        span = span.font_weight(FontWeight(700));
+    }
+    if marks.iter().any(|mark| matches!(mark, RichMark::Emphasis)) {
+        span = span.italic();
+    }
+    if marks.iter().any(|mark| matches!(mark, RichMark::Code)) {
+        span = span.font_family("monospace");
+    }
+    if marks.iter().any(|mark| matches!(mark, RichMark::Strike)) {
+        span = span.line_through();
+    }
+    if let Some(href) = href.filter(|href| safe_browser_url(href)) {
+        span.test_id("rich-content-link")
+            .label(label)
+            .text_color(move || nsh_base::theme().primary)
+            .underline()
+            .role(AccessibilityRole::Link)
+            .on_press(move || {
+                let target = href.clone();
+                spawn(async move {
+                    let _ = open_url(target).await;
                 });
-                if let Some(href) = href {
-                    button()
-                        .accessibility_label(label.clone())
-                        .on_press(move || {
-                            let target = href.clone();
-                            spawn(async move {
-                                let _ = open_url(target).await;
-                            });
-                        })
-                        .child(text(label.clone()))
-                        .into_element()
-                } else {
-                    text(label.clone()).into_element()
-                }
-            }
-            RichInline::JiraIssueLink(link) if safe_browser_url(&link.href) => {
-                let label = link.issue_key.clone();
-                let target = link.href.clone();
-                button()
-                    .accessibility_label(label.clone())
-                    .on_press(move || {
-                        let target = target.clone();
-                        spawn(async move {
-                            let _ = open_url(target).await;
-                        });
-                    })
-                    .child(text(label))
-                    .into_element()
-            }
-            _ => text(inline_text(inline)).into_element(),
-        }))
+            })
+            .into_element()
+    } else {
+        span.into_element()
+    }
 }
 
 fn inline_text(inline: &RichInline) -> String {

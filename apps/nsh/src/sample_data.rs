@@ -7,7 +7,8 @@
 
 use jira_domain::{
     AccountId, ChangeValue, EventId, Issue, IssueId, IssueKey, IssueType, JiraSiteId, LinkedIssue,
-    ParentIssue, Priority, Project, Status, UpdateEvent, UpdateKind, User, UserSetId,
+    ParentIssue, Priority, Project, RichBlock, RichInline, RichListItem, RichTextDocument, Status,
+    UpdateEvent, UpdateKind, User, UserSetId,
 };
 use time::macros::{date, datetime};
 
@@ -174,6 +175,7 @@ pub enum FixtureData {
     Empty,
     One,
     Large,
+    Wide,
 }
 
 impl FixtureData {
@@ -184,11 +186,19 @@ impl FixtureData {
             "empty" => Some(Self::Empty),
             "one" => Some(Self::One),
             "large" => Some(Self::Large),
+            "wide" => Some(Self::Wide),
             _ => None,
         }
     }
 
-    pub const ALL: [Self; 5] = [Self::Demo, Self::Worst, Self::Empty, Self::One, Self::Large];
+    pub const ALL: [Self; 6] = [
+        Self::Demo,
+        Self::Worst,
+        Self::Empty,
+        Self::One,
+        Self::Large,
+        Self::Wide,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -197,6 +207,7 @@ impl FixtureData {
             Self::Empty => "Empty",
             Self::One => "One",
             Self::Large => "1,284 rows",
+            Self::Wide => "Wide detail",
         }
     }
 
@@ -207,6 +218,7 @@ impl FixtureData {
             Self::Empty => "empty",
             Self::One => "one",
             Self::Large => "large",
+            Self::Wide => "wide",
         }
     }
 
@@ -217,13 +229,14 @@ impl FixtureData {
             Self::Empty => "fixture-data-empty",
             Self::One => "fixture-data-one",
             Self::Large => "fixture-data-large",
+            Self::Wide => "fixture-data-wide",
         }
     }
 }
 
 pub fn fixture_users(data: FixtureData) -> Vec<User> {
     match data {
-        FixtureData::Demo | FixtureData::Large => sample_users(),
+        FixtureData::Demo | FixtureData::Large | FixtureData::Wide => sample_users(),
         FixtureData::Worst => vec![
             user("amina", "Aleksandra Wiśniewska-Kowalczyk"),
             user("devon", "Christopher Alexander Montgomery III"),
@@ -239,6 +252,30 @@ pub fn fixture_users(data: FixtureData) -> Vec<User> {
 pub fn fixture_issues(data: FixtureData) -> Vec<Issue> {
     match data {
         FixtureData::Demo => sample_issues(),
+        FixtureData::Wide => {
+            let mut issues = sample_issues();
+            let paragraph = "This canonical Jira description contains enough ordinary prose to verify that the wide issue layout wraps long lines inside its left description column instead of clipping them or stretching across unused desktop space. ".repeat(5);
+            let list_text = "Each list item also needs to wrap within the available description width while preserving its bullet and readable line spacing across the full content column. ".repeat(3);
+            let inline = |text: String| RichInline::Text {
+                text,
+                marks: Vec::new(),
+            };
+            issues[0].description_text = Some(format!("{paragraph}\n{list_text}"));
+            issues[0].rich_description = Some(RichTextDocument::new(
+                vec![
+                    RichBlock::Paragraph(vec![inline(paragraph)]),
+                    RichBlock::BulletList(
+                        (0..3)
+                            .map(|_| RichListItem {
+                                blocks: vec![RichBlock::Paragraph(vec![inline(list_text.clone())])],
+                            })
+                            .collect(),
+                    ),
+                ],
+                false,
+            ));
+            issues
+        }
         FixtureData::Worst => worst_issues(),
         FixtureData::Empty => Vec::new(),
         FixtureData::One => vec![one_issue()],
@@ -248,7 +285,7 @@ pub fn fixture_issues(data: FixtureData) -> Vec<Issue> {
 
 pub fn fixture_updates(data: FixtureData) -> Vec<UpdateEvent> {
     match data {
-        FixtureData::Demo => sample_updates(),
+        FixtureData::Demo | FixtureData::Wide => sample_updates(),
         FixtureData::Worst => worst_updates(),
         FixtureData::Empty => Vec::new(),
         FixtureData::One => vec![update(

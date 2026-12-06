@@ -116,6 +116,27 @@ pub fn split_panes_body(
     available_width: Signal<f32>,
     divider_id: &'static str,
 ) -> AnyElement {
+    split_panes_body_with_second_max(
+        first,
+        second,
+        first_width,
+        available_width,
+        divider_id,
+        Some(1200.0),
+    )
+}
+
+/// Render split panes with a caller-specific maximum for the second pane.
+/// Most workspaces keep the shared 1200pt cap; issue details can use the
+/// remaining desktop width for long-form content.
+pub(crate) fn split_panes_body_with_second_max(
+    first: impl IntoElement,
+    second: impl IntoElement,
+    first_width: Signal<f32>,
+    available_width: Signal<f32>,
+    divider_id: &'static str,
+    second_max_width: Option<f32>,
+) -> AnyElement {
     view()
         .test_id(divider_id)
         .role(AccessibilityRole::Group)
@@ -143,7 +164,8 @@ pub fn split_panes_body(
                 )
                 .child(
                     resizable_panel()
-                        .size_range(px(MIN_SECOND_PANE)..px(1200.0))
+                        .min_size(px(MIN_SECOND_PANE))
+                        .max_size(second_max_width.map(px))
                         .child(second),
                 )
                 .into_element(),

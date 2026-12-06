@@ -236,6 +236,75 @@ final class JiraDeskUITests: XCTestCase {
         attachWindowScreenshot(named: "nsh-settings-dark-appearance", window: window)
     }
 
+    func testNshWideIssueDetailLayoutFixture() throws {
+        try launchNshFixture(scenario: "workspace-wide", data: "wide")
+        let window = try require(app.windows.firstMatch, "wide issue detail fixture window")
+        XCTAssertGreaterThan(window.frame.width, 1900, "fixture should exercise a wide native window")
+        let issue = try require(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open DESK-184:")).firstMatch,
+            "wide fixture issue row"
+        )
+        clickCenter(of: issue, in: window)
+        XCTAssertTrue(app.groups["issue-detail-description"].waitForExistence(timeout: 5), "opening the row should show Description")
+
+        let description = try require(app.groups["issue-detail-description"], "Description section")
+        let properties = try require(app.groups["issue-detail-properties"], "Issue details section")
+        let linked = try require(app.groups["issue-detail-linked-issues"], "Linked issues section")
+        for (element, name) in [(description, "Description"), (properties, "Issue details"), (linked, "Linked issues")] {
+            assertBounded(element, inside: window, name: name)
+        }
+        XCTAssertLessThan(description.frame.midX, properties.frame.midX, "Description should occupy the left column")
+        XCTAssertGreaterThan(properties.frame.minX, description.frame.minX + description.frame.width * 0.55,
+                             "Issue details should occupy a distinct right column")
+        XCTAssertLessThanOrEqual(window.frame.maxX - properties.frame.maxX, 100, "Issue details should sit near the window gutter")
+        XCTAssertLessThanOrEqual(window.frame.maxX - linked.frame.maxX, 100, "Linked issues should remain in the right column")
+        XCTAssertGreaterThan(description.frame.width, 500, "Description should retain substantial reading width")
+        XCTAssertLessThan(description.frame.width, window.frame.width * 0.62, "Description should not span the unused right side")
+
+        let paragraphs = app.descendants(matching: .any).matching(identifier: "rich-content-paragraph").allElementsBoundByIndex
+        XCTAssertFalse(paragraphs.isEmpty, "canonical rich description should expose paragraph content")
+        XCTAssertGreaterThanOrEqual(paragraphs.count, 4, "canonical fixture should include a paragraph and three list paragraphs")
+        let longParagraph = try require(app.descendants(matching: .any).matching(identifier: "rich-content-paragraph").firstMatch,
+                                       "canonical description paragraph")
+        assertBounded(longParagraph, inside: window, name: "canonical description paragraph")
+        XCTAssertGreaterThan(longParagraph.frame.height, 44, "long paragraph should wrap onto multiple lines")
+        XCTAssertLessThanOrEqual(longParagraph.frame.maxX, description.frame.maxX + 8,
+                                 "paragraph should wrap within the Description column")
+        attachWindowScreenshot(named: "nsh-issue-detail-wide", window: window, activateApp: true)
+
+        try launchNshFixture(scenario: "workspace-compact", data: "wide")
+        let narrowWindow = try require(app.windows.firstMatch, "narrow issue detail fixture window")
+        XCTAssertLessThanOrEqual(narrowWindow.frame.width, 800, "narrow fixture should stay compact")
+        let narrowIssue = try require(
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open DESK-184:")).firstMatch,
+            "narrow fixture issue row"
+        )
+        clickCenter(of: narrowIssue, in: narrowWindow)
+        XCTAssertTrue(app.groups["issue-detail-description"].waitForExistence(timeout: 5), "opening the row should show compact Description")
+        let narrowDescription = try require(app.groups["issue-detail-description"], "narrow Description section")
+        let narrowProperties = try require(app.groups["issue-detail-properties"], "narrow Issue details section")
+        let narrowLinked = try require(app.groups["issue-detail-linked-issues"], "narrow Linked issues section")
+        assertBounded(narrowDescription, inside: narrowWindow, name: "narrow Description")
+        assertFiniteBounded(narrowProperties.frame, name: "narrow Issue details")
+        XCTAssertGreaterThanOrEqual(narrowProperties.frame.minX, narrowWindow.frame.minX - 2,
+                                    "narrow Issue details should remain within the horizontal window bounds")
+        XCTAssertLessThanOrEqual(narrowProperties.frame.maxX, narrowWindow.frame.maxX + 2,
+                                 "narrow Issue details should remain within the horizontal window bounds")
+        XCTAssertLessThan(narrowDescription.frame.minY, narrowProperties.frame.minY, "Description should precede Issue details when stacked")
+        XCTAssertLessThan(narrowProperties.frame.minY, narrowLinked.frame.minY, "Issue details should precede Linked issues when stacked")
+        let narrowParagraph = try require(
+            narrowDescription.descendants(matching: .any).matching(identifier: "rich-content-paragraph").firstMatch,
+            "narrow canonical description paragraph"
+        )
+        assertFiniteBounded(narrowParagraph.frame, name: "narrow canonical description paragraph")
+        XCTAssertGreaterThan(narrowParagraph.frame.height, 44, "narrow description paragraph should wrap onto multiple lines")
+        XCTAssertGreaterThanOrEqual(narrowParagraph.frame.minX, narrowDescription.frame.minX - 2,
+                                    "narrow paragraph should stay within Description horizontally")
+        XCTAssertLessThanOrEqual(narrowParagraph.frame.maxX, narrowDescription.frame.maxX + 8,
+                                 "narrow paragraph should wrap within Description")
+        attachWindowScreenshot(named: "nsh-issue-detail-narrow", window: narrowWindow, activateApp: true)
+    }
+
     func testNshCompactWorkspaceFixture() throws {
         try launchNshFixture(scenario: "workspace-compact")
         let window = try require(app.windows.firstMatch, "compact NSH fixture window")

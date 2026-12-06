@@ -10,7 +10,7 @@ trap stop_suite INT TERM HUP
 usage() {
     printf '%s\n' \
         'Usage: tools/macos-ui-automation/run.sh [--suite | --scenario NAME | --nsh-suite | --nsh-scenario NAME | --list | --self-test] [--artifact-dir ABSOLUTE_DIR]' \
-        'NSH scenarios: nsh-onboarding, nsh-workspace, nsh-compact, nsh-stress-compact, nsh-activity-team, nsh-activity-team-compact, nsh-activity-mark-read (aliases: onboarding, workspace, compact, stress-compact, activity-team, activity-team-compact, activity-mark-read)' >&2
+        'NSH scenarios: nsh-onboarding, nsh-workspace, nsh-workspace-wide, nsh-compact, nsh-stress-compact, nsh-activity-team, nsh-activity-team-compact, nsh-activity-mark-read (aliases: onboarding, workspace, workspace-wide, compact, stress-compact, activity-team, activity-team-compact, activity-mark-read)' >&2
 }
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -69,7 +69,7 @@ if [ "$list" -eq 1 ]; then
         usage
         exit 2
     fi
-    printf '%s\n' nsh-onboarding nsh-workspace nsh-compact nsh-stress-compact nsh-activity-team nsh-activity-team-compact nsh-activity-mark-read
+    printf '%s\n' nsh-onboarding nsh-workspace nsh-workspace-wide nsh-compact nsh-stress-compact nsh-activity-team nsh-activity-team-compact nsh-activity-mark-read
     exit 0
 fi
 if [ "$self_test" -eq 1 ] && { [ -n "$scenario" ] || [ "$suite" -eq 1 ] || [ -n "$artifact_dir" ]; }; then
@@ -91,8 +91,9 @@ case "$scenario" in
     activity-team) scenario=nsh-activity-team ;;
     activity-team-compact) scenario=nsh-activity-team-compact ;;
     activity-mark-read) scenario=nsh-activity-mark-read ;;
+    workspace-wide) scenario=nsh-workspace-wide ;;
 esac
-case " nsh-onboarding nsh-workspace nsh-compact nsh-stress-compact nsh-activity-team nsh-activity-team-compact nsh-activity-mark-read " in
+case " nsh-onboarding nsh-workspace nsh-workspace-wide nsh-compact nsh-stress-compact nsh-activity-team nsh-activity-team-compact nsh-activity-mark-read " in
     *" $scenario "*) ;;
     *) if [ -n "$scenario" ]; then printf 'unknown NSH fixture: %s\n' "$scenario" >&2; exit 2; fi ;;
 esac
@@ -148,6 +149,7 @@ method_for_scenario() {
     case "$1" in
         nsh-onboarding) printf '%s\n' testNshOnboardingFixture ;;
         nsh-workspace) printf '%s\n' testNshWorkspaceFixture ;;
+        nsh-workspace-wide) printf '%s\n' testNshWideIssueDetailLayoutFixture ;;
         nsh-compact) printf '%s\n' testNshCompactWorkspaceFixture ;;
         nsh-stress-compact) printf '%s\n' testNshStressCompactFixture ;;
         nsh-activity-team) printf '%s\n' testNshActivityTeamFixture ;;

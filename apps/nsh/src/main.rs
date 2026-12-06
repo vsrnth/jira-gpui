@@ -62,7 +62,14 @@ fn initial_window_size() -> (i32, i32) {
     {
         (720, 900)
     } else {
-        (1240, 900)
+        if cfg!(feature = "ui-automation")
+            && std::env::args()
+                .any(|arg| arg == "workspace-wide" || arg == "--fixture=workspace-wide")
+        {
+            (2400, 1100)
+        } else {
+            (1240, 900)
+        }
     }
 }
 

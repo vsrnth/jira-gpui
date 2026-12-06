@@ -165,7 +165,12 @@ pub fn App() -> impl IntoElement {
     context.actions.set(actions);
     start_automatic_refresh(context, owner);
 
-    if fixture_mode && matches!(fixture.as_deref(), Some("workspace" | "workspace-compact")) {
+    if fixture_mode
+        && matches!(
+            fixture.as_deref(),
+            Some("workspace" | "workspace-compact" | "workspace-wide")
+        )
+    {
         load_workspace_fixture(context, fixture_data.get());
     } else if !fixture_mode {
         match startup_from_environment() {
@@ -1005,7 +1010,9 @@ fn load_workspace_fixture(context: WorkspaceContext, data: sample_data::FixtureD
     });
     context.cached.set(CachedWorkspace { issues, events });
     let team_members = match data {
-        sample_data::FixtureData::Demo | sample_data::FixtureData::Worst => {
+        sample_data::FixtureData::Demo
+        | sample_data::FixtureData::Worst
+        | sample_data::FixtureData::Wide => {
             vec!["amina".to_owned(), "marco".to_owned()]
         }
         sample_data::FixtureData::Empty => Vec::new(),
