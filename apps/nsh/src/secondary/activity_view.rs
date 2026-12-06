@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 use jira_domain::{Issue, IssueId};
 use nsh_base::{button, input};
@@ -16,10 +16,6 @@ use super::action_button;
 use super::updates::{unread_event_count, visible_update_group_indices};
 
 const ACTIVITY_SECONDARY: AdaptiveColor = AdaptiveColor::rgb(0x536075, 0xaab5c7);
-
-fn issue_for_group<'a>(group: &UpdateGroupViewModel, issues: &'a [Issue]) -> Option<&'a Issue> {
-    issues.iter().find(|issue| issue.id == group.issue_id)
-}
 
 fn toggle_status_filter(
     current: IssueStatusFilter,
@@ -56,8 +52,49 @@ fn activity_action_button(
         .into_element()
 }
 
+fn activity_mark_read_button(
+    label: &'static str,
+    id: &'static str,
+    event_ids: Vec<jira_domain::EventId>,
+    mark_read: crate::workspace::MarkReadAction,
+    read_success_cue: Option<Rc<dyn Fn()>>,
+) -> AnyElement {
+    view()
+        .test_id(id)
+        .role(AccessibilityRole::Button)
+        .label(label)
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(crate::layout::CONTROL_OUTLINE)
+        .bg(move || nsh_base::theme().background)
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+        .child(text(label))
+        .on_press(move |event: &PressEvent| {
+            let cue = if event.clicks > 0 {
+                read_success_cue.as_ref().map(|read_success_cue| {
+                    let read_success_cue = read_success_cue.clone();
+                    Box::new(move || read_success_cue()) as Box<dyn FnOnce()>
+                })
+            } else {
+                None
+            };
+            mark_read(event_ids.clone(), true, cue);
+        })
+        .into_element()
+}
+
 /// Activity feed with issue grouping, unread filtering, text/status filtering, and read actions.
 pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
+    let cue_owner = Owner::current();
+    let cue_opacity = animated_value(0.0);
+    let read_success_cue: Rc<dyn Fn()> = Rc::new(move || {
+        if cue_owner.is_live() {
+            cue_opacity.set(0.16);
+            cue_opacity.timing(0.0, 140.0, crate::layout::UI_EASE_OUT);
+        }
+    });
     let query = signal(String::new());
     let update_filter = signal(UpdateFilter::Unread);
     let status_filter = signal(IssueStatusFilter::All);
@@ -103,7 +140,7 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
             if crate::layout::compact(context.window_width.get()) {
                 if let Some(issue_id) = selected_issue.get() {
                     mobile_reading_pane(
-                        activity_reader(context, selected_issue, Some(issue_id)),
+                        activity_reader(context, selected_issue, Some(issue_id), None),
                         selected_issue,
                     )
                 } else {
@@ -116,6 +153,7 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                             query,
                             update_filter,
                             status_filter,
+                            cue_opacity,
                         ))
                         .child(activity_list(
                             context,
@@ -126,6 +164,7 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                             expanded,
                             list_width,
                             true,
+                            read_success_cue.clone(),
                         ))
                         .into_element()
                 }
@@ -139,6 +178,7 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                         query,
                         update_filter,
                         status_filter,
+                        cue_opacity,
                     ))
                     .child(activity_list(
                         context,
@@ -149,10 +189,16 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                         expanded,
                         list_width,
                         false,
+                        read_success_cue.clone(),
                     ));
                 crate::layout::split_panes_body(
                     list,
-                    activity_reader(context, selected_issue, None),
+                    activity_reader(
+                        context,
+                        selected_issue,
+                        None,
+                        Some(read_success_cue.clone()),
+                    ),
                     list_width,
                     context.window_width,
                     "updates-reading-divider",
@@ -168,6 +214,7 @@ fn activity_toolbar(
     query: Signal<String>,
     update_filter: Signal<UpdateFilter>,
     status_filter: Signal<IssueStatusFilter>,
+    cue_opacity: AnimatedValue,
 ) -> AnyElement {
     view()
         .test_id("updates-toolbar")
@@ -231,15 +278,31 @@ fn activity_toolbar(
                                 ACTIVITY_SECONDARY
                             }
                         })
-                        .child(text(move || {
-                            let cached = events.get();
-                            let groups = crate::presentation::update_groups_for_events(
-                                &cached.events,
-                                &cached.issues,
-                                &users.get(),
-                            );
-                            format!("Unread · {}", unread_event_count(&groups))
-                        }))
+                        .child(
+                            view()
+                                .relative()
+                                .flex_row()
+                                .items_center()
+                                .child(
+                                    view()
+                                        .absolute()
+                                        .size_full()
+                                        .rounded(px(6.0))
+                                        .bg(AdaptiveColor::rgb(0x2673B8, 0x67B2F1))
+                                        .pointer_events(PointerEvents::None)
+                                        .accessibility_elements_hidden(true)
+                                        .bind_opacity(&cue_opacity),
+                                )
+                                .child(text(move || {
+                                    let cached = events.get();
+                                    let groups = crate::presentation::update_groups_for_events(
+                                        &cached.events,
+                                        &cached.issues,
+                                        &users.get(),
+                                    );
+                                    format!("Unread · {}", unread_event_count(&groups))
+                                })),
+                        )
                         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                         .on_press(move |_: &()| filter.set(UpdateFilter::Unread))
                 })
@@ -350,6 +413,7 @@ fn activity_list(
     expanded: Signal<HashSet<IssueId>>,
     list_width: Signal<f32>,
     compact: bool,
+    read_success_cue: Rc<dyn Fn()>,
 ) -> AnyElement {
     view()
         .test_id("update-list")
@@ -375,6 +439,7 @@ fn activity_list(
                 status_filter.get(),
             );
             let selected = selected_issue.get();
+            let mark_read = context.actions.get().mark_read;
             let rows = visible
                 .iter()
                 .map(|index| {
@@ -385,11 +450,11 @@ fn activity_list(
                             .issues
                             .iter()
                             .find(|issue| issue.id == group.issue_id),
-                        &cached.issues,
                         selected_issue,
                         selected.as_ref() == Some(&group.issue_id),
                         expanded,
-                        context.actions.get(),
+                        mark_read.clone(),
+                        read_success_cue.clone(),
                     )
                     .into_element()
                 })
@@ -454,6 +519,7 @@ fn activity_reader(
     context: WorkspaceContext,
     selected_issue: Signal<Option<IssueId>>,
     initial_issue_id: Option<IssueId>,
+    read_success_cue: Option<Rc<dyn Fn()>>,
 ) -> AnyElement {
     dynamic(move || {
         let selected = initial_issue_id.clone().or_else(|| selected_issue.get());
@@ -466,7 +532,15 @@ fn activity_reader(
         selected
             .as_ref()
             .map_or_else(empty_reading_pane, |issue_id| {
-                update_reading_pane(issue_id, &cached.issues, &groups, context.actions.get())
+                let actions = context.actions.get();
+                update_reading_pane(
+                    issue_id,
+                    &cached.issues,
+                    &groups,
+                    actions.open_issue,
+                    actions.mark_read,
+                    read_success_cue.clone(),
+                )
             })
     })
 }
@@ -474,18 +548,18 @@ fn activity_reader(
 fn activity_row(
     group: &UpdateGroupViewModel,
     issue: Option<&Issue>,
-    issues: &[Issue],
     selected_issue: Signal<Option<IssueId>>,
     is_selected: bool,
     expanded: Signal<HashSet<IssueId>>,
-    actions: crate::workspace::WorkspaceActions,
+    mark_read: crate::workspace::MarkReadAction,
+    read_success_cue: Rc<dyn Fn()>,
 ) -> impl IntoElement {
     let issue_id = group.issue_id.clone();
     let event_ids = update_group_event_ids(group);
     let events = compact_update_rows(&group.events);
     let event_count = events.len();
     let expanded_now = expanded.get().contains(&issue_id);
-    let issue_summary = issue_for_group(group, issues)
+    let issue_summary = issue
         .map(|issue| issue.summary.clone())
         .unwrap_or_else(|| group.issue_summary.clone());
     let issue_type = issue
@@ -601,10 +675,13 @@ fn activity_row(
                                 }),
                         )
                         .child(if unread {
-                            let actions = actions.clone();
-                            activity_action_button("Mark read", "update-mark-read", move || {
-                                (actions.mark_read)(event_ids.clone(), true)
-                            })
+                            activity_mark_read_button(
+                                "Mark read",
+                                "update-mark-read",
+                                event_ids,
+                                mark_read.clone(),
+                                Some(read_success_cue.clone()),
+                            )
                         } else {
                             text("").into_element()
                         }),
@@ -662,7 +739,9 @@ fn update_reading_pane(
     issue_id: &IssueId,
     issues: &[Issue],
     groups: &[UpdateGroupViewModel],
-    actions: crate::workspace::WorkspaceActions,
+    open_issue: Rc<dyn Fn(IssueId)>,
+    mark_read: crate::workspace::MarkReadAction,
+    read_success_cue: Option<Rc<dyn Fn()>>,
 ) -> AnyElement {
     let issue = issues.iter().find(|issue| &issue.id == issue_id);
     let group = groups.iter().find(|group| &group.issue_id == issue_id);
@@ -714,7 +793,6 @@ fn update_reading_pane(
         .gap_2()
         .children(timeline_events);
     let issue_id_for_open = issue_id.clone();
-    let open_issue = actions.open_issue.clone();
     let id_for_read = group.map(update_group_event_ids).unwrap_or_default();
     let issue_type = issue
         .map(|issue| issue.issue_type.name.clone())
@@ -785,11 +863,12 @@ fn update_reading_pane(
                     move || (open_issue)(issue_id_for_open.clone()),
                 ))
                 .child(if group.is_some_and(|group| group.unread) {
-                    let actions = actions.clone();
-                    activity_action_button(
+                    activity_mark_read_button(
                         "Mark activity read",
                         "update-pane-mark-read",
-                        move || (actions.mark_read)(id_for_read.clone(), true),
+                        id_for_read,
+                        mark_read.clone(),
+                        read_success_cue.clone(),
                     )
                 } else {
                     view().into_element()

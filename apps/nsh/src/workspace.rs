@@ -10,6 +10,12 @@ use crate::{
     local_data::LocalPreferences,
 };
 
+/// A one-shot callback run after a read-state action actually changes events.
+pub type ReadStateSuccess = Box<dyn FnOnce()>;
+
+/// The screen action for changing the local read state of selected events.
+pub type MarkReadAction = Rc<dyn Fn(Vec<EventId>, bool, Option<ReadStateSuccess>)>;
+
 /// Appearance preference selected by the user.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppearancePreference {
@@ -38,8 +44,9 @@ pub struct WorkspaceActions {
     pub search_users: Rc<dyn Fn(String)>,
     /// Mark all displayed update events as read.
     pub mark_all_read: Rc<dyn Fn()>,
-    /// Set the read state for selected update events.
-    pub mark_read: Rc<dyn Fn(Vec<EventId>, bool)>,
+    /// Set the read state for selected update events and invoke the optional
+    /// one-shot callback only after a successful action changes local state.
+    pub mark_read: MarkReadAction,
     /// Show a local desktop-notification diagnostic.
     pub test_notification: Rc<dyn Fn()>,
     /// Remove the remembered credential from the system keyring.
@@ -64,7 +71,7 @@ impl Default for WorkspaceActions {
             save_team: Rc::new(|_| {}),
             search_users: Rc::new(|_| {}),
             mark_all_read: Rc::new(|| {}),
-            mark_read: Rc::new(|_, _| {}),
+            mark_read: Rc::new(|_, _, _| {}),
             test_notification: Rc::new(|| {}),
             forget_saved_login: Rc::new(|| {}),
             logout: Rc::new(|| {}),

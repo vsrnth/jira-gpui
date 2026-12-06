@@ -993,19 +993,28 @@ fn make_actions(
     let search_users = Rc::new(move |query: String| search_users(search_context, owner, query));
     let read_context = context;
     let mark_all_read: Rc<dyn Fn()> = if inert {
-        Rc::new(move || mark_fixture_read_state(read_context, None, true))
+        Rc::new(move || {
+            mark_fixture_read_state(read_context, None, true);
+        })
     } else {
-        Rc::new(move || update_read_state(read_context, owner, None, true))
+        Rc::new(move || update_read_state(read_context, owner, None, true, None))
     };
     let read_context = context;
-    let mark_read: Rc<dyn Fn(Vec<EventId>, bool)> = if inert {
-        Rc::new(move |ids: Vec<EventId>, read: bool| {
-            mark_fixture_read_state(read_context, Some(ids), read)
-        })
+    let mark_read: crate::workspace::MarkReadAction = if inert {
+        Rc::new(
+            move |ids: Vec<EventId>, read: bool, on_changed: Option<Box<dyn FnOnce()>>| {
+                let changed = mark_fixture_read_state(read_context, Some(ids), read);
+                if changed && let Some(on_changed) = on_changed {
+                    on_changed();
+                }
+            },
+        )
     } else {
-        Rc::new(move |ids: Vec<EventId>, read: bool| {
-            update_read_state(read_context, owner, Some(ids), read)
-        })
+        Rc::new(
+            move |ids: Vec<EventId>, read: bool, on_changed: Option<Box<dyn FnOnce()>>| {
+                update_read_state(read_context, owner, Some(ids), read, on_changed)
+            },
+        )
     };
     let notification_context = context;
     let test_notification = Rc::new(move || test_notification(notification_context, owner));
@@ -1063,21 +1072,35 @@ fn make_actions(
 
 /// Apply read-state changes to the isolated UI fixture without opening a live
 /// workspace or writing preferences, cache data, or Jira state.
-fn mark_fixture_read_state(context: WorkspaceContext, ids: Option<Vec<EventId>>, read: bool) {
+fn mark_fixture_read_state(
+    context: WorkspaceContext,
+    ids: Option<Vec<EventId>>,
+    read: bool,
+) -> bool {
     let mut cached = context.cached.get();
+    let mut changed = false;
     for event in &mut cached.events {
         let selected = ids
             .as_ref()
             .is_none_or(|ids| ids.iter().any(|id| id == &event.id));
         if selected {
             if read {
-                event.mark_read();
+                if event.read_state == jira_domain::UpdateReadState::Unread {
+                    event.mark_read();
+                    changed = true;
+                }
             } else {
-                event.mark_unread();
+                if event.read_state == jira_domain::UpdateReadState::Read {
+                    event.mark_unread();
+                    changed = true;
+                }
             }
         }
     }
-    context.cached.set(cached);
+    if changed {
+        context.cached.set(cached);
+    }
+    changed
 }
 
 fn refresh_workspace(context: WorkspaceContext, owner: Owner, team: bool, automatic: bool) {
@@ -1361,6 +1384,7 @@ fn update_read_state(
     owner: Owner,
     ids: Option<Vec<EventId>>,
     read: bool,
+    on_changed: Option<crate::workspace::ReadStateSuccess>,
 ) {
     let Some(workspace) = context.workspace.get() else {
         return;
@@ -1378,6 +1402,11 @@ fn update_read_state(
             Ok(result) => {
                 context.cached.set(result.cached);
                 context.status.set("Update feed saved locally".to_owned());
+                if result.changed > 0
+                    && let Some(on_changed) = on_changed
+                {
+                    on_changed();
+                }
             }
             Err(_) => context
                 .status

@@ -10,7 +10,7 @@ trap stop_suite INT TERM HUP
 usage() {
     printf '%s\n' \
         'Usage: tools/macos-ui-automation/run.sh [--suite | --scenario NAME | --nsh-suite | --nsh-scenario NAME | --list | --self-test] [--artifact-dir ABSOLUTE_DIR]' \
-        'NSH scenarios: nsh-onboarding, nsh-workspace, nsh-compact, nsh-activity-team, nsh-activity-team-compact (aliases: onboarding, workspace, compact, activity-team, activity-team-compact)' >&2
+        'NSH scenarios: nsh-onboarding, nsh-workspace, nsh-compact, nsh-activity-team, nsh-activity-team-compact, nsh-activity-mark-read (aliases: onboarding, workspace, compact, activity-team, activity-team-compact, activity-mark-read)' >&2
 }
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -69,7 +69,7 @@ if [ "$list" -eq 1 ]; then
         usage
         exit 2
     fi
-    printf '%s\n' nsh-onboarding nsh-workspace nsh-compact nsh-activity-team nsh-activity-team-compact
+    printf '%s\n' nsh-onboarding nsh-workspace nsh-compact nsh-activity-team nsh-activity-team-compact nsh-activity-mark-read
     exit 0
 fi
 if [ "$self_test" -eq 1 ] && { [ -n "$scenario" ] || [ "$suite" -eq 1 ] || [ -n "$artifact_dir" ]; }; then
@@ -89,8 +89,9 @@ case "$scenario" in
     compact) scenario=nsh-compact ;;
     activity-team) scenario=nsh-activity-team ;;
     activity-team-compact) scenario=nsh-activity-team-compact ;;
+    activity-mark-read) scenario=nsh-activity-mark-read ;;
 esac
-case " nsh-onboarding nsh-workspace nsh-compact nsh-activity-team nsh-activity-team-compact " in
+case " nsh-onboarding nsh-workspace nsh-compact nsh-activity-team nsh-activity-team-compact nsh-activity-mark-read " in
     *" $scenario "*) ;;
     *) if [ -n "$scenario" ]; then printf 'unknown NSH fixture: %s\n' "$scenario" >&2; exit 2; fi ;;
 esac
@@ -149,6 +150,7 @@ method_for_scenario() {
         nsh-compact) printf '%s\n' testNshCompactWorkspaceFixture ;;
         nsh-activity-team) printf '%s\n' testNshActivityTeamFixture ;;
         nsh-activity-team-compact) printf '%s\n' testNshCompactActivityTeamFixture ;;
+        nsh-activity-mark-read) printf '%s\n' testNshCompactActivityMarkReadFixture ;;
     esac
 }
 

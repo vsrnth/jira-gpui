@@ -417,6 +417,18 @@ final class JiraDeskUITests: XCTestCase {
         XCTAssertTrue(ticket.waitForExistence(timeout: 3), "Back should retain the selected fixture row")
     }
 
+    func testNshCompactActivityMarkReadFixture() throws {
+        try launchNshFixture(scenario: "workspace-compact")
+        let window = try require(app.windows.firstMatch, "compact Activity mark-read fixture window")
+        XCTAssertLessThanOrEqual(window.frame.width, 800, "fixture must use a compact native window")
+        let activity = try require(app.buttons["nav-updates"], "compact Activity navigation")
+        activity.click()
+        XCTAssertTrue(activity.isSelected, "Activity should be selected before marking a row read")
+        let toolbar = try require(app.groups["updates-toolbar"], "compact Activity filters and search")
+        assertBounded(toolbar, inside: window, name: "compact Activity toolbar")
+        try verifyCompactMarkActivityRead(in: window)
+    }
+
     private func verifyCompactCommentOptions(in window: XCUIElement) throws {
         let comments = try require(app.buttons["issue-comments-toggle"], "Comments disclosure")
         let attachments = try require(app.buttons["issue-attachments-toggle"], "Attachments disclosure")
@@ -454,6 +466,50 @@ final class JiraDeskUITests: XCTestCase {
         attachWindowScreenshot(named: "comment-options-view-comments", window: window)
         options.click()
         XCTAssertFalse(menu.exists, "the options disclosure should close after routing is verified")
+    }
+
+    private func verifyCompactMarkActivityRead(in window: XCUIElement) throws {
+        let unread = try require(app.buttons["updates-filter-unread"], "Unread activity filter")
+        let all = try require(app.buttons["updates-filter-all"], "All activity filter")
+        XCTAssertTrue(unread.isSelected, "Unread should be the initial activity filter")
+        let initialWidth = unread.frame.width
+        assertBounded(unread, inside: window, name: "Unread activity filter")
+
+        let groups = app.groups.matching(identifier: "update-group")
+        let selectedGroup = try require(
+            groups.matching(NSPredicate(format: "label CONTAINS %@", "DESK-184")).firstMatch,
+            "unread DESK-184 activity group"
+        )
+        let otherGroup = try require(
+            groups.matching(NSPredicate(format: "label CONTAINS %@", "DESK-179")).firstMatch,
+            "other unread activity group"
+        )
+        let selectedMarkRead = try require(selectedGroup.buttons["update-mark-read"], "DESK-184 mark-read action")
+        XCTAssertTrue(otherGroup.buttons["update-mark-read"].exists, "the other unread group should retain its own action")
+        selectedMarkRead.click()
+
+        let unreadCountUpdated = waitForLabel(of: unread, containing: "Unread · 2")
+            || app.staticTexts["Unread · 2"].waitForExistence(timeout: 3)
+        XCTAssertTrue(unreadCountUpdated, "marking one row read should decrement the unread count by one")
+        XCTAssertTrue(unread.isSelected, "mark-read should leave the Unread filter selected")
+        XCTAssertFalse(groups.matching(NSPredicate(format: "label CONTAINS %@", "DESK-184")).firstMatch.exists,
+                      "the read DESK-184 group should leave the Unread view")
+        XCTAssertTrue(groups.matching(NSPredicate(format: "label CONTAINS %@", "DESK-179")).firstMatch.exists,
+                       "marking one row read should preserve other unread groups")
+        XCTAssertTrue(waitForWidth(of: unread, within: 8, of: initialWidth), "the changing unread count should not shift filter width")
+        assertBounded(unread, inside: window, name: "Unread filter after marking one row read")
+        attachWindowScreenshot(named: "activity-unread-after-single-mark-read", window: window)
+
+        all.click()
+        XCTAssertTrue(all.isSelected, "All should expose the complete activity feed")
+        let readGroup = try require(
+            groups.matching(NSPredicate(format: "label CONTAINS %@", "DESK-184")).firstMatch,
+            "read DESK-184 activity group in All"
+        )
+        XCTAssertTrue(readGroup.exists, "the marked-read fixture group should remain available under All")
+        XCTAssertFalse(readGroup.buttons["update-mark-read"].exists, "a read group should no longer offer Mark read")
+        assertBounded(readGroup, inside: window, name: "read DESK-184 group under All")
+        attachWindowScreenshot(named: "activity-all-after-single-mark-read", window: window)
     }
 
     private func launchNshFixture(scenario: String) throws {
