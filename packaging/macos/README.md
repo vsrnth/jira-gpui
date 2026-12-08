@@ -1,13 +1,13 @@
 # Jira Desk macOS DMG packaging
 
-This directory builds the supported native macOS artifact. The script supports
-only native `arm64` and `x86_64` hosts; it does not cross-compile or package
-Linux builds. It does not copy credentials, preferences, Jira data, or cache
+This directory builds the supported native macOS artifact. The app requires
+macOS 14 or later and supports native `arm64` and `x86_64` hosts; the script
+does not cross-compile or package Linux builds. It does not copy credentials, preferences, Jira data, or cache
 files into the application.
 
 ## Prerequisites
 
-- macOS with Rust/Cargo and the repository toolchain.
+- macOS 14 or later with Rust/Cargo and the repository toolchain.
 - The system `sips`, `iconutil`, `codesign`, `hdiutil`, `plutil`, and `shasum`
   commands.
 - A release binary can be built with Cargo on the host architecture.
@@ -23,8 +23,9 @@ DMG containing the app and an `Applications` shortcut:
 VERSION=0.1.34-local packaging/macos/build-dmg.sh
 ```
 
-Use an existing `target/release/jira-gpui` only when it was built for the
-current native host:
+Use an existing `target/release/jira-nsh` only when it was built for the
+current native host. The packaging script stages that binary under the
+established `jira-gpui` bundle executable name:
 
 ```sh
 VERSION=0.1.34-local packaging/macos/build-dmg.sh --skip-build

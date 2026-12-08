@@ -10,6 +10,8 @@
     <string>JiraDesk.icns</string>
     <key>CFBundleIdentifier</key>
     <string>dev.jiradesk.JiraDesk</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
     <key>CFBundleName</key>
     <string>Jira Desk</string>
     <key>CFBundlePackageType</key>

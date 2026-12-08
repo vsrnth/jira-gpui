@@ -1,0 +1,929 @@
+//! Updates, team, and settings screens.
+
+mod activity_view;
+mod team;
+mod team_view;
+mod updates;
+
+#[cfg(test)]
+use jira_domain::Issue;
+use nsh_base::{button, input, tab, tabs};
+use nsh_core::prelude::*;
+
+use crate::{
+    local_data::{MAX_TEAM_MEMBERS, normalize_issue_jql_scope},
+    workspace::{AppearancePreference, WorkspaceContext},
+};
+
+pub(crate) use activity_view::render_updates;
+pub(crate) use team_view::render_team;
+
+fn action_button(label: &'static str, id: &'static str, action: impl Fn() + 'static) -> AnyElement {
+    button()
+        .test_id(id)
+        .child(text(label))
+        .on_press(move |_: &()| action())
+        .into_element()
+}
+
+#[cfg(test)]
+fn is_in_progress(issue: &Issue) -> bool {
+    let category = issue
+        .status
+        .category
+        .as_deref()
+        .filter(|category| !category.trim().is_empty())
+        .unwrap_or(issue.status.name.as_str());
+    category.trim().eq_ignore_ascii_case("in progress")
+        || category.trim().eq_ignore_ascii_case("indeterminate")
+}
+
+fn detail_pair(label: &'static str, value: String) -> AnyElement {
+    view()
+        .flex_row()
+        .items_start()
+        .gap_3()
+        .child(
+            text(label)
+                .text_size(px(12.0))
+                .text_color(move || nsh_base::theme().muted_foreground)
+                .w(px(100.0)),
+        )
+        .child(text(value).text_size(px(13.0)).flex_1())
+        .into_element()
+}
+
+/// Preferences, notification diagnostics, account details, and logout.
+fn settings_group(
+    title: &'static str,
+    description: &'static str,
+    content: AnyElement,
+) -> AnyElement {
+    view()
+        .role(AccessibilityRole::Group)
+        .label(title)
+        .test_id("settings-group")
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .rounded_md()
+        .border_1()
+        .border_color(move || nsh_base::theme().border)
+        .child(text(title).font_weight(FontWeight(600)))
+        .child(
+            text(description)
+                .text_size(px(13.0))
+                .text_color(move || nsh_base::theme().muted_foreground),
+        )
+        .child(content)
+        .into_element()
+}
+
+fn team_preferences_editor(
+    context: WorkspaceContext,
+    members_input: Signal<String>,
+    search: Signal<String>,
+) -> AnyElement {
+    let actions = context.actions.get();
+    view()
+        .test_id("settings-team-editor")
+        .flex_col()
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .gap_2()
+                .items_center()
+                .child(
+                    input()
+                        .test_id("settings-team-search")
+                        .label("Search Jira users by name or email")
+                        .placeholder("Find a teammate")
+                        .value(move || search.get())
+                        .on_change(move |value: &str| search.set(value.to_owned()))
+                        .flex_1(),
+                )
+                .child(action_button(
+                    "Search Jira",
+                    "settings-team-search-submit",
+                    {
+                        let actions = actions.clone();
+                        move || (actions.search_users)(search.get())
+                    },
+                )),
+        )
+        .child(
+            text(move || {
+                if context.is_searching_users.get() {
+                    "Searching Jira users…".to_owned()
+                } else {
+                    String::new()
+                }
+            })
+            .text_size(px(12.0))
+            .text_color(move || nsh_base::theme().muted_foreground),
+        )
+        .child(dynamic(move || {
+            let query = search.get().trim().to_ascii_lowercase();
+            let mut matches = context
+                .team_search_results
+                .get()
+                .into_iter()
+                .filter(|user| {
+                    user.active
+                        && (query.is_empty()
+                            || user.display_name.to_ascii_lowercase().contains(&query))
+                })
+                .collect::<Vec<_>>();
+            matches.sort_by(|left, right| {
+                left.display_name
+                    .to_ascii_lowercase()
+                    .cmp(&right.display_name.to_ascii_lowercase())
+            });
+            view().flex_col().children(matches.into_iter().map(|user| {
+                let identifier = user.account_id.to_string();
+                let name = user.display_name.clone();
+                let add_identifier = identifier.clone();
+                let disabled_identifier = identifier.clone();
+                let members = members_input;
+                let disabled = members_input;
+                view()
+                    .test_id("settings-team-search-result")
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .py_1()
+                    .child(text(name).flex_1().min_w(px(0.0)))
+                    .child(
+                        button()
+                            .test_id("settings-team-add")
+                            .disabled(move || {
+                                configured_member_count(&disabled) >= MAX_TEAM_MEMBERS
+                                    || disabled
+                                        .get()
+                                        .lines()
+                                        .any(|line| line.trim() == disabled_identifier)
+                            })
+                            .child(text("Add"))
+                            .on_press(move |_: &()| {
+                                members.update(|current| {
+                                    if configured_member_count(&members_input) < MAX_TEAM_MEMBERS
+                                        && !current
+                                            .lines()
+                                            .any(|line| line.trim() == add_identifier)
+                                    {
+                                        if !current.is_empty() && !current.ends_with('\n') {
+                                            current.push('\n');
+                                        }
+                                        current.push_str(&add_identifier);
+                                    }
+                                });
+                            }),
+                    )
+            }))
+        }))
+        .child(
+            text("Configured teammates")
+                .text_size(px(13.0))
+                .font_weight(FontWeight(600)),
+        )
+        .child(dynamic(move || {
+            let current = members_input.get();
+            let saved = context.preferences.get().team_members;
+            let users = context.users.get();
+            let configured = current
+                .lines()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            view()
+                .test_id("settings-team-members")
+                .flex_col()
+                .children(configured.into_iter().map(|identifier| {
+                    let saved_member = saved.iter().find(|member| {
+                        member.identifier == identifier || member.account_id == identifier
+                    });
+                    let user = users
+                        .iter()
+                        .find(|user| user.account_id.as_str() == identifier);
+                    let display_name = saved_member
+                        .map(|member| member.display_name.clone())
+                        .or_else(|| user.map(|user| user.display_name.clone()))
+                        .or_else(|| identifier.contains('@').then_some(identifier.clone()))
+                        .unwrap_or_else(|| "Saved Jira account".to_owned());
+                    let remove = identifier.clone();
+                    let members = members_input;
+                    view()
+                        .test_id("settings-team-member")
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(move || nsh_base::theme().border)
+                        .child(
+                            text(display_name)
+                                .test_id("settings-team-member-name")
+                                .flex_1()
+                                .min_w(px(0.0)),
+                        )
+                        .child(view().flex_shrink_0().child(action_button(
+                            "Remove",
+                            "settings-team-remove",
+                            move || {
+                                members.update(|current| {
+                                    *current = current
+                                        .lines()
+                                        .filter(|line| line.trim() != remove)
+                                        .collect::<Vec<_>>()
+                                        .join("\n");
+                                })
+                            },
+                        )))
+                }))
+        }))
+        .child(
+            text(move || {
+                format!(
+                    "{} configured · maximum {MAX_TEAM_MEMBERS}",
+                    members_input
+                        .get()
+                        .lines()
+                        .filter(|line| !line.trim().is_empty())
+                        .count()
+                )
+            })
+            .text_size(px(12.0))
+            .text_color(move || nsh_base::theme().muted_foreground),
+        )
+        .child(
+            view()
+                .flex_row()
+                .gap_2()
+                .child(
+                    button()
+                        .test_id("settings-team-save")
+                        .disabled(move || {
+                            !context.configured.get()
+                                || context.is_syncing.get()
+                                || configured_member_count(&members_input) > MAX_TEAM_MEMBERS
+                        })
+                        .child(text("Save team"))
+                        .on_press({
+                            let actions = actions.clone();
+                            move |_: &()| {
+                                let members = members_input
+                                    .get()
+                                    .lines()
+                                    .map(str::trim)
+                                    .filter(|line| !line.is_empty())
+                                    .map(str::to_owned)
+                                    .collect();
+                                (actions.save_team)(members);
+                            }
+                        }),
+                )
+                .child(
+                    button()
+                        .test_id("settings-team-refresh")
+                        .disabled(move || !context.configured.get() || context.is_syncing.get())
+                        .child(text("Refresh team"))
+                        .on_press(move |_: &()| (actions.refresh_team)()),
+                ),
+        )
+        .child(
+            text(move || context.status.get())
+                .test_id("team-settings-feedback")
+                .text_size(px(12.0))
+                .text_color(move || nsh_base::theme().muted_foreground),
+        )
+        .into_element()
+}
+
+fn configured_member_count(members: &Signal<String>) -> usize {
+    members
+        .get()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .count()
+}
+
+/// Preferences, notification diagnostics, account details, and logout.
+pub(crate) fn render_settings(context: WorkspaceContext) -> AnyElement {
+    let preferences = context.preferences.get();
+    let initial_members = if preferences.team_members.is_empty() {
+        context.team_members.get()
+    } else {
+        preferences
+            .team_members
+            .iter()
+            .map(|member| member.identifier.clone())
+            .collect()
+    };
+    let team_members = signal(initial_members.join("\n"));
+    let team_search = signal(String::new());
+    let scope = signal(
+        context
+            .scope
+            .get()
+            .unwrap_or_else(|| jira_application::DEFAULT_JQL_SCOPE.to_owned()),
+    );
+    let category = context.settings_category;
+    scroll()
+        .bounces(|| !reduce_motion())
+        .test_id("settings-screen")
+        .flex_1()
+        .min_h(px(0.0))
+        .child(
+            view()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .gap_3()
+                .px_5()
+                .py_4()
+                .child(text("Settings").text_size(px(20.0)).font_weight(FontWeight(600)))
+                .child(
+                    tabs()
+                        .test_id("settings-category-navigation")
+                        .accessibility_label("Settings categories")
+                        .flex_row()
+                        .flex_wrap()
+                        .gap_1()
+                        .children([
+                            ("Appearance", "appearance"),
+                            ("Issue scope", "scope"),
+                            ("Team tracker", "team"),
+                            ("Desktop notifications", "notifications"),
+                            ("Jira account", "account"),
+                        ].into_iter().map(|(label, id)| settings_category_button(label, id, category))),
+                )
+                .child(dynamic(move || match category.get().as_str() {
+                    "scope" => settings_group(
+                        "Issue scope",
+                        "Choose the Jira scope used for your assigned or watched account view.",
+                        scope_preferences(context, scope),
+                    ),
+                    "team" => settings_group(
+                        "Team tracker",
+                        "Find teammates by name and manage who appears in the in-progress tracker. Existing entries remain until you remove them.",
+                        team_preferences_editor(context, team_members, team_search),
+                    ),
+                    "notifications" => settings_group(
+                        "Desktop notifications",
+                        "Local notification delivery for this device.",
+                        notification_preferences(context),
+                    ),
+                    "account" => settings_group(
+                        "Jira account",
+                        "Account and local credential controls.",
+                        account_preferences(context),
+                    ),
+                    _ => settings_group(
+                        "Appearance",
+                        "Follow the system appearance or choose a fixed theme.",
+                        appearance_preferences(context),
+                    ),
+                })),
+        )
+        .into_element()
+}
+
+fn settings_category_button(
+    label: &'static str,
+    category: &'static str,
+    current: Signal<String>,
+) -> AnyElement {
+    let id = match category {
+        "scope" => "settings-category-scope",
+        "team" => "settings-category-team",
+        "notifications" => "settings-category-notifications",
+        "account" => "settings-category-account",
+        _ => "settings-category-appearance",
+    };
+    tab()
+        .test_id(id)
+        .selected(move || current.get() == category)
+        .selected_style(|style| {
+            style
+                .border_b_1()
+                .border_color(AdaptiveColor::rgb(0x315E91, 0x91BCEB))
+                .bg(AdaptiveColor::rgb(0xE7F1FC, 0x1B3045))
+        })
+        .border_b_1()
+        .border_color(move || nsh_base::theme().border)
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+        .child(text(label))
+        .on_press(move |_: &()| current.set(category.to_owned()))
+        .into_element()
+}
+
+fn appearance_preferences(context: WorkspaceContext) -> AnyElement {
+    view()
+        .flex_col()
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .child(appearance_button(
+                    "System",
+                    AppearancePreference::System,
+                    context.appearance,
+                    context.actions,
+                ))
+                .child(appearance_button(
+                    "Light",
+                    AppearancePreference::Light,
+                    context.appearance,
+                    context.actions,
+                ))
+                .child(appearance_button(
+                    "Dark",
+                    AppearancePreference::Dark,
+                    context.appearance,
+                    context.actions,
+                )),
+        )
+        .into_element()
+}
+
+fn scope_preferences(context: WorkspaceContext, scope: Signal<String>) -> AnyElement {
+    let invalid = move || normalize_issue_jql_scope(Some(scope.get())).is_err();
+    let live = context.configured;
+    let syncing = context.is_syncing;
+    let actions = context.actions.get();
+    view().flex_col().gap_2()
+        .child(text("Jira Desk applies assigned-or-watched membership and incremental updated overlap to this expression. Do not include ORDER BY.").text_size(px(12.0)))
+        .child(input().test_id("settings-scope").label("JQL scope").multiline(true).value(move || scope.get()).on_change(move |value: &str| scope.set(value.to_owned())).h(px(88.0)))
+        .child(text(move || format!("{} characters · {} bytes · maximum {} bytes", scope.get().chars().count(), scope.get().len(), jira_application::MAX_JQL_SCOPE_LENGTH)).test_id("settings-scope-count").text_size(px(12.0)).text_color(move || if invalid() { nsh_base::theme().destructive } else { nsh_base::theme().muted_foreground }))
+        .child(view().flex_row().flex_wrap().gap_2()
+            .child(button().test_id("settings-scope-save").disabled(move || !live.get() || syncing.get() || invalid())
+                .child(text("Save and refresh"))
+                .on_press({ let actions = actions.clone(); move |_: &()| {
+                    let value = scope.get();
+                    (actions.save_scope)(if value.trim() == jira_application::DEFAULT_JQL_SCOPE { None } else { Some(value) });
+                }}))
+            .child(button().test_id("settings-scope-reset").disabled(move || !live.get() || syncing.get())
+                .child(text("Use default scope"))
+                .on_press({ let actions = actions.clone(); move |_: &()| {
+                    scope.set(jira_application::DEFAULT_JQL_SCOPE.to_owned());
+                    (actions.save_scope)(None);
+                }})))
+        .into_element()
+}
+
+fn notification_preferences(context: WorkspaceContext) -> AnyElement {
+    let actions = context.actions.get();
+    view().flex_col().gap_2()
+        .child(text("Send a local test through the operating system notification service. This never calls Jira or changes the update feed.").text_size(px(13.0)))
+        .child(button().test_id("notification-test").disabled(move || !context.configured.get())
+            .child(text("Send test notification"))
+            .on_press(move |_: &()| (actions.test_notification)()))
+        .child(text(move || context.status.get()).test_id("notification-test-result").text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
+        .into_element()
+}
+
+fn account_preferences(context: WorkspaceContext) -> AnyElement {
+    let actions = context.actions.get();
+    view().flex_col().gap_2()
+        .child(text(move || context.authenticated_user.get().map(|user| format!("{} · {}", user.display_name, user.account_id)).unwrap_or_else(|| "No Jira account connected".to_owned())))
+        .child(text(move || context.site_label.get()).text_size(px(13.0)).text_color(move || nsh_base::theme().muted_foreground))
+        .child(text("Credentials are stored only in the operating system keychain; Jira issue edits require their own explicit confirmation.").text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
+        .child(view().flex_row().flex_wrap().gap_2()
+            .child(action_button("Log out", "settings-logout", { let actions = actions.clone(); move || (actions.logout)() }))
+            .child(action_button("Forget saved Jira login", "settings-forget-login", move || (actions.forget_saved_login)())))
+        .into_element()
+}
+
+fn appearance_button(
+    label: &'static str,
+    preference: AppearancePreference,
+    current: Signal<AppearancePreference>,
+    actions: Signal<crate::workspace::WorkspaceActions>,
+) -> impl IntoElement {
+    let is_selected = move || current.get() == preference;
+    button()
+        .selected(move || current.get() == preference)
+        .test_id(match preference {
+            AppearancePreference::System => "appearance-system",
+            AppearancePreference::Light => "appearance-light",
+            AppearancePreference::Dark => "appearance-dark",
+        })
+        .selected_style(|style| {
+            style
+                .border_2()
+                .border_color(AdaptiveColor::rgb(0x315E91, 0x91BCEB))
+                .bg(AdaptiveColor::rgb(0xE7F1FC, 0x1B3045))
+        })
+        .accessibility_label(label)
+        .border_2()
+        .border_color(move || nsh_base::theme().border)
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+        .child(text(move || {
+            if is_selected() {
+                format!("✓ {label}")
+            } else {
+                format!("  {label}")
+            }
+        }))
+        .on_press(move |_: &()| (actions.get().set_appearance)(preference))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_in_progress;
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    use super::{render_settings, render_team, render_updates};
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    use super::*;
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    use crate::{
+        live_workspace::CachedWorkspace,
+        sample_data::{
+            FixtureData, fixture_issues, fixture_updates, fixture_users, sample_issues,
+            sample_updates, sample_users,
+        },
+    };
+
+    #[test]
+    fn team_category_accepts_jira_indeterminate_and_status_name_fallbacks() {
+        let mut issue = crate::sample_data::sample_issues()
+            .into_iter()
+            .next()
+            .expect("fixture has an issue");
+        issue.status.category = Some("indeterminate".to_owned());
+        assert!(is_in_progress(&issue));
+
+        issue.status.category = None;
+        issue.status.name = "In Progress".to_owned();
+        assert!(is_in_progress(&issue));
+
+        issue.status.category = Some("done".to_owned());
+        assert!(!is_in_progress(&issue));
+    }
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[component]
+    fn ActivityFixtureRoot() -> impl IntoElement {
+        let context = crate::workspace::WorkspaceContext::new();
+        let issues = sample_issues();
+        let events = sample_updates();
+        context.cached.set(CachedWorkspace { issues, events });
+        context.users.set(sample_users());
+        context.configured.set(true);
+        context.window_width.set(390.0);
+        render_updates(context)
+    }
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[component]
+    fn TeamFixtureRoot() -> impl IntoElement {
+        let context = crate::workspace::WorkspaceContext::new();
+        let issues = sample_issues();
+        let events = sample_updates();
+        context.team_cached.set(CachedWorkspace { issues, events });
+        context.users.set(sample_users());
+        context.team_members.set(vec!["fixture-member".to_owned()]);
+        context.configured.set(true);
+        context.window_width.set(1100.0);
+        render_team(context)
+    }
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[component]
+    fn TeamWorstFixtureRoot() -> impl IntoElement {
+        let context = crate::workspace::WorkspaceContext::new();
+        let issues = fixture_issues(FixtureData::Worst);
+        let first_issue_id = issues[0].id.clone();
+        context.team_cached.set(CachedWorkspace {
+            issues,
+            events: fixture_updates(FixtureData::Worst),
+        });
+        context.users.set(fixture_users(FixtureData::Worst));
+        context.team_members.set(vec!["amina".to_owned()]);
+        context.team_selected_issue.set(Some(first_issue_id));
+        context.configured.set(true);
+        context.window_width.set(900.0);
+        render_team(context)
+    }
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[component]
+    fn TeamWorstMissingPriorityFixtureRoot() -> impl IntoElement {
+        let context = crate::workspace::WorkspaceContext::new();
+        let issues = fixture_issues(FixtureData::Worst);
+        let missing_priority_issue_id = issues[1].id.clone();
+        context.team_cached.set(CachedWorkspace {
+            issues,
+            events: fixture_updates(FixtureData::Worst),
+        });
+        context.users.set(fixture_users(FixtureData::Worst));
+        context.team_members.set(vec!["amina".to_owned()]);
+        context
+            .team_selected_issue
+            .set(Some(missing_priority_issue_id));
+        context.configured.set(true);
+        context.window_width.set(900.0);
+        render_team(context)
+    }
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[component]
+    fn SettingsFixtureRoot() -> impl IntoElement {
+        let context = crate::workspace::WorkspaceContext::new();
+        let users = sample_users();
+        context.users.set(users);
+        context.configured.set(true);
+        let appearance = context.appearance;
+        let mut actions = crate::workspace::WorkspaceActions::default();
+        actions.set_appearance = std::rc::Rc::new(move |preference| appearance.set(preference));
+        context.actions.set(actions);
+        render_settings(context)
+    }
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[component]
+    fn SettingsWorstFixtureRoot() -> impl IntoElement {
+        let context = crate::workspace::WorkspaceContext::new();
+        let users = fixture_users(FixtureData::Worst);
+        context.team_members.set(
+            users
+                .iter()
+                .map(|user| user.account_id.to_string())
+                .collect(),
+        );
+        context.users.set(users);
+        context.configured.set(true);
+        render_settings(context)
+    }
+
+    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    mod macos_fixture_ui {
+        use super::*;
+        use nsh_engine::{EngineConfig, Root};
+        use nsh_testing::Headless;
+
+        #[test]
+        fn activity_selection_opens_local_reader_and_back_restores_list() {
+            let mut app = Headless::start(EngineConfig::new(Root::of::<ActivityFixtureRoot>()))
+                .expect("fixture activity screen starts without Jira access");
+            app.wait_for("id:updates-screen")
+                .expect("activity screen is visible");
+            app.wait_for("id:update-group")
+                .expect("fixture activity rows are rendered");
+            assert!(app.screen().matches("label:Local Jira activity").unwrap());
+
+            app.press("id:update-list >> id:update-select-issue >> nth=0")
+                .expect("selecting a ticket opens the local reader");
+            app.wait_for("id:update-mobile-reading")
+                .expect("compact reading pane is shown");
+            app.wait_for("id:update-reading-pane")
+                .expect("cached issue detail is visible");
+            app.press("id:update-open-in-issues")
+                .expect("explicit Issues action is reachable");
+            app.press("id:update-reading-back")
+                .expect("Back returns to activity list");
+            app.wait_for("id:update-list")
+                .expect("activity list is restored");
+
+            let screen = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.test_id.as_deref() == Some("updates-screen"))
+                .expect("activity screen has a stable layout id");
+            assert!(screen.bounds.size.width.0 <= 390.0);
+            assert!(!screen.hidden);
+        }
+
+        #[test]
+        fn team_table_and_read_only_detail_share_the_desktop_viewport() {
+            let mut config = EngineConfig::new(Root::of::<TeamFixtureRoot>());
+            config.viewport = Size::new(px(1370.0), px(900.0));
+            config.environment.window = config.viewport;
+            let mut app = Headless::start(config).expect("fixture team screen starts locally");
+            app.wait_for("id:team-screen")
+                .expect("team tracker is visible");
+            app.wait_for("id:team-ticket-table")
+                .expect("sortable table is mounted");
+            app.wait_for("id:team-issue-detail")
+                .expect("read-only local issue detail is mounted");
+            assert!(
+                app.screen()
+                    .matches("label:In-progress team tickets")
+                    .unwrap()
+            );
+
+            let initial_ticket_order = app
+                .screen()
+                .texts()
+                .into_iter()
+                .filter(|text| matches!(*text, "DESK-171" | "DESK-184"))
+                .take(2)
+                .collect::<Vec<_>>();
+            assert_eq!(initial_ticket_order, ["DESK-171", "DESK-184"]);
+            assert!(
+                app.screen()
+                    .matches("id:team-issue-detail >> text:Read-only Jira desktop MVP")
+                    .unwrap()
+            );
+
+            app.press("id:team-ticket-table >> id:sort:age")
+                .expect("the default age sort can switch to ascending");
+            let ascending_ticket_order = app
+                .screen()
+                .texts()
+                .into_iter()
+                .filter(|text| matches!(*text, "DESK-171" | "DESK-184"))
+                .take(2)
+                .collect::<Vec<_>>();
+            assert_eq!(ascending_ticket_order, ["DESK-184", "DESK-171"]);
+            assert!(
+                app.screen()
+                    .matches("id:team-issue-detail >> text:Read-only Jira desktop MVP")
+                    .unwrap()
+            );
+
+            app.press("id:team-open-in-issues")
+                .expect("explicit Issues action is reachable");
+
+            let nodes = app.screen().layout_nodes();
+            let table = nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("team-ticket-table"))
+                .expect("table geometry is recorded");
+            let detail = nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("team-issue-detail"))
+                .expect("detail geometry is recorded");
+            assert!(table.bounds.size.width.0 >= 280.0);
+            assert!(detail.bounds.size.width.0 >= 320.0);
+            assert!(!table.hidden && !detail.hidden);
+        }
+
+        #[test]
+        fn team_worst_case_detail_keeps_long_summary_and_open_action_in_narrow_split() {
+            let mut config = EngineConfig::new(Root::of::<TeamWorstFixtureRoot>());
+            config.viewport = Size::new(px(900.0), px(820.0));
+            config.environment.window = config.viewport;
+            let mut app = Headless::start(config).expect("worst-case Team fixture starts locally");
+            app.wait_for("id:team-ticket-table")
+                .expect("Team table is mounted");
+            app.wait_for("id:team-issue-detail")
+                .expect("worst-case issue detail is mounted");
+
+            assert!(app.screen().matches("text:Aleksandra Wiśniewska-Kowalczyk — review the cross-platform synchronization behavior for https://docs.example.com/projects/enterprise-integration/release-candidates/2026/q4/acceptance-matrix-with-required-verification-steps").unwrap());
+            assert!(app.screen().matches("text:Lowest").unwrap());
+            let nodes = app.screen().layout_nodes();
+            let detail = nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("team-issue-detail"))
+                .expect("detail pane geometry is recorded");
+            let open_action = nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("team-open-in-issues"))
+                .expect("Open in Issues action geometry is recorded");
+            assert!(detail.bounds.size.width.0 >= 320.0);
+            assert!(!detail.hidden && !open_action.hidden);
+            assert!(open_action.bounds.size.width.0 > 0.0);
+            assert!(
+                open_action.bounds.origin.x.0 + open_action.bounds.size.width.0 <= 900.0,
+                "Open in Issues remains inside the narrow window"
+            );
+        }
+
+        #[test]
+        fn team_detail_shows_fallback_for_issue_without_priority() {
+            let mut config = EngineConfig::new(Root::of::<TeamWorstMissingPriorityFixtureRoot>());
+            config.viewport = Size::new(px(900.0), px(820.0));
+            config.environment.window = config.viewport;
+            let mut app =
+                Headless::start(config).expect("missing-priority Team fixture starts locally");
+            app.wait_for("id:team-ticket-table")
+                .expect("Team table is mounted");
+            app.wait_for("id:team-issue-detail")
+                .expect("selected issue detail is mounted");
+
+            assert!(
+                app.screen()
+                    .matches("text:Jo · optional fields are unavailable")
+                    .unwrap()
+            );
+            assert!(app.screen().matches("text:No priority").unwrap());
+        }
+
+        #[test]
+        fn settings_exposes_name_search_and_removable_team_preferences() {
+            let mut config = EngineConfig::new(Root::of::<SettingsFixtureRoot>());
+            config.environment.os = nsh_core::platform::Os::MacOs;
+            config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+            let mut app = Headless::start(config).expect("fixture settings screen starts locally");
+            app.wait_for("id:settings-screen")
+                .expect("settings screen is visible");
+            assert!(
+                app.screen()
+                    .matches("role:tablist[Settings categories]")
+                    .unwrap()
+            );
+            assert!(app.screen().matches("role:tab[Appearance]").unwrap());
+            assert_eq!(
+                app.screen().selected("id:settings-category-appearance"),
+                Ok(true)
+            );
+            app.press_key("tab").expect("Tab enters the category list");
+            app.press_key("right")
+                .expect("Right selects the next category");
+            assert_eq!(
+                app.screen().selected("id:settings-category-scope"),
+                Ok(true)
+            );
+
+            app.press("id:settings-category-appearance")
+                .expect("appearance category can be opened");
+            app.wait_for("id:appearance-system")
+                .expect("appearance choices are visible");
+            assert_eq!(app.screen().selected("id:appearance-system"), Ok(true));
+            assert!(app.screen().matches("text:✓ System").unwrap());
+            app.press("id:appearance-light")
+                .expect("appearance choice is operable");
+            assert_eq!(app.screen().selected("id:appearance-light"), Ok(true));
+            assert!(app.screen().matches("text:✓ Light").unwrap());
+
+            app.press("id:settings-category-team")
+                .expect("team preference tab is accessible");
+            app.wait_for("id:settings-team-editor")
+                .expect("team preferences are available in Settings");
+            assert!(
+                app.screen()
+                    .matches("label:Search Jira users by name or email")
+                    .unwrap()
+            );
+            assert!(app.screen().matches("id:settings-team-save").unwrap());
+        }
+
+        #[test]
+        fn settings_worst_case_names_keep_remove_actions_visible_in_narrow_pane() {
+            let mut config = EngineConfig::new(Root::of::<SettingsWorstFixtureRoot>());
+            config.viewport = Size::new(px(520.0), px(820.0));
+            config.environment.window = config.viewport;
+            config.environment.os = nsh_core::platform::Os::MacOs;
+            config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+            let mut app =
+                Headless::start(config).expect("worst-case settings fixture starts locally");
+            app.wait_for("id:settings-screen")
+                .expect("settings screen is visible");
+            app.press("id:settings-category-team")
+                .expect("team preferences are available");
+            app.wait_for("id:settings-team-members")
+                .expect("worst-case configured members are rendered");
+
+            assert!(
+                app.screen()
+                    .matches("text:Aleksandra Wiśniewska-Kowalczyk")
+                    .unwrap()
+            );
+            assert!(
+                app.screen()
+                    .matches("text:Christopher Alexander Montgomery III")
+                    .unwrap()
+            );
+            let nodes = app.screen().layout_nodes();
+            let rows = nodes
+                .iter()
+                .filter(|node| node.test_id.as_deref() == Some("settings-team-member"))
+                .collect::<Vec<_>>();
+            let removes = nodes
+                .iter()
+                .filter(|node| node.test_id.as_deref() == Some("settings-team-remove"))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                rows.len(),
+                5,
+                "all configured fixture members remain visible"
+            );
+            assert_eq!(
+                removes.len(),
+                rows.len(),
+                "each member keeps its Remove action"
+            );
+            assert!(
+                rows.iter()
+                    .all(|row| !row.hidden && row.bounds.size.width.0 > 0.0)
+            );
+            assert!(removes.iter().all(|remove| {
+                !remove.hidden
+                    && remove.bounds.size.width.0 > 0.0
+                    && remove.bounds.origin.x.0 + remove.bounds.size.width.0 <= 520.0
+            }));
+        }
+    }
+}

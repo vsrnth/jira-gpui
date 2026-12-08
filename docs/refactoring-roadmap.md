@@ -1,6 +1,9 @@
-# Refactoring roadmap
+# Refactoring roadmap (historical GPUI entries)
 
-This living roadmap tracks behavior-preserving, independently reviewable refactors—not feature work. Baseline: `6964594`.
+This historical roadmap records behavior-preserving refactors from the GPUI
+runtime, including completed entries that reference its removed source files.
+It is retained as project history and is not the active Native Shell roadmap.
+Baseline: `6964594`.
 
 ## Status legend
 

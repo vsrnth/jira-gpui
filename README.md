@@ -5,7 +5,7 @@ user's assigned or watched issues visible. It keeps a local cache, detects chang
 shows a local update feed without turning Jira into a second system of record.
 
 Supported desktop targets are Linux x86_64 on native Wayland, distributed as an
-AppImage, and native macOS on arm64 or x86_64, packaged as a DMG. X11 and
+AppImage, and macOS 14 or later on arm64 or x86_64, packaged as a DMG. X11 and
 Windows are unsupported.
 
 ## What it does
@@ -65,16 +65,14 @@ once to bounded authenticated original content. Non-404 status, authentication,
 transport, malformed-MIME, empty, oversize, and other thumbnail errors do not.
 Cached attachment metadata must remain an allowlisted image MIME; authenticated
 thumbnail responses may use `application/octet-stream` or Jira's `image/jpg`,
-but the payload must carry a strict image signature before GPUI chooses the decoder. Origin,
+but the payload must carry a strict image signature before the renderer chooses the decoder. Origin,
 redirect, and size protections remain enforced. An explicit attachment download
 is limited to 64 MiB, reads only from the configured authenticated Jira origin,
 writes in the background only after the user selects a destination, and never
 starts automatically or retries itself.
 
-The GPUI asset bundle is registered at application startup so title-bar and
-semantic icons render without a hover-only discovery dependency. On Linux,
-window minimize, maximize, and close controls are client-side Wayland controls;
-hover may provide emphasis, but idle controls remain discoverable. Image
+The Native Shell application supplies its platform identity at startup. On
+Linux, the shipped GTK 4 backend targets Wayland; X11 remains unsupported. Image
 diagnostics use only safe structured enums and integers, rotate within 256 KiB
 plus one backup, and exclude credentials, URLs, Jira identifiers, user content,
 payloads, and raw errors.
@@ -93,15 +91,15 @@ its in-app feed and feedback remain available.
   [`packaging/appimage/README.md`](packaging/appimage/README.md), or native
   macOS arm64/x86_64 with the tools listed in
   [`packaging/macos/README.md`](packaging/macos/README.md).
-- Rust 1.95 or newer, installed through [rustup](https://rustup.rs/). GPUI is
-  native on both supported targets.
+- Rust 1.98.0, installed through [rustup](https://rustup.rs/) as pinned in
+  `rust-toolchain.toml`.
 - A Jira Cloud site and a scoped Atlassian API token for local development. Tokens
   are secrets: do not commit, log, or paste them into issue reports.
 
 ## Quick start
 
 ```bash
-cargo run -p jira-gpui
+cargo run -p jira-nsh
 ```
 
 On first launch, enter the Jira URL and Atlassian email, then create an **API
@@ -126,10 +124,11 @@ security](docs/operations.md) for credential handling and local data.
 cargo fmt --all -- --check
 cargo test --workspace --all-targets --locked
 cargo clippy --workspace --lib --bins --locked -- -D warnings
-cargo run -p jira-gpui
+cargo run -p jira-nsh
 ```
 
-For development-only GPUI-native fixture screenshots, see [the UI automation capture lab](docs/ui-automation.md).
+For local, fixture-based Native Shell UI validation, see
+[UI automation guide](docs/ui-automation.md).
 
 For the Linux AppImage and macOS DMG workflows and current validation
 boundaries, see [release and validation](docs/release.md),
@@ -137,7 +136,3 @@ boundaries, see [release and validation](docs/release.md),
 [macOS packaging](packaging/macos/README.md). For system boundaries and data
 flow, see [architecture](docs/architecture.md). The current roadmap is in
 [the implementation plan](docs/implementation-plan.md).
-
-Run the validation commands in [release and validation](docs/release.md)
-against the current tree; test totals and smoke-artifact versions are expected
-to change as the project evolves.

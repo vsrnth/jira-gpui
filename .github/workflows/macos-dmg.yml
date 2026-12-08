@@ -26,12 +26,26 @@ jobs:
           ref: ${{ github.ref }}
           persist-credentials: false
 
-      - name: Install Rust 1.95.0
+      - name: Resolve checked-out Rust toolchain
+        id: rust-toolchain
         shell: bash
         run: |
           set -euo pipefail
-          rustup toolchain install 1.95.0 --profile minimal
-          rustup default 1.95.0
+          rust_version=$(sed -nE 's/^channel = "([^"]+)"/\1/p' rust-toolchain.toml | head -n 1)
+          if [[ ! "$rust_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Unsupported pinned Rust toolchain: $rust_version" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$rust_version" >> "$GITHUB_OUTPUT"
+
+      - name: Install checked-out Rust toolchain
+        shell: bash
+        env:
+          RUST_VERSION: ${{ steps.rust-toolchain.outputs.version }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
           rustc --version
           cargo --version
 
@@ -44,6 +58,12 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+
+          if [ -f apps/nsh/Cargo.toml ]; then
+            package=jira-nsh
+          else
+            package=jira-gpui
+          fi
 
           source_sha=$(git rev-parse --verify HEAD)
           if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -64,9 +84,10 @@ jobs:
               ;;
             refs/heads/main)
               metadata_json=$(cargo metadata --no-deps --format-version 1)
-              package_version=$(
-                python3 -c '
+          package_version=$(
+                APP_PACKAGE="$package" python3 -c '
           import json
+          import os
           import sys
 
           try:
@@ -79,24 +100,24 @@ jobs:
               [
                   package
                   for package in packages
-                  if isinstance(package, dict) and package.get("name") == "jira-gpui"
+                  if isinstance(package, dict) and package.get("name") == os.environ["APP_PACKAGE"]
               ]
               if isinstance(packages, list)
               else []
           )
           if len(matches) != 1:
               raise SystemExit(
-                  f"Expected exactly one jira-gpui package, found {len(matches)}"
+                  f"Expected exactly one selected app package, found {len(matches)}"
               )
 
           package_version = matches[0].get("version")
           if not isinstance(package_version, str) or not package_version:
-              raise SystemExit("jira-gpui package has no valid version")
+              raise SystemExit("selected app package has no valid version")
           print(package_version)
                 ' <<<"$metadata_json"
               )
               if [[ ! "$package_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]; then
-                echo "Unsupported jira-gpui Cargo package version: $package_version" >&2
+                echo "Unsupported application Cargo package version: $package_version" >&2
                 exit 1
               fi
               version="${package_version}-${source_short}"
@@ -132,6 +153,7 @@ jobs:
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
           printf 'bundle_version=%s\n' "$bundle_version" >> "$GITHUB_OUTPUT"
           printf 'native_arch=%s\n' "$native_arch" >> "$GITHUB_OUTPUT"
+          printf 'package=%s\n' "$package" >> "$GITHUB_OUTPUT"
 
       - name: Cache Cargo registry and git dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -139,23 +161,32 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-v2-${{ runner.os }}-${{ runner.arch }}-rust-1.95.0-${{ hashFiles('Cargo.lock') }}
+          key: cargo-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-v2-${{ runner.os }}-${{ runner.arch }}-rust-1.95.0-
+            cargo-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-
 
       - name: Cache Cargo build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
-          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-1.95.0-release-profile-${{ hashFiles('Cargo.lock') }}-${{ steps.resolve-version.outputs.source_sha }}
+          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-profile-${{ hashFiles('Cargo.lock') }}-${{ steps.resolve-version.outputs.source_sha }}
           restore-keys: |
-            cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-1.95.0-release-profile-${{ hashFiles('Cargo.lock') }}-
+            cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-profile-${{ hashFiles('Cargo.lock') }}-
 
-      - name: Test jira-gpui library (release)
-        run: cargo test --release --locked -p jira-gpui --lib
+      - name: Test application package (release)
+        shell: bash
+        env:
+          APP_PACKAGE: ${{ steps.resolve-version.outputs.package }}
+        run: |
+          set -euo pipefail
+          if [ "$APP_PACKAGE" = jira-nsh ]; then
+            cargo test --release --locked -p "$APP_PACKAGE"
+          else
+            cargo test --release --locked -p "$APP_PACKAGE" --lib
+          fi
 
       - name: Build release binary
-        run: cargo build --release --locked -p jira-gpui
+        run: cargo build --release --locked -p "${{ steps.resolve-version.outputs.package }}"
 
       - name: Build native DMG
         shell: bash
