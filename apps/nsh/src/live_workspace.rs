@@ -23,8 +23,8 @@ use jira_application::{
 };
 use jira_desktop_notifications::FreedesktopNotificationPort;
 use jira_domain::{
-    AccountId, EventId, Issue, IssueDetail, IssueKey, JiraSiteId, Timestamp, UpdateEvent, User,
-    UserSetId,
+    AccountId, EventId, Issue, IssueDetail, IssueId, IssueKey, JiraSiteId, Timestamp, UpdateEvent,
+    User, UserSetId,
 };
 use jira_storage::SqliteStore;
 
@@ -477,6 +477,32 @@ impl LiveWorkspace {
         self.detail_cache.get(locator, Instant::now())
     }
 
+    /// True while a confirmed issue write still needs an authoritative read.
+    pub fn issue_write_requires_refresh(&self, issue_id: &IssueId) -> bool {
+        self.detail_cache.issue_write_requires_refresh(issue_id)
+    }
+
+    fn begin_issue_write(&self, issue_id: &IssueId) -> Result<(), ApplicationError> {
+        if self.detail_cache.begin_write(issue_id) {
+            Ok(())
+        } else {
+            Err(ApplicationError::new(
+                jira_application::ErrorKind::UnknownOutcome,
+                "refresh the issue before another change",
+            ))
+        }
+    }
+
+    fn finish_issue_write(&self, issue_id: &IssueId, result: &Result<(), ApplicationError>) {
+        self.detail_cache.finish_write(
+            issue_id,
+            result.is_ok()
+                || result.as_ref().is_err_and(|error| {
+                    error.kind() == jira_application::ErrorKind::UnknownOutcome
+                }),
+        );
+    }
+
     /// Persist the exact successfully fetched issue snapshot for the local detail cache.
     pub async fn cache_detail_issue(&self, issue: &Issue) -> Result<bool, ApplicationError> {
         self.catalog.cache_detail_issue(issue).await
@@ -578,7 +604,15 @@ impl LiveWorkspace {
         assignee: Option<AccountId>,
         cancellation: &CancellationToken,
     ) -> Result<(), ApplicationError> {
-        self.issue_editor
+        let write_id = match &locator {
+            IssueLocator::Id(id) => Some(id.clone()),
+            IssueLocator::Key(_) => None,
+        };
+        if let Some(id) = &write_id {
+            self.begin_issue_write(id)?;
+        }
+        let result = self
+            .issue_editor
             .assign(
                 AssignIssueRequest {
                     site_id: self.site_id.clone(),
@@ -587,7 +621,11 @@ impl LiveWorkspace {
                 },
                 cancellation,
             )
-            .await
+            .await;
+        if let Some(id) = &write_id {
+            self.finish_issue_write(id, &result);
+        }
+        result
     }
 
     /// Dispatch one workflow transition after the presentation layer has
@@ -599,7 +637,15 @@ impl LiveWorkspace {
         transition_id: String,
         cancellation: &CancellationToken,
     ) -> Result<(), ApplicationError> {
-        self.issue_editor
+        let write_id = match &locator {
+            IssueLocator::Id(id) => Some(id.clone()),
+            IssueLocator::Key(_) => None,
+        };
+        if let Some(id) = &write_id {
+            self.begin_issue_write(id)?;
+        }
+        let result = self
+            .issue_editor
             .transition(
                 TransitionIssueRequest {
                     site_id: self.site_id.clone(),
@@ -608,7 +654,11 @@ impl LiveWorkspace {
                 },
                 cancellation,
             )
-            .await
+            .await;
+        if let Some(id) = &write_id {
+            self.finish_issue_write(id, &result);
+        }
+        result
     }
 
     /// Read whether the authenticated account watches an issue.

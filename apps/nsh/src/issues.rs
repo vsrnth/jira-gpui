@@ -19,7 +19,10 @@ use crate::{
 };
 
 use self::filter::{StatusFilter, filter_issues, normalized_issue_key};
-use self::writes::{AssigneeState, TransitionState, WatchState, consume_watch};
+use self::writes::{
+    AssigneeState, TransitionState, WatchState, consume_watch, finish_assignee_recovery,
+    finish_transition_recovery,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct DetailState {
@@ -85,6 +88,130 @@ fn comment_completion_is_current(
     current_generation == write_generation
         && current_session_generation == write_session_generation
         && selected_issue == Some(write_issue)
+}
+
+fn exact_lookup_selected_issue(state: &DetailState) -> Option<IssueId> {
+    state
+        .detail
+        .as_ref()
+        .map(|detail| detail.core.issue.id.clone())
+}
+
+fn issue_recovery_is_current(
+    current_generation: u64,
+    recovery_generation: u64,
+    current_issue: Option<&IssueId>,
+    recovery_issue: &IssueId,
+) -> bool {
+    current_generation == recovery_generation && current_issue == Some(recovery_issue)
+}
+
+async fn fetch_issue_for_recovery(
+    workspace: Arc<LiveWorkspace>,
+    issue_id: IssueId,
+    generation: u64,
+    detail: Signal<DetailState>,
+    request_generation: Signal<u64>,
+    owner: Owner,
+) -> Option<Result<IssueDetail, jira_application::ApplicationError>> {
+    let result = workspace
+        .fetch_issue_detail(
+            IssueLocator::Id(issue_id.clone()),
+            &CancellationToken::new(),
+        )
+        .await;
+    if !owner.is_live() {
+        return None;
+    }
+    issue_recovery_is_current(
+        request_generation.get(),
+        generation,
+        detail.get().issue_id.as_ref(),
+        &issue_id,
+    )
+    .then_some(result)
+}
+
+#[derive(Clone, Copy)]
+struct IssueRecoveryContext {
+    detail: Signal<DetailState>,
+    workspace: Signal<Option<Arc<LiveWorkspace>>>,
+    owner: Owner,
+    request_generation: Signal<u64>,
+}
+
+fn apply_issue_recovery_result(
+    detail: Signal<DetailState>,
+    issue_id: &IssueId,
+    result: Result<IssueDetail, jira_application::ApplicationError>,
+) -> bool {
+    match result {
+        Ok(value) => {
+            detail.set(DetailState {
+                issue_id: Some(issue_id.clone()),
+                detail: Some(value),
+                complete: true,
+                loading: false,
+                error: None,
+            });
+            true
+        }
+        Err(error) => {
+            if matches!(
+                error.kind(),
+                jira_application::ErrorKind::Authentication
+                    | jira_application::ErrorKind::Authorization
+                    | jira_application::ErrorKind::NotFound
+            ) {
+                detail.set(failed_detail_read_state(
+                    detail.get(),
+                    issue_id.clone(),
+                    true,
+                ));
+            }
+            false
+        }
+    }
+}
+
+fn issue_refresh_button(
+    context: IssueRecoveryContext,
+    issue_id: IssueId,
+    accessibility_label: &'static str,
+    on_start: impl Fn() + Clone + 'static,
+    on_finish: impl Fn(bool) + Clone + 'static,
+) -> impl IntoElement {
+    button()
+        .accessibility_label(accessibility_label)
+        .on_press(move || {
+            let Some(workspace) = context.workspace.get() else {
+                return;
+            };
+            let generation = context.request_generation.get();
+            on_start();
+            let request_id = issue_id.clone();
+            let finish = on_finish.clone();
+            context.owner.run(|| {
+                spawn(async move {
+                    let Some(result) = fetch_issue_for_recovery(
+                        workspace.clone(),
+                        request_id.clone(),
+                        generation,
+                        context.detail,
+                        context.request_generation,
+                        context.owner,
+                    )
+                    .await
+                    else {
+                        return;
+                    };
+                    let refreshed =
+                        apply_issue_recovery_result(context.detail, &request_id, result);
+                    finish(refreshed && !workspace.issue_write_requires_refresh(&request_id));
+                })
+            });
+        })
+        .child(text("Refresh issue"))
 }
 
 /// The issue list and selected issue detail surface.
@@ -669,6 +796,9 @@ fn exact_lookup_button(
                             error: Some("Jira could not find that issue.".to_owned()),
                         },
                     };
+                    if let Some(issue_id) = exact_lookup_selected_issue(&state) {
+                        selected.set(Some(issue_id));
+                    }
                     detail.set(state.clone());
                     if let Some(issue_detail) = state.detail {
                         load_rich_images(
@@ -1813,6 +1943,55 @@ fn detail_panel(
                 return text("Loading Jira issue details…").into_element();
             }
             if let Some(error) = state.error {
+                if let Some(issue_id) = state.issue_id
+                    && workspace
+                        .get()
+                        .is_some_and(|workspace| workspace.issue_write_requires_refresh(&issue_id))
+                {
+                    let start_transition = transitions;
+                    let start_assignee = assignee;
+                    let finish_transition = transitions;
+                    let finish_assignee = assignee;
+                    let start_id = issue_id.clone();
+                    let finish_id = issue_id.clone();
+                    return view()
+                        .flex_col()
+                        .gap_2()
+                        .child(text(error))
+                        .child(issue_refresh_button(
+                            IssueRecoveryContext {
+                                detail,
+                                workspace,
+                                owner,
+                                request_generation,
+                            },
+                            issue_id,
+                            "Refresh issue before another status or assignee change",
+                            move || {
+                                start_transition.set(TransitionState::Loading {
+                                    issue_id: start_id.clone(),
+                                });
+                                start_assignee.set(AssigneeState::Loading {
+                                    issue_id: start_id.clone(),
+                                });
+                            },
+                            move |recovered| {
+                                let mut transition = finish_transition.get();
+                                if finish_transition_recovery(
+                                    &mut transition,
+                                    &finish_id,
+                                    recovered,
+                                ) {
+                                    finish_transition.set(transition);
+                                }
+                                let mut assignee = finish_assignee.get();
+                                if finish_assignee_recovery(&mut assignee, &finish_id, recovered) {
+                                    finish_assignee.set(assignee);
+                                }
+                            },
+                        ))
+                        .into_element();
+                }
                 return text(error).into_element();
             }
             return text("Select an issue or find an exact Jira key.").into_element();
@@ -2329,11 +2508,11 @@ mod comment_recovery_tests {
 
     #[test]
     fn comment_completion_rejects_stale_generation_even_after_same_issue_reselection() {
-        let issue_id = crate::sample_data::sample_issues()
+        let issue = crate::sample_data::sample_issues()
             .into_iter()
             .next()
-            .expect("fixture issue")
-            .id;
+            .expect("fixture issue");
+        let issue_id = issue.id.clone();
         assert!(!comment_completion_is_current(
             8,
             7,
@@ -2350,12 +2529,65 @@ mod comment_recovery_tests {
             Some(&issue_id),
             &issue_id
         ));
+        let lookup_state = DetailState {
+            issue_id: Some(issue_id.clone()),
+            detail: Some(IssueDetail::new(
+                jira_domain::IssueDetailCore::new(issue, Vec::new()),
+                Vec::new(),
+            )),
+            complete: true,
+            loading: false,
+            error: None,
+        };
+        let selected_after_exact_lookup = exact_lookup_selected_issue(&lookup_state);
+        assert_eq!(selected_after_exact_lookup, Some(issue_id.clone()));
+        assert!(comment_completion_is_current(
+            8,
+            8,
+            3,
+            3,
+            selected_after_exact_lookup.as_ref(),
+            &issue_id
+        ));
         assert!(!comment_completion_is_current(
             8,
             8,
             4,
             3,
             Some(&issue_id),
+            &issue_id
+        ));
+    }
+
+    #[test]
+    fn issue_recovery_accepts_only_live_matching_issue_generation() {
+        let issue_id = crate::sample_data::sample_issues()
+            .into_iter()
+            .next()
+            .expect("fixture issue")
+            .id;
+        let other_id = crate::sample_data::sample_issues()
+            .into_iter()
+            .nth(1)
+            .expect("second fixture issue")
+            .id;
+
+        assert!(issue_recovery_is_current(
+            12,
+            12,
+            Some(&issue_id),
+            &issue_id
+        ));
+        assert!(!issue_recovery_is_current(
+            13,
+            12,
+            Some(&issue_id),
+            &issue_id
+        ));
+        assert!(!issue_recovery_is_current(
+            12,
+            12,
+            Some(&other_id),
             &issue_id
         ));
     }
@@ -3287,7 +3519,8 @@ fn watch_control(
                                         &CancellationToken::new(),
                                     )
                                     .await;
-                                if detail.get().issue_id != Some(request_id.clone())
+                                if !owner.is_live()
+                                    || detail.get().issue_id != Some(request_id.clone())
                                     || request_generation.get() != generation
                                 {
                                     return;
@@ -3316,17 +3549,57 @@ fn watch_control(
             WatchState::Error {
                 issue_id: error_id,
                 message,
-                ..
-            } if error_id == issue_id => view()
-                .flex_col()
-                .gap_1()
-                .child(text(message))
-                .child(
-                    button()
-                        .on_press(move || watch.set(WatchState::Idle))
-                        .child(text("Reload watch status")),
-                )
-                .into_element(),
+                unknown,
+            } if error_id == issue_id => {
+                let reload = button()
+                    .accessibility_label("Reload watch status")
+                    .on_press(move || {
+                        let Some(workspace) = workspace.get() else {
+                            return;
+                        };
+                        watch.set(WatchState::Loading {
+                            issue_id: issue_id.clone(),
+                        });
+                        let request_id = issue_id.clone();
+                        let request_key = issue_key.clone();
+                        let generation = request_generation.get();
+                        owner.run(|| {
+                            spawn(async move {
+                                let result = workspace
+                                    .watch_state(
+                                        IssueLocator::Id(request_id.clone()),
+                                        &CancellationToken::new(),
+                                    )
+                                    .await;
+                                if !owner.is_live()
+                                    || detail.get().issue_id != Some(request_id.clone())
+                                    || request_generation.get() != generation
+                                {
+                                    return;
+                                }
+                                watch.set(match result {
+                                    Ok(watching) => WatchState::Ready {
+                                        issue_id: request_id,
+                                        issue_key: request_key,
+                                        watching,
+                                    },
+                                    Err(_) => WatchState::Error {
+                                        issue_id: request_id,
+                                        message: "Could not reload watcher status.".to_owned(),
+                                        unknown,
+                                    },
+                                });
+                            })
+                        });
+                    })
+                    .child(text("Reload watch status"));
+                view()
+                    .flex_col()
+                    .gap_1()
+                    .child(text(message))
+                    .child(reload)
+                    .into_element()
+            }
             WatchState::Ready {
                 issue_id: ready_id,
                 issue_key: ready_key,
@@ -3426,12 +3699,35 @@ fn transition_control(
     request_generation: Signal<u64>,
 ) -> impl IntoElement {
     dynamic(move || {
-        let Some(issue) = detail.get().detail.map(|detail| detail.core.issue) else {
+        let current_detail = detail.get();
+        let Some(issue) = current_detail.detail.map(|detail| detail.core.issue) else {
             return view().into_element();
         };
+        let locked = workspace
+            .get()
+            .is_some_and(|workspace| workspace.issue_write_requires_refresh(&issue.id));
+        if !current_detail.complete && !locked {
+            return text("Refresh issue details before changing status.").into_element();
+        }
         let issue_id = issue.id.clone();
         let issue_key = issue.key.to_string();
-        match state.get() {
+        let state_now = state.get();
+        let state_now = if locked
+            && matches!(
+                &state_now,
+                TransitionState::Idle
+                    | TransitionState::Ready { .. }
+                    | TransitionState::Confirming { .. }
+            ) {
+            TransitionState::Error {
+                issue_id: issue_id.clone(),
+                message: "Refresh the issue before another status change.".to_owned(),
+                unknown: true,
+            }
+        } else {
+            state_now
+        };
+        match state_now {
             TransitionState::Idle => {
                 let label = "Change status";
                 button()
@@ -3494,17 +3790,49 @@ fn transition_control(
             TransitionState::Error {
                 issue_id: error_id,
                 message,
-                ..
-            } if error_id == issue_id => view()
-                .flex_col()
-                .gap_1()
-                .child(text(message))
-                .child(
+                unknown,
+            } if error_id == issue_id => {
+                let action = if unknown {
+                    let start_state = state;
+                    let finish_state = state;
+                    let start_id = issue_id.clone();
+                    let finish_id = issue_id.clone();
+                    issue_refresh_button(
+                        IssueRecoveryContext {
+                            detail,
+                            workspace,
+                            owner,
+                            request_generation,
+                        },
+                        issue_id.clone(),
+                        "Refresh issue before another status change",
+                        move || {
+                            start_state.set(TransitionState::Loading {
+                                issue_id: start_id.clone(),
+                            })
+                        },
+                        move |recovered| {
+                            let mut current = finish_state.get();
+                            if finish_transition_recovery(&mut current, &finish_id, recovered) {
+                                finish_state.set(current);
+                            }
+                        },
+                    )
+                    .into_element()
+                } else {
                     button()
+                        .accessibility_label("Dismiss status error")
                         .on_press(move || state.set(TransitionState::Idle))
-                        .child(text("Reload status options")),
-                )
-                .into_element(),
+                        .child(text("Dismiss"))
+                        .into_element()
+                };
+                view()
+                    .flex_col()
+                    .gap_1()
+                    .child(text(message))
+                    .child(action)
+                    .into_element()
+            }
             TransitionState::Ready {
                 issue_id: ready_id,
                 items,
@@ -3566,11 +3894,14 @@ fn transition_control(
                                         }
                                         state.set(TransitionState::Idle);
                                     }
-                                    Err(error) => state.set(TransitionState::Error {
-                                        issue_id: write_id,
-                                        message: if error.kind() == jira_application::ErrorKind::UnknownOutcome { format!("Jira's transition to {transition_name} may have completed. Reload the issue before another change.") } else { "Jira could not change the issue status.".to_owned() },
-                                        unknown: error.kind() == jira_application::ErrorKind::UnknownOutcome,
-                                    }),
+                                    Err(error) => {
+                                        let unknown = error.kind() == jira_application::ErrorKind::UnknownOutcome;
+                                        state.set(TransitionState::Error {
+                                            issue_id: write_id,
+                                            message: if unknown { format!("Jira's transition to {transition_name} may have completed. Refresh the issue before another change.") } else { "Jira could not change the issue status.".to_owned() },
+                                            unknown,
+                                        });
+                                    }
                                 }
                             }
                         }));
@@ -3596,12 +3927,35 @@ fn assignee_control(
     request_generation: Signal<u64>,
 ) -> impl IntoElement {
     dynamic(move || {
-        let Some(issue) = detail.get().detail.map(|detail| detail.core.issue) else {
+        let current_detail = detail.get();
+        let Some(issue) = current_detail.detail.map(|detail| detail.core.issue) else {
             return view().into_element();
         };
+        let locked = workspace
+            .get()
+            .is_some_and(|workspace| workspace.issue_write_requires_refresh(&issue.id));
+        if !current_detail.complete && !locked {
+            return text("Refresh issue details before changing the assignee.").into_element();
+        }
         let issue_id = issue.id.clone();
         let issue_key = issue.key.to_string();
-        match state.get() {
+        let state_now = state.get();
+        let state_now = if locked
+            && matches!(
+                &state_now,
+                AssigneeState::Idle
+                    | AssigneeState::Choosing { .. }
+                    | AssigneeState::Confirming { .. }
+            ) {
+            AssigneeState::Error {
+                issue_id: issue_id.clone(),
+                message: "Refresh the issue before another assignee change.".to_owned(),
+                unknown: true,
+            }
+        } else {
+            state_now
+        };
+        match state_now {
             AssigneeState::Idle => {
                 let label = "Change assignee";
                 button()
@@ -3668,17 +4022,49 @@ fn assignee_control(
             AssigneeState::Error {
                 issue_id: error_id,
                 message,
-                ..
-            } if error_id == issue_id => view()
-                .flex_col()
-                .gap_1()
-                .child(text(message))
-                .child(
+                unknown,
+            } if error_id == issue_id => {
+                let action = if unknown {
+                    let start_state = state;
+                    let finish_state = state;
+                    let start_id = issue_id.clone();
+                    let finish_id = issue_id.clone();
+                    issue_refresh_button(
+                        IssueRecoveryContext {
+                            detail,
+                            workspace,
+                            owner,
+                            request_generation,
+                        },
+                        issue_id.clone(),
+                        "Refresh issue before another assignee change",
+                        move || {
+                            start_state.set(AssigneeState::Loading {
+                                issue_id: start_id.clone(),
+                            })
+                        },
+                        move |recovered| {
+                            let mut current = finish_state.get();
+                            if finish_assignee_recovery(&mut current, &finish_id, recovered) {
+                                finish_state.set(current);
+                            }
+                        },
+                    )
+                    .into_element()
+                } else {
                     button()
+                        .accessibility_label("Dismiss assignee error")
                         .on_press(move || state.set(AssigneeState::Idle))
-                        .child(text("Reload assignees")),
-                )
-                .into_element(),
+                        .child(text("Dismiss"))
+                        .into_element()
+                };
+                view()
+                    .flex_col()
+                    .gap_1()
+                    .child(text(message))
+                    .child(action)
+                    .into_element()
+            }
             AssigneeState::Choosing {
                 issue_id: choosing_id,
                 issue_key: choosing_key,
@@ -3766,11 +4152,14 @@ fn assignee_control(
                                     }
                                     state.set(AssigneeState::Idle);
                                 }
-                                Err(error) => state.set(AssigneeState::Error {
-                                    issue_id: write_id,
-                                    message: if error.kind() == jira_application::ErrorKind::UnknownOutcome { format!("Jira's assignment to {display_name} may have completed. Reload the issue before another change.") } else { "Jira could not change the assignee.".to_owned() },
-                                    unknown: error.kind() == jira_application::ErrorKind::UnknownOutcome,
-                                }),
+                                Err(error) => {
+                                    let unknown = error.kind() == jira_application::ErrorKind::UnknownOutcome;
+                                    state.set(AssigneeState::Error {
+                                        issue_id: write_id,
+                                        message: if unknown { format!("Jira's assignment to {display_name} may have completed. Refresh the issue before another change.") } else { "Jira could not change the assignee.".to_owned() },
+                                        unknown,
+                                    });
+                                }
                             }
                         }
                     }));
