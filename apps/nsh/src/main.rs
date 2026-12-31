@@ -1,50 +1,6 @@
-#[cfg(target_os = "linux")]
-mod desktop_integration;
-
-#[cfg(target_os = "macos")]
-fn main() -> std::process::ExitCode {
-    use nsh_core::element::Root;
-    use nsh_platform_macos::{AppOptions, AppSource};
-    let options = AppOptions {
-        app_id: "dev.jiradesk.JiraDesk".to_owned(),
-        title: "Jira Desk".to_owned(),
-        size: initial_window_size(),
-        ..AppOptions::default()
-    };
-    nsh_platform_macos::run_app(AppSource::Rust(Root::of::<jira_nsh::App>()), options)
-}
-
-#[cfg(target_os = "linux")]
-fn main() -> std::process::ExitCode {
-    use nsh_core::element::Root;
-    use nsh_platform_linux::{AppOptions, AppSource};
-    nsh_platform_linux::gtk4::gdk::set_allowed_backends("wayland");
-    if desktop_integration::register_from_environment().is_err() {
-        eprintln!("Jira Desk: desktop integration unavailable");
-    }
-    let options = AppOptions {
-        app_id: "dev.jiradesk.JiraDesk".to_owned(),
-        title: "Jira Desk".to_owned(),
-        size: initial_window_size(),
-        ..AppOptions::default()
-    };
-    nsh_platform_linux::run_app(AppSource::Rust(Root::of::<jira_nsh::App>()), options).into()
-}
-
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn initial_window_size() -> (i32, i32) {
-    if cfg!(feature = "ui-automation")
-        && std::env::args()
-            .any(|arg| arg == "workspace-compact" || arg == "--fixture=workspace-compact")
-    {
-        (720, 900)
-    } else if cfg!(feature = "ui-automation")
-        && std::env::args().any(|arg| arg == "workspace-wide" || arg == "--fixture=workspace-wide")
-    {
-        (2400, 1100)
-    } else {
-        (1240, 900)
-    }
+fn main() -> std::process::ExitCode {
+    jira_nsh::desktop::run()
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

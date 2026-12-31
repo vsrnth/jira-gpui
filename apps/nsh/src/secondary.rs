@@ -351,6 +351,7 @@ pub(crate) fn render_settings(context: WorkspaceContext) -> AnyElement {
                             ("Issue scope", "scope"),
                             ("Team tracker", "team"),
                             ("Desktop notifications", "notifications"),
+                            ("Desktop", "desktop"),
                             ("Jira account", "account"),
                         ].into_iter().map(|(label, id)| settings_category_button(label, id, category))),
                 )
@@ -369,6 +370,11 @@ pub(crate) fn render_settings(context: WorkspaceContext) -> AnyElement {
                         "Desktop notifications",
                         "Local notification delivery for this device.",
                         notification_preferences(context),
+                    ),
+                    "desktop" => settings_group(
+                        "Desktop",
+                        "Manage startup, window behavior and application updates.",
+                        crate::desktop::settings(context),
                     ),
                     "account" => settings_group(
                         "Jira account",
@@ -394,6 +400,7 @@ fn settings_category_button(
         "scope" => "settings-category-scope",
         "team" => "settings-category-team",
         "notifications" => "settings-category-notifications",
+        "desktop" => "settings-category-desktop",
         "account" => "settings-category-account",
         _ => "settings-category-appearance",
     };

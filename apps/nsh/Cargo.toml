@@ -17,7 +17,7 @@ reqwest.workspace = true
 tokio.workspace = true
 chrono.workspace = true
 image = { workspace = true, features = ["jpeg", "gif", "webp"] }
-nsh-core.workspace = true
+nsh-core = { workspace = true, features = ["svg"] }
 nsh-base.workspace = true
 jira-application = { path = "../../crates/application" }
 jira-desktop-notifications = { path = "../../crates/desktop-notifications" }

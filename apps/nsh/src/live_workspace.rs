@@ -98,6 +98,21 @@ struct TeamState {
 }
 
 impl LiveWorkspace {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn take_linux_activation(&self) -> Option<(jira_domain::IssueId, Option<String>)> {
+        self.notification_port.take_linux_activation()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn take_activated_issue(&self) -> Option<jira_domain::IssueId> {
+        self.notification_port.take_activated_issue()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn record_notification_press(&self, id: &str) {
+        self.notification_port.record_notification_press(id);
+    }
+
     /// Send a fixed local desktop-notification diagnostic. This intentionally
     /// bypasses Jira, synchronization, and the local update feed.
     pub async fn test_desktop_notification(

@@ -169,6 +169,7 @@ pub(crate) fn app_with_fixture(
     let actions = make_actions(context, owner, section, fixture_mode);
     context.actions.set(actions);
     if !fixture_mode {
+        crate::desktop::install(context);
         start_automatic_refresh(context, owner);
     }
 

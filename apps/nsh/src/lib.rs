@@ -3,6 +3,9 @@
 mod app;
 mod config;
 mod credential_store;
+pub mod desktop;
+#[cfg(any(target_os = "linux", test))]
+mod desktop_integration;
 mod diagnostics;
 mod issues;
 mod layout;
@@ -11,6 +14,7 @@ mod local_data;
 mod presentation;
 mod sample_data;
 mod secondary;
+mod update;
 mod workspace;
 
 pub use app::App;
