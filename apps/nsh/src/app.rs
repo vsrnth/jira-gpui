@@ -1,4 +1,9 @@
 //! Native Shell app root, sign-in flow, workspace services, and navigation.
+mod commands;
+mod preferences;
+#[cfg(all(test, feature = "ui-automation"))]
+mod shell_tests;
+
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use jira_application::{
@@ -170,6 +175,7 @@ pub(crate) fn app_with_fixture(
     context.actions.set(actions);
     if !fixture_mode {
         crate::desktop::install(context);
+        preferences::install(context, sidebar_collapsed);
         start_automatic_refresh(context, owner);
     }
 
@@ -527,15 +533,15 @@ fn workspace_shell(
             button.into_element()
         }
     };
-    let issue_rail = desktop_rail;
-    let desktop_rail = desktop_rail.get();
+    let palette_open = signal(false);
+    on_key("mod+k", move |_| palette_open.set(true));
     view()
         .test_id("workspace-shell")
         .flex_row()
         .flex_1()
         .min_h(px(0.0))
         .child(dynamic(move || {
-            if desktop_rail {
+            if desktop_rail.get() {
                 navigation_rail(context, section, sidebar_collapsed).into_element()
             } else {
                 view().into_element()
@@ -563,7 +569,7 @@ fn workspace_shell(
                         .border_color(move || nsh_base::theme().sidebar_border)
                         .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923))
                         .child(dynamic(move || {
-                            if !desktop_rail {
+                            if !desktop_rail.get() {
                                 text("Jira Desk")
                                     .font_weight(FontWeight::BOLD)
                                     .into_element()
@@ -578,44 +584,45 @@ fn workspace_shell(
                             }
                         }))
                         .child(dynamic(move || {
-                            if !desktop_rail {
-                                let full_site_label = site_label.get();
-                                text(full_site_label)
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .text_color(move || nsh_base::theme().secondary_foreground)
-                                    .into_element()
-                            } else {
-                                view().flex_1().into_element()
+                            if desktop_rail.get() {
+                                return view().flex_1().into_element();
                             }
-                        }))
-                        .child(dynamic(move || {
-                            if !desktop_rail {
-                                let account_name =
-                                    user.get().map(|user| user.display_name).unwrap_or_default();
-                                text(account_name)
-                                    .max_w(relative(0.30))
-                                    .min_w(px(0.0))
-                                    .flex_shrink(1.0)
+                            let identity = |id: &'static str, label: String| {
+                                text(label.clone())
+                                    .test_id(id)
+                                    .label(label.clone())
+                                    .tooltip(crate::layout::hint(label))
+                                    .w_full()
                                     .truncate()
                                     .text_size(px(12.0))
                                     .text_color(move || nsh_base::theme().secondary_foreground)
-                                    .into_element()
-                            } else {
-                                view().into_element()
-                            }
+                            };
+                            view()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(identity("shell-site", site_label.get()))
+                                .child(identity(
+                                    "shell-user",
+                                    user.get().map(|user| user.display_name).unwrap_or_default(),
+                                ))
+                                .into_element()
                         }))
-                        .child(header_button(
-                            "refresh-jira",
-                            "Refresh Jira",
-                            !desktop_rail,
-                            text("Refresh Jira").into_element(),
-                            Some(context.is_syncing),
-                            Rc::new(move || (context.actions.get().refresh)()),
-                        ))
                         .child(dynamic(move || {
-                            if desktop_rail {
+                            commands::trigger(palette_open, desktop_rail.get())
+                        }))
+                        .child(dynamic(move || {
+                            header_button(
+                                "refresh-jira",
+                                "Refresh Jira",
+                                !desktop_rail.get(),
+                                text("Refresh Jira").into_element(),
+                                Some(context.is_syncing),
+                                Rc::new(move || (context.actions.get().refresh)()),
+                            )
+                        }))
+                        .child(dynamic(move || {
+                            if desktop_rail.get() {
                                 header_button(
                                     "shell-account",
                                     "Account",
@@ -633,7 +640,7 @@ fn workspace_shell(
                         })),
                 )
                 .child(dynamic(move || {
-                    if !desktop_rail {
+                    if !desktop_rail.get() {
                         view()
                             .test_id("shell-nav")
                             .flex_row()
@@ -673,7 +680,7 @@ fn workspace_shell(
                         .min_h(px(0.0))
                         .child(match section.get() {
                             Section::Issues => {
-                                issues::issues_screen(context, issue_rail).into_element()
+                                issues::issues_screen(context, desktop_rail).into_element()
                             }
                             Section::Updates => secondary::render_updates(context),
                             Section::Team => secondary::render_team(context),
@@ -695,6 +702,7 @@ fn workspace_shell(
                     workspace_status_region(status).into_element()
                 })),
         )
+        .child(commands::palette(context, section, palette_open))
 }
 
 fn workspace_status_region(status: String) -> impl IntoElement {
@@ -767,10 +775,16 @@ fn navigation_rail(
                 "nav-team" => "nav-team-count",
                 _ => "nav-count",
             };
-            button()
+            view()
+                .role(AccessibilityRole::Button)
+                .focusable(true)
                 .test_id(id)
-                .accessibility_label(label)
-                .selected(move || section.get() == target)
+                .label(label)
+                .tooltip(crate::layout::hint(label).disabled(move || !collapsed.get()))
+                .accessibility_state(move || nsh_core::AccessibilityState {
+                    selected: section.get() == target,
+                    ..Default::default()
+                })
                 .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                 .w_full()
                 .px_3()
@@ -855,34 +869,41 @@ fn navigation_rail(
                 .on_press(move |_: &()| section.set(target))
         };
     let issue_count: Rc<dyn Fn() -> String> =
-        Rc::new(move || context.cached.get().issues.len().to_string());
+        Rc::new(move || context.cached.with(|cache| cache.issues.len().to_string()));
     let updates_count: Rc<dyn Fn() -> String> = Rc::new(move || {
-        let cached = context.cached.get();
-        cached
-            .events
-            .iter()
-            .filter(|event| event.read_state == jira_domain::UpdateReadState::Unread)
-            .map(|event| &event.issue_id)
-            .collect::<HashSet<_>>()
-            .len()
-            .to_string()
+        context.cached.with(|cached| {
+            cached
+                .events
+                .iter()
+                .filter(|event| event.read_state == jira_domain::UpdateReadState::Unread)
+                .map(|event| &event.issue_id)
+                .collect::<HashSet<_>>()
+                .len()
+                .to_string()
+        })
     });
     let team_count: Rc<dyn Fn() -> String> = Rc::new(move || {
-        context
-            .team_cached
-            .get()
-            .issues
-            .iter()
-            .filter(|issue| crate::secondary::in_progress(issue))
-            .count()
-            .to_string()
+        context.team_cached.with(|cached| {
+            cached
+                .issues
+                .iter()
+                .filter(|issue| crate::secondary::in_progress(issue))
+                .count()
+                .to_string()
+        })
     });
     view()
         .test_id("shell-sidebar")
         .role(AccessibilityRole::Navigation)
         .label("Main navigation")
         .flex_col()
-        .w(move || px(if collapsed.get() { 64.0 } else { 220.0 }))
+        .w(move || {
+            px(if collapsed.get() {
+                64.0
+            } else {
+                context.sidebar_width.get()
+            })
+        })
         .flex_shrink_0()
         .min_h(px(0.0))
         .px_3()
@@ -918,9 +939,12 @@ fn navigation_rail(
                             } else {
                                 ("Hide navigation", ShellIcon::SidebarExpanded)
                             };
-                            button()
+                            view()
+                                .role(AccessibilityRole::Button)
+                                .focusable(true)
                                 .test_id("toggle-sidebar")
-                                .accessibility_label(label)
+                                .label(label)
+                                .tooltip(crate::layout::hint(label))
                                 .w(px(24.0))
                                 .h(px(24.0))
                                 .rounded_md()
@@ -933,17 +957,18 @@ fn navigation_rail(
                                 .into_element()
                         })),
                 )
-                .child(
-                    text(move || {
-                        if collapsed.get() {
-                            String::new()
-                        } else {
-                            context.site_label.get()
-                        }
-                    })
-                    .text_size(px(12.0))
-                    .text_color(move || nsh_base::theme().secondary_foreground),
-                )
+                .child(dynamic(move || {
+                    if collapsed.get() {
+                        return view().into_element();
+                    }
+                    let site = context.site_label.get();
+                    text(site.clone())
+                        .tooltip(crate::layout::hint(site))
+                        .truncate()
+                        .text_size(px(12.0))
+                        .text_color(move || nsh_base::theme().secondary_foreground)
+                        .into_element()
+                }))
                 .child(view().h(px(10.0)))
                 .child(
                     view()
@@ -977,20 +1002,23 @@ fn navigation_rail(
                                         .unwrap_or_else(|| "LP".to_owned())
                                 })),
                         )
-                        .child(
-                            text(move || {
-                                if collapsed.get() {
-                                    String::new()
-                                } else {
-                                    context
-                                        .authenticated_user
-                                        .get()
-                                        .map(|user| user.display_name)
-                                        .unwrap_or_else(|| "Local preview".to_owned())
-                                }
-                            })
-                            .text_size(px(13.0)),
-                        ),
+                        .child(dynamic(move || {
+                            if collapsed.get() {
+                                return view().into_element();
+                            }
+                            let name = context
+                                .authenticated_user
+                                .get()
+                                .map(|user| user.display_name)
+                                .unwrap_or_else(|| "Local preview".to_owned());
+                            text(name.clone())
+                                .tooltip(crate::layout::hint(name))
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .truncate()
+                                .text_size(px(13.0))
+                                .into_element()
+                        })),
                 ),
         )
         .child(nav_item(
@@ -1018,6 +1046,13 @@ fn navigation_rail(
             "nav-settings",
         ))
         .child(view().flex_1())
+        .child(dynamic(move || {
+            if collapsed.get() {
+                view().into_element()
+            } else {
+                preferences::sidebar_controls(context.sidebar_width)
+            }
+        }))
         .child(
             text(move || {
                 if collapsed.get() {
@@ -1301,12 +1336,10 @@ fn make_actions(
     });
     let appearance_context = context;
     let set_appearance = Rc::new(move |preference| {
-        appearance_context.appearance.set(preference);
-        set_color_scheme(match preference {
-            AppearancePreference::System => Appearance::System,
-            AppearancePreference::Light => Appearance::Light,
-            AppearancePreference::Dark => Appearance::Dark,
-        });
+        preferences::apply_appearance(appearance_context, preference);
+        if !inert {
+            crate::desktop::save_appearance(preference);
+        }
     });
     let settings_section = section;
     let open_settings = Rc::new(move || settings_section.set(Section::Settings));
@@ -2260,6 +2293,16 @@ mod ui_automation_tests {
             let nav = bounds("shell-nav");
             let header = bounds("shell-header");
             let refresh = bounds("refresh-jira");
+            let palette = bounds("open-command-palette");
+            for id in ["shell-site", "shell-user"] {
+                let identity = bounds(id);
+                assert!(identity.size.width.0 > 16.0 && identity.size.height.0 > 0.0);
+                assert!(identity.origin.x.0 + identity.size.width.0 <= palette.origin.x.0 + 0.5);
+                assert!(
+                    identity.origin.y.0 + identity.size.height.0
+                        <= header.origin.y.0 + header.size.height.0 + 0.5
+                );
+            }
             assert_eq!(
                 header.size.height.0, 52.0,
                 "header remains fixed at {width}pt"

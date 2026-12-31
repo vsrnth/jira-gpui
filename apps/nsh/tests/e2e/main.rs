@@ -1,6 +1,7 @@
 //! End-to-end shell scenarios for the deterministic local fixture app.
 
 mod activity_team;
+mod desktop;
 mod journeys;
 #[path = "../support/mod.rs"]
 mod ui_test;
