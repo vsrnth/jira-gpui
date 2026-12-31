@@ -99,21 +99,29 @@ successful manual refresh restarts it.
 
 Cancellation is propagated through Jira pagination, detail loading, and exact
 key lookup. A failed remote refresh leaves the last committed cache available.
-Mark-read operations change only local state.
 
 Remote membership uses `(assignee OR watcher)` for the authenticated account.
 The cache trusts that user-set membership so watched issues remain visible.
-The issue list is ordered by Jira `updated_at` newest first, and issue-detail
-comments are displayed newest first. On Linux, Freedesktop alerts for ordinary
-issue activity intentionally remain assigned-only; watched issues are available
-in the dashboard and local update feed on both supported platforms without
-silently widening OS alert delivery. On later update-emitting syncs, direct ADF
-mentions of the authenticated account also create stable, locally deduplicated
-comment/update events on both supported platforms and desktop alerts on Linux
-for watcher-only tickets. Mention detection is read-only, examines only the
-newest 100 comments for snapshots whose `updated_at` changed, and does not add
-Jira writes. Local update metadata contains only a bounded excerpt; full comment
-bodies remain memory-only.
+Issues and comments appear newest first. Syncs after the quiet baseline
+check the newest 100 comments on changed issues for direct ADF mentions of
+your account. Activity stores a bounded excerpt and groups updates by issue.
+Marking one issue or all updates read changes only local state.
+
+## Finding issues and people
+
+- **Issues** filters cached keys and summaries by text and selected status
+  categories. Clear the categories to include all statuses. Enter a complete
+  key and choose **Find key** to query Jira even for a cached issue. The lookup
+  leaves your sync scope unchanged. Local fixtures search only their own data.
+- In **Settings → Team tracker**, enter a name or email, choose **Search Jira**,
+  then **Add** and **Save team**. Jira can match an email even when only a
+  display name is shown. Editing the query discards older results. Team has its
+  own cache of in-progress issues assigned to those people. With no members,
+  Team is empty and its refresh makes no Jira request.
+- In the issue's assignee picker, search by name or email to query Jira for
+  people eligible for that issue. Only an empty search uses the initial
+  candidate list, which can be cached for 24 hours. Search results depend on
+  Jira permissions and visibility. Picking someone still requires confirmation.
 
 ## Image diagnostics
 
@@ -150,8 +158,8 @@ display fallback.
 
 Issue descriptions and comment bodies may be Jira ADF. Jira Desk accepts a
 bounded safe subset of paragraphs, headings, lists, code blocks, quotes, panels,
-text marks, and mentions. Unsupported nodes show a placeholder. HTTP(S) links
-are validated and styled but remain inert. Description media is resolved only
+text marks, and mentions. Unsupported nodes show a placeholder. You can open
+validated HTTP(S) links in the browser. Description media is resolved only
 when its attachment reference is unambiguous: a unique alt/filename match, or
 the one-media/one-image case. Jira's documented REST APIs do not support
 converting an ADF Media Services UUID into an attachment ID, so exact mappings
@@ -184,16 +192,48 @@ Issue snapshots, including display metadata and rich descriptions, are retained
 in the local SQLite cache. Selected issue details and comments are fetched
 remotely and held in memory; comment bodies are not persisted across restart.
 
-The Native Shell workspace uses one compact threshold for issue and team
-content: below 760 px of workspace content, it shows one pane at a time with a
-Back action; at 760 px or wider, it shows a resizable list/detail split. At a
+## Desktop integration
+
+Below 760 px of workspace content, Jira Desk shows one pane at a time with a
+Back action. At 760 px or wider, it shows a resizable list/detail split. At a
 full window width of 1,020 px or more, the shell adds its navigation rail and
 measures the content viewport separately from that rail. Resizing therefore
 can switch the pane layout independently of the outer shell navigation.
 
-The Native Shell application uses its packaged icons and native window
-controls. Linux title-bar controls remain discoverable when the window is idle;
-hover styling adds emphasis but is not required to find them.
+Choose a theme in **Settings → Appearance**. Jira Desk remembers the theme,
+sidebar state, pane widths and window size. macOS can restore window position.
+On Wayland the compositor decides placement.
+
+Tab to the issue list and use ↑, ↓, Home or End to move. In a single pane,
+press Enter to open the selected issue. Use **Find / Select** to search or
+select text across a description and comments, or **Open in window** for a
+read-only snapshot. Copy controls put the key, summary, Jira URL or comment
+text on the clipboard. Select an image preview to zoom or pan the loaded image.
+
+Reopening the installed app targets the running instance. To open an issue
+on the connected Jira site, use `open 'jiradesk://issue/ABC-123'` on macOS or
+`xdg-open 'jiradesk://issue/ABC-123'` on Linux. Replace the example with a
+valid key. The link accepts no site, query, fragment or write action. Install
+the macOS app or launch the AppImage once to register the scheme. Desktop
+handler selection depends on the OS.
+
+Use **Settings → Desktop** to manage startup, background operation and updates.
+
+- **Keep Jira Desk running when I close the window** lets polling continue
+  while hidden. Use **Show Jira Desk** in the menu bar or tray to return, or
+  **Quit Jira Desk** to stop polling. On Linux, closing the window quits the
+  app if no usable tray is available. Tray support and launcher badges
+  vary by desktop. The badge counts distinct unread issues.
+- **Launch Jira Desk at login** registers a login item on macOS or an XDG
+  autostart entry on Linux. Approve the login item in system settings if
+  prompted. If you move an AppImage, re-enable startup from its new location.
+  Autostart uses the AppImage path, never its temporary mount.
+- **Check for updates** contacts GitHub for the latest public release without
+  sending Jira credentials. **View releases on GitHub** opens the
+  [releases page](https://github.com/vsrnth/jira-gpui/releases) in your browser.
+  Downloads and installation are manual.
+
+### AppImage registration
 
 On Linux, when started from an AppImage, startup also best-effort installs the
 current launcher and icon for the current user before creating the Native Shell
@@ -204,83 +244,59 @@ With an absolute `XDG_DATA_HOME`, the files are
 the content-addressed
 `$XDG_DATA_HOME/icons/hicolor/256x256/apps/dev.jiradesk.JiraDesk-<fingerprint>.png`;
 otherwise the same paths are rooted at `$HOME/.local/share`. The desktop copy
-contains the canonical absolute `APPIMAGE` path, is atomically refreshed on
-each launch, and is safe to repeat. The stable
+contains the canonical absolute `APPIMAGE` path and is replaced atomically
+when its contents change. The stable
 `dev.jiradesk.JiraDesk.png` copy supports named notification lookup; the
 generated per-user entry points to an absolute
 `dev.jiradesk.JiraDesk-<fingerprint>.png` copy, making icon-content changes
 produce a new GNOME Shell cache key. Older fingerprint variants are not
-automatically deleted. Although the embedded template uses the named
-`Icon=dev.jiradesk.JiraDesk`, no cache updater runs. Permission or filesystem
-failures are isolated: Jira Desk continues starting. To remove this
-integration, delete the desktop entry, stable icon, and only the managed
+automatically deleted. Jira Desk leaves the icon cache and default URL
+handler unchanged. When the desktop entry changes and the user applications
+directory already contains `mimeinfo.cache`, Jira Desk tries to refresh it
+with `update-desktop-database`. Registration failures do not block startup.
+To remove this integration, delete the desktop entry, stable icon, and only the managed
 app-ID-prefixed fingerprint variants in the exact icon directory; do not
 broadly delete unrelated icons. This does not remove the AppImage or local
 Jira data. Extracted AppDir runs without `APPIMAGE` do not register. On GNOME,
 the registered `Name=Jira Desk` and installed icon are then used for Alt-Tab
 and taskbar presentation instead of the raw `dev.jiradesk.JiraDesk` app ID.
 
-On desktop, the issue list and selected-issue detail are separated by a
-resizable split. On mobile, the shell presents one pane at a time with an
-explicit back action. Status filtering accepts multiple categories; no
-selected categories means All statuses. The issue list has its own component
-scrollbar so long result sets do not expand the surrounding layout.
+### Desktop notifications
 
-Refresh uses a loading spinner in the button while work is in progress. Refresh
-and confirmed-write outcomes also appear as in-app notifications. On Linux,
-these in-app notifications are additive and do not disable or replace the
-existing Freedesktop OS desktop alerts for update delivery. On macOS, in-app
-notifications and the local update feed remain available, but Freedesktop
-delivery is unavailable.
+Both macOS Notification Center and Linux Freedesktop notifications cover
+assigned issues and direct mentions, including mentions on watcher-only
+issues. Click a recent issue notification while Jira Desk is running to open
+the issue. This requires action support from the desktop service. Old alerts
+can expire and clicks cannot be replayed across sessions.
 
-The local update feed groups detected events by Jira issue. Marking one ticket
-read updates all event IDs in that group in SQLite only; Mark all read applies
-the same local operation to the entire displayed feed. Neither action contacts
-Jira.
+Use **Settings → Desktop notifications → Send test notification**. On macOS,
+the test can request permission. Routine alerts only check existing permission.
+If denied, review Jira Desk in System Settings → Notifications. The test
+contacts no Jira service, creates no feed event and opens no issue.
 
-The first successful refresh is a quiet baseline. Mention detection starts on
-later syncs that emit updates, so the baseline does not produce comment alerts.
-On Linux, desktop delivery counts mean notifications accepted by the desktop
-notification API; they do not guarantee a GNOME or other shell banner. On macOS,
-the in-app feed and feedback remain available, but Freedesktop delivery is
-unavailable.
-
-On Linux, Settings provides a test Freedesktop desktop notification. It makes
-no Jira call and writes no database event, uses the production Freedesktop app
-identity, and displays the daemon-assigned ID or error category with a
-timestamp. It writes only privacy-safe fixed-schema start/result entries to
-bounded `diagnostics.jsonl`. API acceptance does not prove that GNOME or another
-shell rendered a banner. On macOS, the in-app feed and feedback remain
-available, but Freedesktop delivery and the test are unavailable.
+Settings reports a Linux daemon ID, a macOS process-local receipt or an error
+category. The bounded `diagnostics.jsonl` log records the test start and result.
+Service acceptance cannot guarantee a banner. Check desktop notification
+settings if one is missing. Activity and in-app feedback remain available.
 
 ## Jira write policy
 
-Creating a comment is one of three allowed Jira writes. The composer is
-memory-only and validates a nonblank body of at most 10,000 Unicode scalar
-characters and 64 KiB UTF-8. The user must confirm the exact issue, body, and
-sizes before the single dispatch. A confirmed request is never automatically
-retried. If the
-outcome is unknown, the draft is retained and the UI asks the user to refresh
-comments before deciding whether to retry.
+Jira Desk can create a comment, change an assignee, apply an available status
+transition or watch/unwatch an issue for the signed-in account. Review the
+issue and proposed change, then confirm. Each confirmation dispatches once.
+There are no automatic Jira writes or retries, other edits, deletions,
+worklogs or attachment mutations. Saving an attachment writes only to the
+local destination you select.
 
-The composer is a plain Textarea, not a rich ADF editor. Jira Desk wraps the
-confirmed plain text in a safe Jira ADF paragraph before sending it. Received
-descriptions and comments use the bounded read-only ADF renderer; unsupported
-nodes and empty documents use safe fallbacks.
+The composer accepts nonblank plain text up to 10,000 Unicode scalar values
+and 64 KiB UTF-8. Jira Desk sends the confirmed text as one Jira ADF paragraph.
+Drafts stay in memory for each issue as you switch issues or sections. Use
+**Review comment** to check the text before **Post comment**. Quitting with
+drafts prompts you to discard them or keep editing.
 
-Assignment changes and status transitions follow the same safety boundary. The
-UI first reads users assignable to the selected issue or its currently
-available transitions, then shows the exact target for a separate confirmation.
-Each confirmed request is sent once without automatic retry. An unknown outcome
-must be reconciled by refreshing Jira before another attempt.
-
-No other Jira issue edits, deletions, worklogs, attachment uploads, or
-background Jira writes are supported. A local attachment download is the sole
-exception to the “no background write” wording: it is a user-selected local
-file write, never a Jira mutation or an automatic action.
-
-On Linux, Freedesktop OS alerts remain enabled for update delivery independently
-of the in-app notification layer. Media loading, local download cancellation,
-and file-write errors must not disable or replace those OS alerts. On macOS,
-in-app notifications and feed feedback remain available; Freedesktop alerts are
-unavailable.
+**If a post's outcome is unknown, Jira may already have saved it.** Jira Desk
+keeps the draft and blocks another post until **Refresh issue** succeeds.
+The block survives navigation, cached detail loads and failed refreshes.
+Check the refreshed comments before confirming a new post. For uncertain
+assignee or status changes, refresh the issue first. For a watch change,
+reload watch status before deciding whether to try again.

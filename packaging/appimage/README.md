@@ -53,7 +53,7 @@ download_and_verify \
 # building target/release/jira-nsh for this host and architecture.
 build_args=''
 if [ "${SKIP_BUILD:-0}" = 1 ]; then
-    cargo build --release --locked -p jira-nsh
+    JIRA_DESK_VERSION=0.1.34-local cargo build --release --locked -p jira-nsh
     build_args='--skip-build'
 fi
 VERSION=0.1.34-local \
@@ -164,9 +164,9 @@ desktop registration before creating the Native Shell window. The AppImage runti
 and written as the desktop entry's `Exec` value. Extracted AppDirs and other
 runs without an absolute `APPIMAGE` path skip registration.
 
-The registration is idempotent: each launch atomically refreshes the same
-desktop entry, stable named icon, and content-addressed icon for the current
-image. With an absolute `XDG_DATA_HOME`, files are written to:
+Each launch refreshes the stable named icon and content-addressed icon
+and atomically replaces the desktop entry when its contents change.
+An absolute `XDG_DATA_HOME` gives these paths.
 
 ```text
 $XDG_DATA_HOME/applications/dev.jiradesk.JiraDesk.desktop
@@ -179,15 +179,25 @@ The stable `dev.jiradesk.JiraDesk.png` copy supports named notification-icon
 lookup. The generated desktop entry points to the absolute
 content-addressed `dev.jiradesk.JiraDesk-<fingerprint>.png` path, so changing
 icon content also changes GNOME Shell's cache key. Older fingerprint variants
-are not deleted automatically.
-The embedded template remains `Exec=jira-gpui`; only the per-user copy gets
-the absolute current-AppImage launcher. The embedded template also remains
-`Icon=dev.jiradesk.JiraDesk`; the per-user copy uses the absolute installed
+are not deleted automatically. Jira Desk leaves the icon cache alone.
+
+The embedded template uses `Exec=jira-gpui %u`. The per-user copy keeps
+`%u` after the quoted AppImage path so the desktop can forward a
+`jiradesk://issue/ABC-123` link. Both advertise `x-scheme-handler/jiradesk`.
+When the desktop entry changes and the applications directory already
+contains `mimeinfo.cache`, Jira Desk tries to refresh that cache with
+`update-desktop-database`. It leaves the default handler unchanged.
+Enabling launch at login creates an XDG autostart entry for the stable
+AppImage path. If you move the file, turn launch at login off and on again
+from the new location.
+
+The embedded template uses `Icon=dev.jiradesk.JiraDesk`. The per-user copy
+uses the absolute installed
 content-addressed PNG path so GNOME Shell can show the icon immediately even
 when its named-icon cache is stale. Missing permissions, an unavailable
 home/data directory, or a missing bundled icon are non-fatal: registration is
-skipped and the application still starts. No credentials, Jira data, or other
-host state is written. On GNOME, this registration lets the shell resolve the
+skipped and the application still starts. Registration writes no credentials
+or Jira data. On GNOME, this registration lets the shell resolve the
 Wayland app ID to the desktop entry's human-facing `Name=Jira Desk` and
 installed icon, so Alt-Tab and taskbar entries do not show the raw
 `dev.jiradesk.JiraDesk` identifier.

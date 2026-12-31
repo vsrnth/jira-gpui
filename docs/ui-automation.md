@@ -22,12 +22,19 @@ List the integration journeys and select a test by name:
 cargo test-e2e -- --list
 cargo test-e2e
 cargo test-e2e activity_read_opens_linked_issue
+cargo test-e2e desktop::
 ```
 
 `cargo test-e2e` expands to `cargo test --locked -p jira-nsh --features
 ui-automation --test e2e`. Cargo appends a trailing name filter, so Rust's
 normal substring filters work. The e2e suite runs scenarios with both macOS and
 Linux desktop environment profiles against local fixtures.
+
+The `desktop::` journeys resize one workspace through 1020, 1019 and 720 points
+and back, check a draft after switching issues and sections, and open a cached
+issue from Activity with Command-K on macOS or Ctrl-K on Linux. The draft test
+checks the issue key and comment preview, then cancels the review. Each journey
+checks that the HTTP request log and NSH storage remain empty.
 
 `cargo test-ui` runs the package unit tests and the e2e target with the UI
 feature enabled. Use `cargo test-all` for all workspace tests and targets:
@@ -55,6 +62,24 @@ JIRA_NSH_TRACE=1 cargo test-e2e activity_read_opens_linked_issue -- --nocapture 
 
 This trace is diagnostic, not a timing profiler, and can be verbose. Restrict
 the name filter before enabling it.
+
+## Measure local fixture performance
+
+Run these opt-in tests one at a time with tracing off. The first command measures
+filtering, typing and scrolling with 10,000 issues. The others measure Activity
+and Team lists with 1,000 entries each and initial layout of a 500-comment
+thread.
+
+```bash
+cargo test-ui --lib issues::list::tests::large -- --ignored --nocapture --test-threads=1
+cargo test-ui --lib benchmark_secondary_lists -- --ignored --nocapture --test-threads=1
+cargo test-ui --lib measure_long_thread -- --ignored --nocapture --test-threads=1
+```
+
+Compare repeated runs on the same machine with the same build profile. Record
+the durations and mounted row or node counts where reported. These headless
+measurements have no wall-clock pass threshold and do not measure native frame
+rates.
 
 ## Preview a fixture manually
 

@@ -14,7 +14,7 @@ domain and application crates do not depend on UI, HTTP, Tokio, or SQLite.
 | `crates/jira` | Pure Jira JSON/JQL mapping and bounded request construction |
 | `crates/jira-http` | Jira Cloud transport, pagination, cancellation, response limits, and safe error mapping |
 | `crates/storage` | Worker-thread SQLite adapter, migrations, cache, membership, cursors, and local feed state |
-| `crates/desktop-notifications` | Linux-only best-effort Freedesktop notification adapter; unavailable on macOS |
+| `crates/desktop-notifications` | Best-effort Freedesktop and macOS Notification Center delivery, diagnostics and activation |
 | `packaging/appimage` | Linux x86_64 native Wayland AppImage build and inspection scripts |
 | `packaging/macos` | Native macOS arm64/x86_64 DMG build and inspection procedures |
 
@@ -31,7 +31,7 @@ Native Shell application
   -> application services and ports
       -> Jira HTTP adapter       (remote reads/media plus confirmed bounded writes)
       -> SQLite storage adapter  (local cache and update state)
-      -> Linux Freedesktop notification adapter (best effort; unavailable on macOS)
+      -> Desktop notification adapter (Freedesktop or Notification Center)
 ```
 
 Synchronous environment bootstrap validates configuration, constructs the Jira
@@ -43,11 +43,15 @@ applies the user-editable JQL scope and a remote `(assignee OR watcher)` filter
 for the authenticated account; the workspace trusts that user-set membership
 and infers project labels from returned issue snapshots. A successful first
 refresh is a quiet baseline. Later polls compare normalized snapshots and
-persist deterministic update events. On Linux, desktop alerts retain the
-narrower assigned-only policy. Issue lists follow Jira `updated_at` newest
-first, while issue-detail comments render newest first. A direct ADF mention of
-the authenticated account also emits a local comment update and, on Linux, an
-alert for a watcher-only ticket.
+persist deterministic update events. Issue lists follow Jira `updated_at`
+newest first, while issue-detail comments render newest first.
+
+The live Native Shell root and platform options share the packaged
+`dev.jiradesk.JiraDesk` identity. The shell owns window restoration, tray and
+badge state, login preferences and activation. A `jiradesk://issue/ABC-123`
+link supplies only an issue key to the workspace. A manual update check uses a
+separate HTTPS client for GitHub release metadata with no Jira credentials,
+redirects, retries or installation step.
 
 ## Workspace behavior
 
@@ -55,10 +59,17 @@ The issue list contains assigned-or-watched issues. Status categories and text
 search are local intersections over the retained domain issue list; they do
 not trigger Jira or SQLite requests. Status filtering is a multi-select: any
 combination of To Do, In Progress, Done, and Uncategorized applies an OR
-filter, while an empty selection means all statuses. Exact-key submission
-first selects a local match. If the key is absent, Jira Desk performs a
-bounded, cancellable lookup and shows a transient result without adding it to
-cache membership.
+filter, while an empty selection means all statuses. In a live session,
+**Find key** always performs a bounded, cancellable Jira lookup for a valid
+key, including a cached key. Only local fixtures resolve keys from the
+initial cache. The returned issue ID anchors selection and write completion
+without changing sync membership.
+
+Team uses a separate cache partition for configured assignees with status
+category In Progress. With no members, Team returns an empty view and skips
+remote refresh. Team configuration searches Jira by name or email. Only the
+current session and query can publish results. Active matches keep Jira's
+ordering even when the display name does not contain the search text.
 
 Settings edits the JQL scope expression. The editor validates a nonblank
 expression up to 2,000 bytes and rejects `ORDER BY`; Jira Desk appends
@@ -69,8 +80,9 @@ that refresh commits. A Jira or local-write failure rolls back the active scope
 and reloads the previous membership; the editor retains the attempted text for
 correction.
 
-Selecting an issue starts a separate cancellable detail request. The request
-loads the description, all bounded comment pages, and attachment metadata.
+Selection can reuse a fresh in-memory detail snapshot by issue ID. A separate
+cancellable detail request loads the description, all bounded comment pages
+and attachment metadata. Remote key lookups bypass the ID cache.
 Comments are ordered newest first for display. Full comment bodies remain in
 memory only; local update metadata stores only a bounded display excerpt.
 Description media is resolved conservatively: only a unique alt/filename
@@ -98,16 +110,13 @@ configured Jira origin with authentication, caps the response at 64 MiB, and
 writes only to the destination selected through a platform-native picker. On
 Linux, that picker is the XDG document portal; macOS uses its native file
 picker. The local write runs in the background after selection; it is not
-automatic, is not retried automatically, and does not mutate Jira. Comment
-creation, assignment, and status transition each use a dedicated confirmed
-request path and do not share retry behavior with reads.
+automatic, is not retried automatically, and does not mutate Jira.
 
 Issue-scoped edit metadata is persisted in SQLite per site and stable issue
-locator. Available transitions and the bounded assignable-user candidate set
-are fresh for 24 hours according to the injected application clock. A definite
-successful transition invalidates the transition choices before the next
-picker read, while the confirmed Jira write remains exactly-once and is never
-automatically retried.
+locator. The 24-hour cache covers available transitions and the initial
+assignable-user list for an empty query. Every nonempty assignee search goes
+to Jira for that issue and leaves the initial list intact. A successful
+transition invalidates the cached choices.
 
 When a sync has both cached and incoming snapshots for an issue whose
 `updated_at` changed, it makes a bounded Jira Cloud bulk-changelog read (at
@@ -123,9 +132,9 @@ fallback for that issue.
 For those same update-emitting snapshots, mention detection is read-only and
 examines only the newest 100 comments. On both supported platforms, a direct
 ADF mention of the authenticated account creates a stable, locally deduplicated
-comment update event for the feed; on Linux, it also creates a desktop alert,
-including when the issue is watcher-only. Mention detection begins on later
-syncs after the quiet baseline; it adds no Jira writes.
+comment update event for the feed and qualifies for a desktop alert even
+on a watcher-only issue. Ordinary desktop alerts are limited to assigned
+issues. Mention detection starts after the quiet baseline.
 
 The local update feed is derived from cache transitions. It is Jira Desk's
 view of detected changes, not Jira's bell or inbox notification stream. Events
@@ -135,17 +144,13 @@ search, and multiple status categories. Generic activity without an exact
 field uses compact fallback wording and progressive disclosure. Event
 timestamps use the system's local timezone with an explicit UTC offset. Manual
 refresh always produces one in-app summary, including when no new updates were
-found. On Linux, Freedesktop notification counts mean notifications accepted
-by the desktop service, not guaranteed shell display; delivery is best effort
-and never makes sync fail. On macOS, the in-app feed and feedback remain
-available, but the Freedesktop adapter is unavailable.
+found. Desktop counts measure service acceptance. Banner display depends on
+the OS and delivery failures do not fail sync.
 
-On Linux, Settings also exposes a test Freedesktop desktop notification. It
-makes no Jira call or database event, uses the production app identity, and
-reports the daemon-assigned ID or error category with a timestamp. Fixed-schema,
-privacy-safe start/result records go to bounded `diagnostics.jsonl`; API
-acceptance is not proof that GNOME rendered a banner. This adapter and test are
-unavailable on macOS.
+The notification adapter retains up to 32 handles per session. A press on a
+retained issue alert yields its associated issue ID to the running shell.
+Test notifications have no issue target. The macOS test can request
+authorization, while routine delivery only checks existing permission.
 
 ## Presentation boundaries
 
@@ -160,24 +165,22 @@ rather than exposing opaque account IDs.
 Issue descriptions and comments may arrive as Jira ADF. The adapter retains a
 bounded, transport-neutral subset: paragraphs, headings, lists, code blocks,
 quotes, panels, plain text marks, mentions, and validated HTTP(S) link marks.
-Unsupported nodes become an explicit placeholder. Links are styled but inert
-in the current shell. Media references follow the conservative resolution and
+Unsupported nodes become an explicit placeholder. The shell validates links
+before opening them in the browser. Media references follow the resolution and
 thumbnail bounds above; no arbitrary Media Services URL is treated as a
 download target. Parser, renderer, and aggregate media bounds apply
 independently so cached content cannot force unbounded rich-text work in the UI.
 
-Issue snapshots, including display metadata and rich descriptions, are stored
-in the local SQLite cache. Details and comments are fetched remotely on
-selection and held in memory; comment bodies are not persisted by the current
-cache.
+SQLite stores issue snapshots, including display metadata and rich descriptions.
+Full details, comments and per-issue comment drafts stay in session memory.
+Switching issues or sections preserves drafts and pending post state. Starting
+a comment write invalidates the cached detail and older reads for that ID. An
+uncertain result keeps another post blocked until a fresh detail read succeeds.
+Reopening cached data or a failed refresh cannot release the guard.
 
-The comment composer is a plain multiline text field. Jira Desk does not
-present it as a rich ADF editor: after confirmation, plain text is serialized
-as one safe Jira ADF paragraph and sent once through the dedicated
-comment-write port. Assignee and status controls are issue-scoped; the shell
-reads cached assignable users and currently available workflow transitions,
-shows the exact target, and requires separate confirmation before calling the
-dedicated issue-edit port.
+The composer serializes confirmed plain text as one safe Jira ADF paragraph.
+Issue controls show the assignee, transition or watch change for confirmation.
+Watch controls read and change only the authenticated account's watch state.
 
 ## Boundaries worth preserving
 
@@ -185,8 +188,8 @@ dedicated issue-edit port.
 - HTTP status and transport details are mapped before reaching presentation.
 - SQLite schema and migrations stay behind storage ports.
 - UI state owns cancellation and stale-result guards, not transport code.
-- Dedicated Jira write ports accept only explicitly confirmed comment,
-  assignment, and status-transition requests. Automatic writes and retries,
-  arbitrary issue edits, deletions, and attachment mutations remain
-  prohibited. Attachment reads are authenticated and bounded; local download
-  destinations are selected explicitly by the user.
+- Dedicated Jira write ports dispatch each explicitly confirmed comment,
+  assignment, status transition or watch change for the signed-in user once.
+  Automatic writes and retries, other edits, deletions and attachment
+  mutations remain prohibited. Attachment reads are authenticated and
+  bounded. The user selects each local download destination.

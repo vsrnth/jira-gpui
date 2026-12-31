@@ -6,6 +6,11 @@ platform runners. The workflows also retain package detection for historical
 source tags that predate `apps/nsh`; those tags can still rebuild their original
 GPUI package from the checked-out historical source.
 
+Both packaging workflows and build scripts set `JIRA_DESK_VERSION` at compile
+time for the manual release check. For `--skip-build`, compile with the same
+version you will package. A binary built without this variable reports the
+Cargo package version.
+
 ## Supported Linux artifact
 
 Linux x86_64 on native Wayland is supported and distributed as an AppImage.
@@ -101,19 +106,40 @@ A manual fixture preview can inspect a native window on the current platform:
 cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace
 ```
 
+Use isolated fixtures to simulate uncertain comment outcomes and failed
+refreshes. Verify the draft and retry guard survive navigation and cached
+detail reopening without sending a second comment.
+
 Headless test results and fixture previews do not validate platform rendering,
 OS integrations, or distributable packages. Validate AppImage and DMG outputs
 separately with the native build and inspection steps above.
 
 ## Manual native runtime checks
 
-Fixture tests cover deterministic UI behavior without Jira. The following
-checks need a real native runtime; checks that exercise Jira permissions or
-remote data also need a test Jira account and are manual:
+Use the installed app on each supported desktop for these manual checks.
+Record the OS, architecture, desktop environment and observed results. Checks
+involving remote Jira data or permissions require a test account.
 
+- Relaunch the app and open `jiradesk://issue/ABC-123` with a valid test key
+  as described in [desktop integration](operations.md#desktop-integration).
+  Check both cold and running launches, reuse of the main window and rejection
+  of links with extra path or query components.
+- Verify window size, sidebar, pane widths and appearance after restart. Check
+  position on macOS only. Exercise the menu bar or tray, unread issue badge
+  where supported, close with background operation off and on, reopen and quit.
+  On Linux without a usable tray, closing should initiate a normal quit.
+- Enable and disable launch at login. Check macOS Login Items approval and
+  verify the Linux XDG autostart entry points to the stable AppImage path.
+  In **Settings → Desktop**, compare the installed version with the package,
+  run **Check for updates** and open GitHub releases. Confirm installation
+  remains manual.
+- Use **Send test notification** on each platform. Check macOS permission
+  handling and Linux daemon availability. Separately click a recent issue
+  alert while the app is running and verify the issue opens where supported.
+  Check actual banner display separately from service acceptance.
 - On Linux Wayland, resize through compact and desktop content widths. Below
-  760 px of workspace content, Issues, Updates, and Team should show one pane
-  with Back navigation; above it they should expose their resizable list/detail
+  760 px of workspace content, Issues, Activity and Team should show one pane
+  with Back navigation. At 760 px or wider, check the resizable list/detail
   split. At full window widths of 1,020 px and above, verify the navigation rail
   appears. Check idle title-bar controls, status filters, local search, refresh
   feedback, and visible identity labels.
@@ -123,10 +149,11 @@ remote data also need a test Jira account and are manual:
   local UTC offset, progressive activity detail, and mark-all-read. OS alert
   counts report acceptance by the desktop service, not guaranteed banners.
 - With test Jira data, verify scope saving only persists after the refresh
-  commits and a failed refresh restores the previous scope. Check team
-  preference search by display name and membership refresh. Verify changelog
-  field values use the old-to-new text and bounded page limits; changelog
-  failure should leave sync successful with a generic update fallback.
+  commits and a failed refresh restores the previous scope. Search Team by
+  name and email and verify a late response cannot replace a newer query.
+  Check an empty Team and search for an eligible assignee outside the initial
+  list. Check changelog values and page limits. A changelog failure should
+  leave sync successful with a generic update fallback.
 - Test Jira authentication, permission-denied, expired-token, rate-limit, and
   reconnect outcomes on a real account. Confirm missing local credentials are
   distinguished from Jira 401/403 responses, errors omit credentials and raw
@@ -136,7 +163,8 @@ remote data also need a test Jira account and are manual:
   comment creation, assignee change, status transition, and watch/unwatch for
   the authenticated account. Confirm one dispatch per confirmation and no
   automatic retry. A definite rejection may be corrected; an uncertain result
-  requires refresh before another attempt. These are real-Jira manual checks.
+  requires refresh before another attempt. Check comment completion on an
+  issue opened with **Find key**.
 - For attachment media, verify an unambiguous image uses an authenticated
   thumbnail; unresolved Media Services UUIDs show only the labeled bounded
   allowlisted-attachment gallery; and ambiguous media never triggers an
@@ -158,8 +186,7 @@ remote data also need a test Jira account and are manual:
 - On native macOS, verify native window behavior, keyring save/load, selected
   destination file picking, and data/log locations under
   `~/Library/Application Support/dev.jiradesk.JiraDesk` and
-  `~/Library/Logs/dev.jiradesk.JiraDesk`. Freedesktop notifications, XDG
-  portals, Linux registration, and Wayland controls do not apply.
+  `~/Library/Logs/dev.jiradesk.JiraDesk`.
 
 Do not infer Wayland compositor behavior, real Jira permission handling, OS
 notification display, or native integrations from a cross-build or fixture
