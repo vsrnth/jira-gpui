@@ -87,7 +87,10 @@ impl DetailResponseCache {
         stored_at: Instant,
     ) {
         let mut state = self.state.lock().expect("detail cache lock");
-        if state.latest_by_issue.get(request_id) != Some(&generation) {
+        if state.latest_by_issue.get(request_id) != Some(&generation)
+            || &detail.core.issue.id != request_id
+            || state.writes.get(request_id) == Some(&WriteState::Pending)
+        {
             return;
         }
         state.entries.insert(
@@ -368,6 +371,26 @@ mod tests {
                 .summary,
             "refreshed after write"
         );
+    }
+
+    #[test]
+    fn uncertain_post_requires_a_matching_read_started_after_completion() {
+        let cache = DetailResponseCache::new(4);
+        let issue = IssueId::new("1").expect("valid issue");
+        cache.begin(&issue).store(snapshot("1", "APP-1", "before"));
+        assert!(cache.begin_write(&issue));
+        let early = cache.begin(&issue);
+        early.store(snapshot("1", "APP-1", "in flight"));
+        assert!(cache.get(&id("1"), Instant::now()).is_none());
+        cache.finish_write(&issue, true);
+        early.store(snapshot("1", "APP-1", "late"));
+        cache
+            .begin(&issue)
+            .store(snapshot("2", "APP-2", "different"));
+        assert!(cache.get(&id("1"), Instant::now()).is_none());
+        assert!(!cache.begin_write(&issue));
+        cache.begin(&issue).store(snapshot("1", "APP-1", "after"));
+        assert!(cache.begin_write(&issue));
     }
 
     #[test]
