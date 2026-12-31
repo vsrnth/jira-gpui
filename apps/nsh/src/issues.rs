@@ -1,6 +1,7 @@
 //! Jira issue list, exact-key lookup, detail, comment and attachment UI.
 
 mod filter;
+mod list;
 mod media;
 mod rich_content;
 mod writes;
@@ -510,7 +511,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
                         .gap_2()
                         .child(
                             text(move || {
-                                let count = issues_context.cached.get().issues.len();
+                                let count = issues_context.cached.with(|cache| cache.issues.len());
                                 format!("{count} cached issue{}", if count == 1 { "" } else { "s" })
                             })
                             .text_size(px(12.0))
@@ -542,78 +543,33 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
                 .flex_1()
                 .min_h(px(0.0))
                 .child(list_toolbar)
-                .child(dynamic(move || {
-                    let query = issues_query.get();
-                    let filter = issues_filter.get();
-                    let cached = issues_context.cached.get();
-                    let rows = Arc::new(
-                        filter_issues(&cached.issues, filter, &query)
-                            .into_iter()
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                    );
-                    let row_items = rows.clone();
-                    let row_keys = rows.clone();
-                    if rows.is_empty() {
-                        view()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                text(if cached.issues.is_empty() {
-                                    "No cached issues"
-                                } else {
-                                    "No matching issues"
-                                })
-                                .text_color(move || nsh_base::theme().muted_foreground),
-                            )
-                            .into_element()
-                    } else {
-                        view()
-                            .flex_col()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .child(
-                                virtual_list(rows.len(), move |position| {
-                                    let row_items = row_items.clone();
-                                    dynamic(move || {
-                                        issue_row(
-                                            row_items[position.index()].clone(),
-                                            issues_selected,
-                                            issues_detail,
-                                            issues_context.workspace,
-                                            context.users,
-                                            screen_owner,
-                                            context.generation,
-                                            request_generation,
-                                            request_cancellation,
-                                            watch_state,
-                                            transition_state,
-                                            assignee_state,
-                                            comment_state,
-                                            context.selected_issue,
-                                            preview_images,
-                                            issues_context.cached,
-                                            issues_context.fixture_details,
-                                            compact_detail_visible,
-                                        )
-                                        .into_element()
-                                    })
-                                })
-                                .bounces(|| !reduce_motion())
-                                .keys(move || {
-                                    row_keys
-                                        .iter()
-                                        .map(|issue| issue.id.clone())
-                                        .collect::<Vec<_>>()
-                                })
-                                .flex_1()
-                                .min_h(px(0.0)),
-                            )
-                            .into_element()
-                    }
-                }));
+                .child(list::issue_list(
+                    issues_context,
+                    issues_query,
+                    issues_filter,
+                    issues_selected,
+                    compact_mode,
+                    move |id| {
+                        open_issue_detail(
+                            id,
+                            issues_selected,
+                            issues_detail,
+                            issues_context.workspace,
+                            screen_owner,
+                            context.generation,
+                            request_generation,
+                            request_cancellation,
+                            issues_context.cached,
+                            issues_context.fixture_details,
+                            compact_detail_visible,
+                            watch_state,
+                            transition_state,
+                            assignee_state,
+                            comment_state,
+                            preview_images,
+                        )
+                    },
+                ));
             let detail_pane = detail_panel(
                 detail,
                 issues_context.workspace,
@@ -1406,53 +1362,34 @@ fn issue_image_ids(detail: &IssueDetail) -> std::collections::HashSet<String> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn issue_row(
     issue: Issue,
     selected: Signal<Option<IssueId>>,
-    detail: Signal<DetailState>,
-    workspace: Signal<Option<Arc<LiveWorkspace>>>,
     users: Signal<Vec<User>>,
-    screen_owner: Owner,
-    session_generation: Signal<u64>,
-    request_generation: Signal<u64>,
-    request_cancellation: Signal<Option<CancellationToken>>,
-    watch_state: Signal<WatchState>,
-    transition_state: Signal<TransitionState>,
-    assignee_state: Signal<AssigneeState>,
-    comment_state: Signal<CommentPostState>,
-    handoff: Signal<Option<IssueId>>,
-    preview_images: Signal<Vec<(String, ImageSrc)>>,
-    cached: Signal<CachedWorkspace>,
-    fixture_details: Signal<std::collections::HashMap<IssueId, IssueDetail>>,
-    compact_detail_visible: Signal<bool>,
-) -> impl IntoElement {
-    let issue_id = issue.id.clone();
-    let issue_key = issue.key.to_string();
-    let summary = issue.summary.clone();
-    let status = issue.status.name.clone();
-    let status_category = issue.status.category.clone().unwrap_or_default();
-    let view_model = crate::presentation::IssueViewModel::from_domain(&issue, &users.get());
-    let priority = view_model.priority.clone();
-    let assignee = view_model.assignee.clone();
-    let updated = view_model.updated.clone();
-    let style_issue_id = issue_id.clone();
-    let selected_for_semantics = selected;
-    let selected_for_fill = selected;
-    let selected_for_background = selected;
-    let style_fill_id = style_issue_id.clone();
-    let style_background_id = style_issue_id.clone();
-    let style_issue_type_id = style_issue_id.clone();
-    let style_assignee_id = style_issue_id.clone();
-    let style_priority_id = style_issue_id.clone();
-    let style_updated_id = style_issue_id.clone();
-    button()
-        .accessibility_label(format!("Open {issue_key}: {summary}"))
-        .selected(move || selected_for_semantics.get().as_ref() == Some(&style_issue_id))
-        .selected_style(|style| {
-            style
-                .bg(AdaptiveColor::rgb(0xE7F1FC, 0x17263B))
-                .text_color(nsh_base::theme().foreground)
+    open: impl Fn() + 'static,
+) -> View {
+    let view_model =
+        users.with(|users| crate::presentation::IssueViewModel::from_domain(&issue, users));
+    let issue_key = view_model.key;
+    let summary = view_model.summary;
+    let status = view_model.status;
+    let status_category = issue.status.category.unwrap_or_default();
+    let priority = view_model.priority;
+    let assignee = view_model.assignee;
+    let updated = view_model.updated;
+    let issue_id = issue.id;
+    let is_selected = computed(move || selected.with(|id| id.as_ref() == Some(&issue_id)));
+    view()
+        .test_id(&format!("issue-row-{issue_key}"))
+        .role(AccessibilityRole::Option)
+        .focusable(false)
+        .label(format!("Open {issue_key}: {summary}"))
+        .tooltip(crate::layout::hint(format!(
+            "{issue_key} · {status} · {assignee}\n{summary}"
+        )))
+        .accessibility_state(move || AccessibilityState {
+            selected: is_selected.get(),
+            ..AccessibilityState::default()
         })
         .w_full()
         .items_start()
@@ -1463,7 +1400,7 @@ fn issue_row(
         .border_color(move || nsh_base::theme().border)
         .border_l(px(4.0))
         .border_l_color(move || {
-            if selected_for_fill.get().as_ref() == Some(&style_fill_id) {
+            if is_selected.get() {
                 AdaptiveColor::rgb(0x1677D2, 0x42A5F5)
             } else {
                 nsh_base::theme().background
@@ -1471,34 +1408,14 @@ fn issue_row(
         })
         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
         .bg(move || {
-            if selected_for_background.get().as_ref() == Some(&style_background_id) {
+            if is_selected.get() {
                 AdaptiveColor::rgb(0xE7F1FC, 0x17263B)
             } else {
                 AdaptiveColor::rgb(0xF7F9FC, 0x131923)
             }
         })
         .text_color(move || nsh_base::theme().foreground)
-        .on_press(move || {
-            handoff.set(Some(issue_id.clone()));
-            open_issue_detail(
-                issue_id.clone(),
-                selected,
-                detail,
-                workspace,
-                screen_owner,
-                session_generation,
-                request_generation,
-                request_cancellation,
-                cached,
-                fixture_details,
-                compact_detail_visible,
-                watch_state,
-                transition_state,
-                assignee_state,
-                comment_state,
-                preview_images,
-            );
-        })
+        .on_press(open)
         .child(
             view()
                 .flex_col()
@@ -1528,13 +1445,11 @@ fn issue_row(
                                         .font_weight(FontWeight(700)),
                                 )
                                 .child(
-                                    text(view_model.issue_type.clone())
+                                    text(view_model.issue_type)
                                         .min_w(px(0.0))
                                         .text_size(px(13.0))
                                         .text_color(move || {
-                                            if selected_for_semantics.get().as_ref()
-                                                == Some(&style_issue_type_id)
-                                            {
+                                            if is_selected.get() {
                                                 AdaptiveColor::rgb(0x536075, 0x8B96A8)
                                             } else {
                                                 nsh_base::theme().muted_foreground
@@ -1560,21 +1475,21 @@ fn issue_row(
                         .flex_wrap()
                         .gap_3()
                         .child(text(assignee).text_size(px(13.0)).text_color(move || {
-                            if selected_for_semantics.get().as_ref() == Some(&style_assignee_id) {
+                            if is_selected.get() {
                                 AdaptiveColor::rgb(0x536075, 0x8B96A8)
                             } else {
                                 nsh_base::theme().muted_foreground
                             }
                         }))
                         .child(text(priority).text_size(px(13.0)).text_color(move || {
-                            if selected_for_semantics.get().as_ref() == Some(&style_priority_id) {
+                            if is_selected.get() {
                                 AdaptiveColor::rgb(0x536075, 0x8B96A8)
                             } else {
                                 nsh_base::theme().muted_foreground
                             }
                         }))
                         .child(text(updated).text_size(px(13.0)).text_color(move || {
-                            if selected_for_semantics.get().as_ref() == Some(&style_updated_id) {
+                            if is_selected.get() {
                                 AdaptiveColor::rgb(0x536075, 0x8B96A8)
                             } else {
                                 nsh_base::theme().muted_foreground
@@ -2985,36 +2900,9 @@ mod accessibility_fixture_tests {
     #[component]
     fn IssueRowAlignmentFixture() -> impl IntoElement {
         let selected = signal(None::<IssueId>);
-        let detail = signal(DetailState {
-            issue_id: None,
-            detail: None,
-            complete: false,
-            loading: false,
-            error: None,
-        });
-        let workspace = signal_with(None::<Arc<LiveWorkspace>>, SignalEquals::Never);
         let users = signal(crate::sample_data::fixture_users(
             crate::sample_data::FixtureData::Worst,
         ));
-        let owner = Owner::current();
-        let session_generation = signal(0_u64);
-        let request_generation = signal(0_u64);
-        let request_cancellation = signal_with(None::<CancellationToken>, SignalEquals::Never);
-        let watch_state = signal(WatchState::Idle);
-        let transition_state = signal(TransitionState::Idle);
-        let assignee_state = signal(AssigneeState::Idle);
-        let comment_state = signal(CommentPostState::Idle);
-        let handoff = signal(None::<IssueId>);
-        let preview_images = signal(Vec::<(String, ImageSrc)>::new());
-        let cached = signal_with(
-            CachedWorkspace {
-                issues: Vec::new(),
-                events: Vec::new(),
-            },
-            SignalEquals::Never,
-        );
-        let fixture_details = signal(std::collections::HashMap::new());
-        let compact_detail_visible = signal(false);
         view()
             .test_id("issue-row-alignment-fixture")
             .w(px(720.0))
@@ -3022,28 +2910,7 @@ mod accessibility_fixture_tests {
             .children(
                 crate::sample_data::fixture_issues(crate::sample_data::FixtureData::Worst)
                     .into_iter()
-                    .map(|issue| {
-                        issue_row(
-                            issue,
-                            selected,
-                            detail,
-                            workspace,
-                            users,
-                            owner,
-                            session_generation,
-                            request_generation,
-                            request_cancellation,
-                            watch_state,
-                            transition_state,
-                            assignee_state,
-                            comment_state,
-                            handoff,
-                            preview_images,
-                            cached,
-                            fixture_details,
-                            compact_detail_visible,
-                        )
-                    }),
+                    .map(|issue| issue_row(issue, selected, users, || {})),
             )
     }
 
