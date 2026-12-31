@@ -74,12 +74,17 @@ impl IssueEditService {
     ) -> Result<Vec<User>, ApplicationError> {
         validate_user_search_request(&request)?;
         cancellation.check()?;
-        let users = if let (Some(cache), Some(clock)) = (&self.cache, &self.clock) {
+        // Initial candidates are bounded and omit fields Jira can search, such
+        // as email. Only the empty query can reuse or populate this list.
+        if request.query.is_empty()
+            && let (Some(cache), Some(clock)) = (&self.cache, &self.clock)
+        {
             let now = clock.now();
             let cached = cache
                 .cached_assignable_users(&request.site_id, &request.locator)
                 .await?;
-            match cached.filter(|cached| {
+            cancellation.check()?;
+            let mut users = match cached.filter(|cached| {
                 IssueEditCachePolicy::cache_is_fresh(cached.fetched_at, now, ISSUE_EDIT_CACHE_TTL)
             }) {
                 Some(cached) => {
@@ -87,10 +92,7 @@ impl IssueEditService {
                     cached.users
                 }
                 None => {
-                    // The cache is populated only by Jira's empty, bounded
-                    // candidate query. Typed searches then remain local.
                     let fetch_request = AssignableUserSearchRequest {
-                        query: String::new(),
                         limit: MAX_ASSIGNABLE_USER_SEARCH_LIMIT,
                         ..request.clone()
                     };
@@ -110,28 +112,24 @@ impl IssueEditService {
                         .await?;
                     users
                 }
-            }
-        } else {
-            self.editor
-                .search_assignable_users(&request, cancellation)
-                .await?
-        };
-        cancellation.check()?;
-        if self.cache.is_some() {
-            Ok(IssueEditCachePolicy::filter_assignable_users(
-                users,
-                &request.query,
-                request.limit,
-            ))
-        } else {
-            validate_assignable_users(&users, &request.site_id)?;
-            if users.len() > request.limit {
-                return Err(upstream(
-                    "Jira returned more assignable users than requested",
-                ));
-            }
-            Ok(users)
+            };
+            cancellation.check()?;
+            users.truncate(request.limit);
+            return Ok(users);
         }
+
+        let users = self
+            .editor
+            .search_assignable_users(&request, cancellation)
+            .await?;
+        cancellation.check()?;
+        validate_assignable_users(&users, &request.site_id)?;
+        if users.len() > request.limit {
+            return Err(upstream(
+                "Jira returned more assignable users than requested",
+            ));
+        }
+        Ok(users)
     }
 
     pub async fn available_transitions(

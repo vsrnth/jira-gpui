@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, RwLock};
 
-use jira_domain::{IssueId, IssueKey, JiraSiteId, Timestamp, User};
+use jira_domain::{IssueId, IssueKey, JiraSiteId, Timestamp};
 use time::Duration;
 
 use crate::IssueLocator;
@@ -22,23 +22,6 @@ impl IssueEditCachePolicy {
             && fetched_at
                 .checked_add(ttl)
                 .is_some_and(|expires_at| now < expires_at)
-    }
-
-    pub(crate) fn filter_assignable_users(
-        users: Vec<User>,
-        query: &str,
-        limit: usize,
-    ) -> Vec<User> {
-        let query = query.trim().to_lowercase();
-        users
-            .into_iter()
-            .filter(|user| {
-                query.is_empty()
-                    || user.display_name.to_lowercase().contains(&query)
-                    || user.account_id.as_str().to_lowercase().contains(&query)
-            })
-            .take(limit)
-            .collect()
     }
 
     pub(crate) fn transitions_are_fresh(
@@ -107,7 +90,7 @@ impl From<&IssueLocator> for IssueEditLocator {
 
 #[cfg(test)]
 mod tests {
-    use jira_domain::{AccountId, IssueId, IssueKey, JiraSiteId, User};
+    use jira_domain::{IssueId, IssueKey, JiraSiteId};
     use time::macros::datetime;
 
     use super::*;
@@ -143,38 +126,6 @@ mod tests {
             datetime!(2026-01-01 00:00 UTC),
             ttl,
         ));
-    }
-
-    #[test]
-    fn cached_user_filter_matches_display_name_and_account_case_insensitively() {
-        let users = vec![
-            User::new(
-                site("site-a"),
-                AccountId::new("alice-id").expect("account"),
-                "Alice Example",
-                None,
-                true,
-            ),
-            User::new(
-                site("site-a"),
-                AccountId::new("bob-id").expect("account"),
-                "Bob Example",
-                None,
-                true,
-            ),
-        ];
-
-        let by_name = IssueEditCachePolicy::filter_assignable_users(users.clone(), "ALICE", 10);
-        assert_eq!(by_name.len(), 1);
-        assert_eq!(by_name[0].display_name, "Alice Example");
-
-        let by_account = IssueEditCachePolicy::filter_assignable_users(users.clone(), "BOB-ID", 10);
-        assert_eq!(by_account.len(), 1);
-        assert_eq!(by_account[0].account_id.as_str(), "bob-id");
-
-        let bounded = IssueEditCachePolicy::filter_assignable_users(users, "", 1);
-        assert_eq!(bounded.len(), 1);
-        assert_eq!(bounded[0].display_name, "Alice Example");
     }
 
     #[test]

@@ -1482,7 +1482,17 @@ mod tests {
                 .lock()
                 .expect("queries lock")
                 .push(request.query.clone());
-            let users = self.users.clone();
+            let users = match request.query.as_str() {
+                "" => self.users.clone(),
+                "alias@example.com" => vec![User::new(
+                    request.site_id.clone(),
+                    account("carol-id"),
+                    "Carol Example",
+                    None,
+                    true,
+                )],
+                _ => Vec::new(),
+            };
             Box::pin(async move { Ok(users) })
         }
 
@@ -1782,7 +1792,7 @@ mod tests {
     }
 
     #[test]
-    fn issue_editor_cache_fetches_empty_users_once_and_filters_follow_up_queries_locally() {
+    fn issue_editor_caches_only_initial_candidates_and_forwards_typed_searches() {
         let editor = Arc::new(FakeIssueEditor::new());
         let workspace = make_edit_workspace(
             Arc::new(FakeJira::default()),
@@ -1790,44 +1800,23 @@ mod tests {
             editor.clone(),
         );
         let cancellation = CancellationToken::new();
+        let search = |query: &str| {
+            block_on(workspace.search_assignable_users(
+                edit_locator(),
+                query.into(),
+                10,
+                &cancellation,
+            ))
+            .expect("assignment candidates")
+        };
 
-        let all = block_on(workspace.search_assignable_users(
-            edit_locator(),
-            String::new(),
-            100,
-            &cancellation,
-        ))
-        .expect("initial candidates");
-        let alice = block_on(workspace.search_assignable_users(
-            edit_locator(),
-            "ALICE".into(),
-            100,
-            &cancellation,
-        ))
-        .expect("local filtered candidates");
-        let bob = block_on(workspace.search_assignable_users(
-            edit_locator(),
-            "bob-id".into(),
-            100,
-            &cancellation,
-        ))
-        .expect("local account-id filtered candidates");
-
-        assert_eq!(all.len(), 2);
-        assert_eq!(
-            alice
-                .iter()
-                .map(|user| user.display_name.as_str())
-                .collect::<Vec<_>>(),
-            ["Alice Example"]
-        );
-        assert_eq!(
-            bob.iter()
-                .map(|user| user.display_name.as_str())
-                .collect::<Vec<_>>(),
-            ["Bob Example"]
-        );
-        assert_eq!(editor.user_queries(), vec![String::new()]);
+        assert_eq!(search(""), editor.users);
+        let matches = search("alias@example.com");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].account_id, account("carol-id"));
+        assert!(search("Alice").is_empty());
+        assert_eq!(search(""), editor.users);
+        assert_eq!(editor.user_queries(), ["", "alias@example.com", "Alice"]);
     }
 
     #[test]
