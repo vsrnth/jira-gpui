@@ -1,5 +1,5 @@
 //! Native Shell app root, sign-in flow, workspace services, and navigation.
-use std::{rc::Rc, sync::Arc};
+use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use jira_application::{
     CancellationToken, DefaultPollingPolicy, JiraCommentWritePort, JiraIssueEditPort,
@@ -383,7 +383,34 @@ fn onboarding(
                 .child(view().flex_col().gap_1().child(text("Atlassian email").text_size(px(12.0)).font_weight(FontWeight(600))).child(input().test_id("onboarding-email").label("Atlassian email").placeholder("you@example.com").w_full().px_3().py_2().rounded_md().border_1().border_color(crate::layout::CONTROL_OUTLINE).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).app_class("focus-visible:ring-2 focus-visible:ring-primary").value(move || email.get()).on_change(move |value: &str| email.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_email(); } })))
                 .child(view().flex_col().gap_1().child(text("Scoped API token").text_size(px(12.0)).font_weight(FontWeight(600))).child(input().test_id("onboarding-token").label("Scoped API token").placeholder("Paste your scoped Jira API token").masked(true).w_full().px_3().py_2().rounded_md().border_1().border_color(crate::layout::CONTROL_OUTLINE).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).app_class("focus-visible:ring-2 focus-visible:ring-primary").value(move || api_token.get()).on_change(move |value: &str| api_token.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_token(); } })))
                 .child(text("Needs read:jira-user, read:jira-work, and write:jira-work scopes.").text_size(px(12.0)))
-                .child(checkbox().test_id("remember-credentials").indicator_class(Some("h-4 w-4 rounded-sm border border-input bg-background checked:bg-primary checked:border-primary".into())).checked(move || remember.get()).child(text("Remember securely in system keyring")).app_class("focus-visible:ring-2 focus-visible:ring-primary").on_change(move |checked: &bool| remember.set(*checked)))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            checkbox()
+                                .test_id("remember-credentials")
+                                .accessibility_label("Remember securely in system keyring")
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .indicator_class(Some(
+                                    "h-4 w-4 rounded-sm border border-input bg-background checked:bg-primary checked:border-primary flex items-center justify-center".into(),
+                                ))
+                                .indicator(
+                                    text(move || if remember.get() { "✓" } else { "" })
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight(700))
+                                        .accessibility_elements_hidden(true)
+                                        .text_color(move || nsh_base::theme().primary_foreground),
+                                )
+                                .checked(move || remember.get())
+                                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+                                .child(text("Remember securely in system keyring"))
+                                .on_change(move |checked: &bool| remember.set(*checked)),
+                        ),
+                )
                 .child(text("Credentials stay in the system keyring, never in app data. Jira writes always require explicit confirmation.").text_size(px(12.0)))
                 .child(button().test_id("connect-to-jira").disabled(move || busy.get() || !connection_enabled).disabled_style(|style| style.bg(rgb(0x9ca3af)).text_color(rgb(0xffffff))).w_full().px_4().py_2().rounded_md().bg(move || nsh_base::theme().primary).text_color(move || nsh_base::theme().primary_foreground).items_center().justify_center().app_class("focus-visible:ring-2 focus-visible:ring-primary").child(text(busy_copy)).on_press(move |_: &()| connect()))
                 .child(
@@ -583,7 +610,10 @@ fn workspace_shell(
                                     false,
                                     text("Account").into_element(),
                                     None,
-                                    Rc::new(move || (context.actions.get().open_settings)()),
+                                    Rc::new(move || {
+                                        context.settings_category.set("account".to_owned());
+                                        (context.actions.get().open_settings)();
+                                    }),
                                 )
                             } else {
                                 view().into_element()
@@ -720,6 +750,11 @@ fn navigation_rail(
 ) -> impl IntoElement {
     let nav_item =
         |label: &'static str, count: Rc<dyn Fn() -> String>, target: Section, id: &'static str| {
+            let count_id = match id {
+                "nav-updates" => "nav-updates-count",
+                "nav-team" => "nav-team-count",
+                _ => "nav-count",
+            };
             button()
                 .test_id(id)
                 .accessibility_label(label)
@@ -771,7 +806,18 @@ fn navigation_rail(
                             if collapsed.get() || badge.is_empty() {
                                 view().into_element()
                             } else {
+                                let badge_label = badge.clone();
                                 text(badge)
+                                    .test_id(count_id)
+                                    .label(match target {
+                                        Section::Updates => {
+                                            format!("{badge_label} unread issues")
+                                        }
+                                        Section::Team => {
+                                            format!("{badge_label} issues in progress")
+                                        }
+                                        _ => badge_label,
+                                    })
                                     .px_2()
                                     .py_1()
                                     .rounded_md()
@@ -799,17 +845,26 @@ fn navigation_rail(
     let issue_count: Rc<dyn Fn() -> String> =
         Rc::new(move || context.cached.get().issues.len().to_string());
     let updates_count: Rc<dyn Fn() -> String> = Rc::new(move || {
-        context
-            .cached
-            .get()
+        let cached = context.cached.get();
+        cached
             .events
             .iter()
             .filter(|event| event.read_state == jira_domain::UpdateReadState::Unread)
+            .map(|event| &event.issue_id)
+            .collect::<HashSet<_>>()
+            .len()
+            .to_string()
+    });
+    let team_count: Rc<dyn Fn() -> String> = Rc::new(move || {
+        context
+            .team_cached
+            .get()
+            .issues
+            .iter()
+            .filter(|issue| crate::secondary::in_progress(issue))
             .count()
             .to_string()
     });
-    let team_count: Rc<dyn Fn() -> String> =
-        Rc::new(move || context.team_cached.get().issues.len().to_string());
     view()
         .test_id("shell-sidebar")
         .role(AccessibilityRole::Navigation)
@@ -1992,6 +2047,18 @@ mod ui_automation_tests {
             .expect("fixture app starts headlessly");
         app.wait_for("id:workspace-shell")
             .expect("workspace shell is visible");
+        assert!(
+            app.screen()
+                .matches("label:3 issues in progress")
+                .expect("Team badge exposes its in-progress count"),
+            "the fixture Team badge matches the three in-progress table rows"
+        );
+        assert!(
+            app.screen()
+                .matches("label:3 unread issues")
+                .expect("Activity badge exposes its unique unread issue count"),
+            "the regular fixture Activity badge counts its three unique unread issues"
+        );
         app.press("id:nav-updates")
             .expect("activity navigation works");
         app.wait_for("id:updates-screen")

@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::action_button;
-use super::updates::{unread_event_count, visible_update_group_indices};
+use super::updates::{unread_event_count, unread_ticket_count, visible_update_group_indices};
 
 const ACTIVITY_SECONDARY: AdaptiveColor = AdaptiveColor::rgb(0x536075, 0xaab5c7);
 const UNREAD_FILTER_COUNT_WIDTH: f32 = 96.0;
@@ -85,7 +85,7 @@ mod tests {
 mod geometry_tests {
     use super::*;
     use crate::{live_workspace::CachedWorkspace, sample_data::sample_users};
-    use jira_domain::EventId;
+    use jira_domain::{EventId, IssueId};
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
 
@@ -96,6 +96,8 @@ mod geometry_tests {
                 let mut event = template.clone();
                 event.id = EventId::new(format!("activity-count-{index}"))
                     .expect("fixture event ID is valid");
+                event.issue_id = IssueId::new(format!("activity-ticket-{index}"))
+                    .expect("fixture issue ID is valid");
                 event
             })
             .collect()
@@ -502,7 +504,7 @@ fn activity_toolbar(
                                                         &cached.issues,
                                                         &users.get(),
                                                     );
-                                                format!("Unread · {}", unread_event_count(&groups))
+                                                format!("Unread · {}", unread_ticket_count(&groups))
                                             })
                                             .tabular_nums(),
                                         ),
@@ -539,15 +541,21 @@ fn activity_toolbar(
                                 ACTIVITY_SECONDARY
                             }
                         })
-                        .child(text(move || {
-                            let cached = context.cached.get();
-                            let groups = crate::presentation::update_groups_for_events(
-                                &cached.events,
-                                &cached.issues,
-                                &context.users.get(),
-                            );
-                            format!("All · {}", groups.len())
-                        }))
+                        .child(
+                            text(move || {
+                                let cached = context.cached.get();
+                                let groups = crate::presentation::update_groups_for_events(
+                                    &cached.events,
+                                    &cached.issues,
+                                    &context.users.get(),
+                                );
+                                format!("All · {}", groups.len())
+                            })
+                            .w(move || {
+                                px(UNREAD_FILTER_COUNT_WIDTH * nsh_core::element::font_scale())
+                            })
+                            .tabular_nums(),
+                        )
                         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                         .on_press(move |_: &()| update_filter.set(UpdateFilter::All))
                 }),
@@ -1007,6 +1015,9 @@ fn update_reading_pane(
     let status = issue
         .map(|issue| issue.status.name.clone())
         .unwrap_or_else(|| "Current status unavailable".to_owned());
+    let status_category = issue
+        .and_then(|issue| issue.status.category.clone())
+        .unwrap_or_else(|| "Uncategorized".to_owned());
     let priority = issue
         .and_then(|issue| issue.priority.name.clone())
         .unwrap_or_else(|| "No priority".to_owned());
@@ -1046,6 +1057,7 @@ fn update_reading_pane(
         .child(
             view()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .child(
@@ -1053,9 +1065,11 @@ fn update_reading_pane(
                         .text_size(px(13.0))
                         .text_color(ACTIVITY_SECONDARY),
                 )
-                .child(text("·").text_color(ACTIVITY_SECONDARY))
-                .child(text(status).text_size(px(13.0)))
-                .child(text("·").text_color(ACTIVITY_SECONDARY))
+                .child(crate::issues::status_badge(
+                    status,
+                    status_category.as_str(),
+                    "activity-status-badge",
+                ))
                 .child(text(priority).text_size(px(13.0))),
         )
         .child(

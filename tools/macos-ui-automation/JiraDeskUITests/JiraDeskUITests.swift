@@ -27,7 +27,19 @@ final class JiraDeskUITests: XCTestCase {
         let site = try require(siteGroup.descendants(matching: .textField).firstMatch, "Jira site field")
         let email = try require(emailGroup.descendants(matching: .textField).firstMatch, "Atlassian email field")
         let token = try require(tokenGroup.secureTextFields.firstMatch, "scoped API token field")
+        let remember = try require(app.checkBoxes["remember-credentials"], "remember credentials checkbox")
+        XCTAssertTrue(remember.label.contains("Remember securely in system keyring"),
+                      "the checkbox should keep its visible label in the same accessible control")
         let connect = try require(app.buttons["connect-to-jira"], "Connect to Jira")
+        assertBounded(remember, inside: window, name: "remember credentials checkbox")
+        XCTAssertTrue((remember.value as? String) == "1" || (remember.value as? Int) == 1,
+                      "remember credentials should start checked")
+        remember.click()
+        XCTAssertTrue((remember.value as? String) == "0" || (remember.value as? Int) == 0,
+                      "the checkbox should expose its unchecked state")
+        remember.click()
+        XCTAssertTrue((remember.value as? String) == "1" || (remember.value as? Int) == 1,
+                      "the checkbox should return to checked")
         for (label, field, name) in [
             (siteLabel, site, "site"),
             (emailLabel, email, "email"),
@@ -204,12 +216,20 @@ final class JiraDeskUITests: XCTestCase {
         account.click()
         attachWindowScreenshot(named: "nsh-account-settings", window: window)
         XCTAssertTrue(waitForSelected(settings, timeout: 4), "Account should open Settings without signing out")
+        let accountCategory = try require(
+            app.descendants(matching: .any)["settings-category-account"],
+            "Settings Jira account category"
+        )
+        XCTAssertTrue(accountCategory.isSelected, "Account should open the Jira account category")
+        assertBounded(accountCategory, inside: window, name: "Settings Jira account category")
         let appearanceCategory = try require(
             app.descendants(matching: .any)["settings-category-appearance"],
             "Settings Appearance tab"
         )
+        clickCenter(of: appearanceCategory, in: window)
+        XCTAssertTrue(waitForSelected(appearanceCategory, timeout: 3), "Appearance should be explicitly selectable")
+        XCTAssertFalse(accountCategory.isSelected, "selecting Appearance should clear Jira account selection")
         assertBounded(appearanceCategory, inside: window, name: "Settings Appearance tab")
-        XCTAssertTrue(appearanceCategory.isSelected, "Appearance should be the initially selected Settings tab")
         let systemAppearance = try require(
             app.descendants(matching: .any)["appearance-system"],
             "System appearance choice"
@@ -397,6 +417,15 @@ final class JiraDeskUITests: XCTestCase {
         XCTAssertTrue(waitForSelected(activity, timeout: 3), "Activity navigation should become selected")
         let activityToolbar = try require(app.groups["updates-toolbar"], "worst-case Activity toolbar")
         assertBounded(activityToolbar, inside: window, name: "worst-case Activity toolbar")
+        let stressUnread = try require(app.buttons["updates-filter-unread"], "worst-case Unread filter")
+        let stressAll = try require(app.buttons["updates-filter-all"], "worst-case All filter")
+        XCTAssertTrue(stressUnread.label.contains("Unread · 2"), "two unique issues should be unread")
+        XCTAssertTrue(stressAll.label.contains("All · 2"), "the fixture should contain two activity issues")
+        let unreadEventSummary = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@ OR value CONTAINS %@", "3 unread events", "3 unread events"
+        )).firstMatch
+        XCTAssertTrue(unreadEventSummary.waitForExistence(timeout: 3),
+                      "the Activity summary should retain the distinct total of three unread events")
         attachWindowScreenshot(named: "nsh-stress-compact-activity", window: window, activateApp: true)
 
         team.click()
@@ -505,12 +534,12 @@ final class JiraDeskUITests: XCTestCase {
         let markRead = try require(app.buttons["update-pane-mark-read"], "Mark selected activity read")
         markRead.click()
         XCTAssertTrue(waitForLabel(of: unread, containing: "2"),
-                      "marking the selected issue read should decrement the unread event count")
+                      "marking the selected issue read should decrement the unread ticket count")
         all.click()
         let markAllRead = try require(app.buttons["updates-mark-all-read"], "Mark all activity read")
         markAllRead.click()
         XCTAssertTrue(unread.waitForExistence(timeout: 3))
-        XCTAssertTrue(unread.label.contains("0"), "the fixture feed should report zero unread events")
+        XCTAssertTrue(unread.label.contains("0"), "the fixture feed should report zero unread tickets")
         activityRow.click()
         XCTAssertTrue(reader.waitForExistence(timeout: 3), "read activity remains available in All")
 
@@ -519,20 +548,27 @@ final class JiraDeskUITests: XCTestCase {
         let table = try require(app.descendants(matching: .any)["team-ticket-table"], "native Team tickets table")
         assertBounded(table, inside: window, name: "Team tickets table")
         let ageHeader = try require(app.buttons["sort:age"], "sortable Age column header")
-        let newestFirst = try require(app.staticTexts["DESK-184"], "DESK-184 team table row")
-        let oldestPosition = try require(app.staticTexts["DESK-171"], "DESK-171 team table row")
+        XCTAssertTrue(table.frame.contains(ageHeader.frame), "Age header should remain visible inside the Team table")
+        let newestFirst = try require(table.staticTexts["DESK-184"], "DESK-184 team table row")
+        let oldestPosition = try require(table.staticTexts["DESK-171"], "DESK-171 team table row")
         XCTAssertLessThan(oldestPosition.frame.minY, newestFirst.frame.minY,
                           "default Age descending should place the older team ticket first")
-        ageHeader.click()
+        assertBounded(ageHeader, inside: window, name: "Age sort header")
+        clickCenter(of: ageHeader, in: window)
         XCTAssertTrue(waitForY(of: newestFirst, lessThan: oldestPosition.frame.minY),
                       "switching Age to ascending should reverse the native table row order")
-        let selectedTeamRow = try require(app.staticTexts["DESK-184"], "sorted DESK-184 team row")
+        let selectedTeamRow = try require(table.staticTexts["DESK-184"], "sorted DESK-184 team row")
+        XCTAssertTrue(table.frame.contains(selectedTeamRow.frame), "sorted Team row should remain visible inside the table")
         assertBounded(selectedTeamRow, inside: window, name: "selected Team table row")
-        selectedTeamRow.click()
+        clickCenter(of: selectedTeamRow, in: window)
         let detail = try require(app.groups["team-issue-detail"], "read-only Team issue detail")
         assertBounded(detail, inside: window, name: "Team issue detail")
         XCTAssertTrue(detail.staticTexts["DESK-184"].exists || detail.label.contains("DESK-184"),
                       "selecting a different table row should update the Team detail")
+        let teamStatus = try require(detail.descendants(matching: .any)["team-status-badge"], "Team detail In Progress status")
+        XCTAssertTrue(teamStatus.label == "In Progress" || (teamStatus.value as? String) == "In Progress",
+                      "Team detail should expose the current issue status")
+        assertBounded(teamStatus, inside: window, name: "Team detail In Progress status")
         XCTAssertTrue(app.buttons["team-open-in-issues"].exists, "Team detail should offer navigation to Issues")
         attachWindowScreenshot(named: "team-desktop", window: window)
         app.buttons["team-open-in-issues"].click()
@@ -556,7 +592,12 @@ final class JiraDeskUITests: XCTestCase {
             "compact DESK-184 activity group"
         )
         activityRow.click()
-        XCTAssertTrue(try require(app.groups["update-reading-pane"], "compact Activity reader").waitForExistence(timeout: 3))
+        let reader = try require(app.groups["update-reading-pane"], "compact Activity reader")
+        let statusBadge = try require(reader.descendants(matching: .any)["activity-status-badge"], "compact Activity In Progress status")
+        XCTAssertTrue(statusBadge.label == "In Progress" || (statusBadge.value as? String) == "In Progress",
+                      "compact Activity should expose the current issue status")
+        assertBounded(statusBadge, inside: window, name: "compact Activity In Progress status")
+        XCTAssertTrue(reader.waitForExistence(timeout: 3))
         let activityBack = try require(app.buttons["update-reading-back"], "compact Activity Back")
         assertCompactBack(activityBack, inside: window, name: "compact Activity Back",
                           accessibleName: "Back to activity")
@@ -581,6 +622,10 @@ final class JiraDeskUITests: XCTestCase {
         clickCenter(of: ticket, in: window)
         let detail = try require(app.groups["team-issue-detail"], "compact read-only Team detail")
         assertBounded(detail, inside: window, name: "compact Team detail")
+        let teamStatus = try require(detail.descendants(matching: .any)["team-status-badge"], "compact Team In Progress status")
+        XCTAssertTrue(teamStatus.label == "In Progress" || (teamStatus.value as? String) == "In Progress",
+                      "compact Team detail should expose the current issue status")
+        assertBounded(teamStatus, inside: window, name: "compact Team In Progress status")
         let detailIssueKey = try require(
             detail.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", "DESK-184", "DESK-184"))
                 .firstMatch,
@@ -633,16 +678,21 @@ final class JiraDeskUITests: XCTestCase {
         assertBounded(menu, inside: window, name: "Comment options menu")
         let writeComment = try require(menu.buttons["Write comment"], "Write comment menu action")
         XCTAssertFalse(writeComment.isEnabled, "fixture without a live workspace must not enable comment writing")
-        XCTAssertTrue(menu.buttons["View comments"].exists, "a collapsed section should offer View comments")
+        let viewComments = try require(menu.buttons["View comments"], "View comments menu action")
+        assertBounded(viewComments, inside: window, name: "View comments menu action")
+        assertBounded(writeComment, inside: window, name: "disabled Write comment menu action")
+        XCTAssertLessThan(viewComments.frame.minY, writeComment.frame.minY,
+                          "compact menu actions should remain in their intended vertical order")
         attachWindowScreenshot(named: "comment-options-menu-open", window: window)
 
         options.click()
-        XCTAssertFalse(menu.exists, "the options disclosure should dismiss its menu")
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 3), "the options disclosure should dismiss its menu")
         options.click()
         XCTAssertTrue(menu.waitForExistence(timeout: 3), "the options disclosure should reopen its menu")
         let reopenedViewComments = try require(menu.buttons["View comments"], "reopened View comments action")
-        reopenedViewComments.click()
-        XCTAssertFalse(menu.exists, "choosing View comments should dismiss the menu")
+        assertBounded(reopenedViewComments, inside: window, name: "reopened View comments action")
+        clickCenter(of: reopenedViewComments, in: window)
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 3), "choosing View comments should dismiss the menu")
         options.click()
         XCTAssertTrue(menu.waitForExistence(timeout: 3), "menu should reopen to expose the routed section state")
         XCTAssertTrue(menu.buttons["Hide comments and attachments"].exists,
@@ -650,7 +700,7 @@ final class JiraDeskUITests: XCTestCase {
         assertBounded(comments, inside: window, name: "Comments disclosure after menu routing")
         attachWindowScreenshot(named: "comment-options-view-comments", window: window)
         options.click()
-        XCTAssertFalse(menu.exists, "the options disclosure should close after routing is verified")
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 3), "the options disclosure should close after routing is verified")
     }
 
     private func verifyCompactMarkActivityRead(in window: XCUIElement) throws {
@@ -675,7 +725,7 @@ final class JiraDeskUITests: XCTestCase {
 
         let unreadCountUpdated = waitForLabel(of: unread, containing: "Unread · 2")
             || app.staticTexts["Unread · 2"].waitForExistence(timeout: 3)
-        XCTAssertTrue(unreadCountUpdated, "marking one row read should decrement the unread count by one")
+        XCTAssertTrue(unreadCountUpdated, "marking one row read should decrement the unread ticket count by one")
         XCTAssertTrue(unread.isSelected, "mark-read should leave the Unread filter selected")
         XCTAssertFalse(groups.matching(NSPredicate(format: "label CONTAINS %@", "DESK-184")).firstMatch.exists,
                       "the read DESK-184 group should leave the Unread view")

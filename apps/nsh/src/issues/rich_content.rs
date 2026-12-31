@@ -8,6 +8,9 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use url::Url;
 
+const CONTENT_IMAGE_OUTLINE: &str =
+    "outline outline-1 outline-offset-[-1px] outline-black/10 dark:outline-white/10";
+
 pub(super) fn image_ids(
     documents: &[&RichTextDocument],
 ) -> Vec<(
@@ -126,6 +129,7 @@ pub(super) fn render_gallery(
                     .label(label)
                     .w_full()
                     .max_w(px(480.0))
+                    .app_class(CONTENT_IMAGE_OUTLINE)
             }))
             .into_element()
     })
@@ -429,6 +433,7 @@ fn render_blocks(
                                             .label(label.clone())
                                             .w_full()
                                             .h_full()
+                                            .app_class(CONTENT_IMAGE_OUTLINE)
                                             .object_fit(nsh_core::element::ResizeMode::Contain),
                                     ),
                                 )
@@ -618,6 +623,37 @@ mod tests {
             alt_text: None,
             width: None,
             height: None,
+        }
+    }
+
+    #[test]
+    fn content_image_outline_resolves_as_a_one_point_inset_in_both_appearances() {
+        let theme = nsh_core::tailwind::Theme::default();
+        let classes = nsh_core::tailwind::parse(&theme, CONTENT_IMAGE_OUTLINE);
+        assert!(
+            classes.unknown().is_empty(),
+            "NSH must recognize every outline utility"
+        );
+        assert_ne!(classes.deps() & nsh_core::tailwind::deps::DARK, 0);
+
+        for (dark, expected_color) in [(false, 0x0000_001a), (true, 0xffff_ff1a)] {
+            let context = nsh_core::tailwind::Context {
+                env: nsh_core::tailwind::ClassEnvironment {
+                    dark,
+                    ..Default::default()
+                },
+                window: Size::new(px(320.0), px(240.0)),
+                rtl: false,
+                states: 0,
+                position: 0,
+                group: &|_| 0,
+            };
+            let mut style = nsh_core::Style::default();
+            let mut props = nsh_core::tailwind::ClassProps::default();
+            classes.apply(&context, &theme, &mut style, &mut props, |_| {});
+            assert_eq!(style.view.outline.width, px(1.0));
+            assert_eq!(style.view.outline.offset, px(-1.0));
+            assert_eq!(style.view.outline.color, nsh_core::Color(expected_color));
         }
     }
 

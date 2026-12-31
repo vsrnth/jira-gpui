@@ -662,14 +662,11 @@ fn team_issue_detail(
                                 .flex_wrap()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    text(issue.status.name.clone())
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(move || nsh_base::theme().secondary)
-                                        .text_size(px(12.0)),
-                                )
+                                .child(crate::issues::status_badge(
+                                    issue.status.name.clone(),
+                                    category.as_str(),
+                                    "team-status-badge",
+                                ))
                                 .child(
                                     text(issue.issue_type.name.clone())
                                         .text_size(px(13.0))

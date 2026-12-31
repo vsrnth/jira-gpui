@@ -126,7 +126,7 @@ pub(crate) fn sort_team_rows(rows: &mut [TeamTicketRow], sort: TeamSort) {
     });
 }
 
-fn in_progress(issue: &Issue) -> bool {
+pub(crate) fn in_progress(issue: &Issue) -> bool {
     let category = issue
         .status
         .category

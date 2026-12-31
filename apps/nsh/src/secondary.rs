@@ -5,8 +5,6 @@ mod team;
 mod team_view;
 mod updates;
 
-#[cfg(test)]
-use jira_domain::Issue;
 use nsh_base::{button, input, tab, tabs};
 use nsh_core::prelude::*;
 
@@ -16,6 +14,7 @@ use crate::{
 };
 
 pub(crate) use activity_view::render_updates;
+pub(crate) use team::in_progress;
 pub(crate) use team_view::render_team;
 
 fn action_button(label: &'static str, id: &'static str, action: impl Fn() + 'static) -> AnyElement {
@@ -24,18 +23,6 @@ fn action_button(label: &'static str, id: &'static str, action: impl Fn() + 'sta
         .child(text(label))
         .on_press(move |_: &()| action())
         .into_element()
-}
-
-#[cfg(test)]
-fn is_in_progress(issue: &Issue) -> bool {
-    let category = issue
-        .status
-        .category
-        .as_deref()
-        .filter(|category| !category.trim().is_empty())
-        .unwrap_or(issue.status.name.as_str());
-    category.trim().eq_ignore_ascii_case("in progress")
-        || category.trim().eq_ignore_ascii_case("indeterminate")
 }
 
 fn detail_pair(label: &'static str, value: String) -> AnyElement {
@@ -407,15 +394,33 @@ fn settings_category_button(
     };
     tab()
         .test_id(id)
+        .accessibility_label(label)
         .selected(move || current.get() == category)
-        .selected_style(|style| {
-            style
-                .border_b_1()
-                .border_color(AdaptiveColor::rgb(0x315E91, 0x91BCEB))
-                .bg(AdaptiveColor::rgb(0xE7F1FC, 0x1B3045))
+        .px_3()
+        .py_1()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(move || {
+            if current.get() == category {
+                nsh_base::theme().primary
+            } else {
+                nsh_base::theme().border
+            }
         })
-        .border_b_1()
-        .border_color(move || nsh_base::theme().border)
+        .bg(move || {
+            if current.get() == category {
+                AdaptiveColor::rgb(0xE7F1FC, 0x1B3045)
+            } else {
+                nsh_base::theme().background
+            }
+        })
+        .text_color(move || {
+            if current.get() == category {
+                AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)
+            } else {
+                nsh_base::theme().secondary_foreground
+            }
+        })
         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
         .child(text(label))
         .on_press(move |_: &()| current.set(category.to_owned()))
@@ -523,21 +528,35 @@ fn appearance_button(
         })
         .accessibility_label(label)
         .border_2()
+        .px_3()
+        .py_1()
+        .rounded(px(6.0))
         .border_color(move || nsh_base::theme().border)
+        .bg(move || nsh_base::theme().background)
         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-        .child(text(move || {
-            if is_selected() {
-                format!("✓ {label}")
-            } else {
-                format!("  {label}")
-            }
-        }))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(
+                    text(move || if is_selected() { "✓" } else { " " })
+                        .test_id(match preference {
+                            AppearancePreference::System => "appearance-system-check",
+                            AppearancePreference::Light => "appearance-light-check",
+                            AppearancePreference::Dark => "appearance-dark-check",
+                        })
+                        .w(px(12.0))
+                        .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)),
+                )
+                .child(text(label)),
+        )
         .on_press(move |_: &()| (actions.get().set_appearance)(preference))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_in_progress;
+    use super::in_progress;
 
     #[cfg(all(feature = "ui-automation", target_os = "macos"))]
     use super::{render_settings, render_team, render_updates};
@@ -561,14 +580,14 @@ mod tests {
             .next()
             .expect("fixture has an issue");
         issue.status.category = Some("indeterminate".to_owned());
-        assert!(is_in_progress(&issue));
+        assert!(in_progress(&issue));
 
         issue.status.category = None;
         issue.status.name = "In Progress".to_owned();
-        assert!(is_in_progress(&issue));
+        assert!(in_progress(&issue));
 
         issue.status.category = Some("done".to_owned());
-        assert!(!is_in_progress(&issue));
+        assert!(!in_progress(&issue));
     }
 
     #[cfg(all(feature = "ui-automation", target_os = "macos"))]
@@ -852,11 +871,24 @@ mod tests {
             app.wait_for("id:appearance-system")
                 .expect("appearance choices are visible");
             assert_eq!(app.screen().selected("id:appearance-system"), Ok(true));
-            assert!(app.screen().matches("text:✓ System").unwrap());
+            assert!(
+                app.screen()
+                    .matches("id:appearance-system >> text:✓")
+                    .expect("System appearance checkmark selector is valid")
+            );
             app.press("id:appearance-light")
                 .expect("appearance choice is operable");
             assert_eq!(app.screen().selected("id:appearance-light"), Ok(true));
-            assert!(app.screen().matches("text:✓ Light").unwrap());
+            assert!(
+                app.screen()
+                    .matches("id:appearance-light >> text:✓")
+                    .expect("Light appearance checkmark selector is valid")
+            );
+            assert!(
+                !app.screen()
+                    .matches("id:appearance-system >> text:✓")
+                    .expect("deselected System appearance selector is valid")
+            );
 
             app.press("id:settings-category-team")
                 .expect("team preference tab is accessible");

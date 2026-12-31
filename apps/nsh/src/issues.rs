@@ -1446,8 +1446,6 @@ fn issue_row(
     let style_assignee_id = style_issue_id.clone();
     let style_priority_id = style_issue_id.clone();
     let style_updated_id = style_issue_id.clone();
-    let (status_background, status_foreground) =
-        status_colors(status.as_str(), status_category.as_str());
     button()
         .accessibility_label(format!("Open {issue_key}: {summary}"))
         .selected(move || selected_for_semantics.get().as_ref() == Some(&style_issue_id))
@@ -1544,19 +1542,11 @@ fn issue_row(
                                         }),
                                 ),
                         )
-                        .child(
-                            text(status)
-                                .test_id("issue-status-badge")
-                                .flex_shrink_0()
-                                .max_w(relative(1.0))
-                                .px_2()
-                                .py_1()
-                                .rounded(px(6.0))
-                                .bg(move || status_background)
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight(600))
-                                .text_color(move || status_foreground),
-                        ),
+                        .child(status_badge(
+                            status,
+                            status_category.as_str(),
+                            "issue-status-badge",
+                        )),
                 )
                 .child(
                     text(summary)
@@ -1619,6 +1609,27 @@ fn status_colors(status: &str, category: &str) -> (AdaptiveColor, AdaptiveColor)
             AdaptiveColor::rgb(0x425168, 0xE2E8F1),
         )
     }
+}
+
+pub(crate) fn status_badge(
+    status: impl Into<SharedString>,
+    category: &str,
+    test_id: &'static str,
+) -> AnyElement {
+    let status = status.into();
+    let (background, foreground) = status_colors(status.as_ref(), category);
+    text(status)
+        .test_id(test_id)
+        .flex_shrink_0()
+        .max_w(relative(1.0))
+        .px_2()
+        .py_1()
+        .rounded(px(6.0))
+        .bg(move || background)
+        .text_size(px(11.0))
+        .font_weight(FontWeight(600))
+        .text_color(move || foreground)
+        .into_element()
 }
 
 fn linked_issue_section(
@@ -1852,6 +1863,80 @@ fn issue_comment_options_toggle(open: Signal<bool>, progress: AnimatedValue) -> 
         .child(text("···"))
 }
 
+fn comment_options_row(
+    label: &'static str,
+    id: &'static str,
+    enabled: bool,
+    action: impl Fn() + 'static,
+) -> AnyElement {
+    button()
+        .test_id(id)
+        .accessibility_label(label)
+        .disabled(!enabled)
+        .w_full()
+        .min_h(px(36.0))
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .items_start()
+        .justify_center()
+        .text_color(move || {
+            if enabled {
+                nsh_base::theme().foreground
+            } else {
+                nsh_base::theme().muted_foreground
+            }
+        })
+        .app_class(
+            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60",
+        )
+        .child(text(label))
+        .on_press(move |_: &()| action())
+        .into_element()
+}
+
+fn comment_options_menu(
+    opacity: &impl Animated,
+    scale: &impl Animated,
+    view_label: &'static str,
+    write_enabled: bool,
+    view_action: impl Fn() + 'static,
+    write_action: impl Fn() + 'static,
+) -> AnyElement {
+    view()
+        .test_id("issue-comment-options-menu")
+        .role(AccessibilityRole::Menu)
+        .flex_col()
+        .items_stretch()
+        .self_end()
+        .gap_1()
+        .w(px(208.0))
+        .max_w(relative(1.0))
+        .p_1()
+        .mr_3()
+        .rounded_md()
+        .border_1()
+        .border_color(move || nsh_base::theme().border)
+        .bg(move || nsh_base::theme().background)
+        .shadow_lg()
+        .origin_top_right()
+        .bind_opacity(opacity)
+        .bind_scale(scale)
+        .child(comment_options_row(
+            view_label,
+            "issue-comment-view",
+            true,
+            view_action,
+        ))
+        .child(comment_options_row(
+            "Write comment",
+            "issue-comment-write",
+            write_enabled,
+            write_action,
+        ))
+        .into_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn detail_panel(
     detail: Signal<DetailState>,
@@ -2002,8 +2087,6 @@ fn detail_panel(
         let markdown = issue.rich_description.as_ref().and_then(rich_content::legacy_markdown_source);
         let issue_key_for_breadcrumb = issue.key.to_string();
         let status_category = issue.status.category.clone().unwrap_or_else(|| "Uncategorized".to_owned());
-        let (detail_status_bg, detail_status_fg) =
-            status_colors(issue.status.name.as_str(), status_category.as_str());
         let show_distinct_category = !status_category.eq_ignore_ascii_case(&issue.status.name);
         let property_rows = [
             ("Assignee", issue_view.assignee.clone()),
@@ -2227,7 +2310,11 @@ fn detail_panel(
                 .child(text(format!("{}  /  {}", issue.project.name, issue_key_for_breadcrumb)).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
                 .child(text(issue.summary.clone()).test_id("issue-detail-heading").w_full().mt_1().text_size(px(28.0)).font_weight(FontWeight(700)))
                 .child(view().flex_row().flex_wrap().items_center().gap_2().mt_1()
-                    .child(text(issue.status.name.clone()).flex_shrink_0().max_w(relative(1.0)).px_2().py_1().rounded(px(6.0)).bg(move || detail_status_bg).text_size(px(11.0)).font_weight(FontWeight(600)).text_color(move || detail_status_fg))
+                    .child(status_badge(
+                        issue.status.name.clone(),
+                        status_category.as_str(),
+                        "issue-detail-status-badge",
+                    ))
                     .child(if show_distinct_category { text(status_category).text_size(px(11.0)).text_color(move || nsh_base::theme().muted_foreground).into_element() } else { view().into_element() })
                     .child(text(issue.issue_type.name.clone()).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
                     .child(text(issue_view.priority.clone()).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground)))
@@ -2248,31 +2335,33 @@ fn detail_panel(
                 )).into_element() } else { view().into_element() })
             .child(dynamic(move || {
                 if !comment_options_open.get() { return view().into_element(); }
-                view().test_id("issue-comment-options-menu").role(AccessibilityRole::Menu).flex_col().items_end().gap_1().p_2().mr_3()
-                    .origin_top_right()
-                    .bind_opacity(&menu_opacity)
-                    .bind_scale(&menu_scale)
-                    .child(button().accessibility_label(if comments_open.get() { "Hide comments and attachments" } else { "View comments" })
-                        .on_press(move || {
-                            let open = !comments_open.get();
-                            comments_open.set(open);
-                            attachments_open.set(open);
-                            comments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
-                            attachments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
-                            comment_options_open.set(false);
-                        })
-                        .child(text(move || if comments_open.get() { "Hide comments and attachments" } else { "View comments" })))
-                    .child(button().accessibility_label("Write comment")
-                        .disabled(workspace.get().is_none())
-                        .on_press(move || {
-                            if workspace.get().is_none() { return; }
-                            comments_open.set(true);
-                            comments_chevron_rotation.set(90.0);
-                            comment_composer_open.set(true);
-                            comment_options_open.set(false);
-                        })
-                        .child(text("Write comment")))
-                    .into_element()
+                comment_options_menu(
+                    &menu_opacity,
+                    &menu_scale,
+                    if comments_open.get() {
+                        "Hide comments and attachments"
+                    } else {
+                        "View comments"
+                    },
+                    workspace.get().is_some(),
+                    move || {
+                        let open = !comments_open.get();
+                        comments_open.set(open);
+                        attachments_open.set(open);
+                        comments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
+                        attachments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
+                        comment_options_open.set(false);
+                    },
+                    move || {
+                        if workspace.get().is_none() {
+                            return;
+                        }
+                        comments_open.set(true);
+                        comments_chevron_rotation.set(90.0);
+                        comment_composer_open.set(true);
+                        comment_options_open.set(false);
+                    },
+                )
             }))
             .child(dynamic({
                 let comments = detail_view.comments.clone();
@@ -3026,20 +3115,7 @@ mod accessibility_fixture_tests {
                 if !open.get() {
                     return view().into_element();
                 }
-                view()
-                    .test_id("issue-comment-options-menu")
-                    .role(AccessibilityRole::Menu)
-                    .flex_col()
-                    .p_2()
-                    .origin_top_right()
-                    .bind_opacity(&opacity)
-                    .bind_scale(&scale)
-                    .child(
-                        button()
-                            .accessibility_label("View comments")
-                            .child(text("View comments")),
-                    )
-                    .into_element()
+                comment_options_menu(&opacity, &scale, "View comments", false, || {}, || {})
             }))
     }
 
@@ -3162,7 +3238,10 @@ mod accessibility_fixture_tests {
 
     #[test]
     fn comment_options_pointer_press_mounts_menu_and_updates_expanded_state() {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<CommentOptionsFixture>()))
+        let mut config = EngineConfig::new(Root::of::<CommentOptionsFixture>());
+        config.viewport = Size::new(px(320.0), px(240.0));
+        config.environment.window = config.viewport;
+        let mut app = Headless::start(config)
             .expect("local comment options fixture starts without Jira access");
         app.wait_for("id:issue-comment-options-toggle")
             .expect("comment options trigger is rendered");
@@ -3182,7 +3261,44 @@ mod accessibility_fixture_tests {
         );
         app.wait_for("id:issue-comment-options-menu")
             .expect("pointer press mounts the options menu");
-        assert!(app.screen().matches("label:View comments").unwrap());
+        assert!(
+            app.screen()
+                .matches("label:View comments")
+                .expect("View comments action is accessible")
+        );
+        assert!(
+            app.screen()
+                .matches("label:Write comment")
+                .expect("Write comment action is accessible while disabled")
+        );
+        assert_eq!(
+            app.screen()
+                .accessibility_state("id:issue-comment-write")
+                .map(|state| state.disabled),
+            Ok(true),
+            "fixture write action is visibly and semantically disabled without a workspace"
+        );
+        let menu = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.test_id.as_deref() == Some("issue-comment-options-menu"))
+            .expect("menu has a stable layout node");
+        assert!(menu.bounds.origin.x.0 >= 0.0);
+        assert!(menu.bounds.origin.x.0 + menu.bounds.size.width.0 <= 320.0);
+        for id in ["issue-comment-view", "issue-comment-write"] {
+            let row = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.test_id.as_deref() == Some(id))
+                .expect("menu action row has a stable layout node");
+            assert!(row.bounds.origin.y.0 >= menu.bounds.origin.y.0);
+            assert!(
+                row.bounds.origin.y.0 + row.bounds.size.height.0
+                    <= menu.bounds.origin.y.0 + menu.bounds.size.height.0
+            );
+        }
         assert_eq!(
             app.screen()
                 .accessibility_state("id:issue-comment-options-toggle")

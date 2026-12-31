@@ -60,14 +60,21 @@ fn normalized_category(issue: &Issue) -> String {
     }
 }
 
-/// Sum unread events rather than unread tickets, matching the filter label.
+/// Sum unread events for the activity summary; filter badges count tickets.
 pub(crate) fn unread_event_count(groups: &[UpdateGroupViewModel]) -> usize {
     groups.iter().map(|group| group.unread_count).sum()
 }
 
+/// Count issue groups with at least one unread event for the Unread filter.
+pub(crate) fn unread_ticket_count(groups: &[UpdateGroupViewModel]) -> usize {
+    groups.iter().filter(|group| group.unread).count()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{normalized_category, unread_event_count, visible_update_group_indices};
+    use super::{
+        normalized_category, unread_event_count, unread_ticket_count, visible_update_group_indices,
+    };
     use crate::{
         presentation::{IssueStatusFilter, UpdateFilter, update_groups_for_events},
         sample_data::{sample_issues, sample_updates, sample_users},
@@ -151,6 +158,10 @@ mod tests {
         assert_eq!(
             unread_event_count(&groups),
             groups.iter().map(|g| g.unread_count).sum::<usize>()
+        );
+        assert_eq!(
+            unread_ticket_count(&groups),
+            groups.iter().filter(|group| group.unread).count()
         );
     }
 
