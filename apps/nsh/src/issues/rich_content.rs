@@ -1,12 +1,126 @@
 //! Bounded, transport-neutral rendering helpers for Jira's structured text.
 
-use std::sync::Arc;
+mod find;
+mod reader;
+mod viewer;
+
+use std::{rc::Rc, sync::Arc};
 
 use jira_domain::{RichBlock, RichInline, RichMark, RichTextDocument};
 use nsh_base::text_view::{MarkdownOptions, TextViewLinkPressEvent, TextViewLinks, text_view};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use url::Url;
+
+use crate::presentation::CommentViewModel;
+
+pub(super) fn reader_tools(
+    detail: &jira_domain::IssueDetail,
+    images: Signal<Vec<(String, ImageSrc)>>,
+    generation: Signal<u64>,
+    site_label: Signal<String>,
+    detail_view: &crate::presentation::IssueDetailViewModel,
+) -> AnyElement {
+    let issue = &detail.core.issue;
+    let url = reader::browse_url(&site_label.get(), issue.key.as_str());
+    reader::actions(
+        Rc::new(reader::Reader {
+            key: issue.key.to_string(),
+            summary: issue.summary.clone(),
+            data: detail_view.clone(),
+            url,
+        }),
+        Some(reader::Launcher { images, generation }),
+    )
+}
+
+fn tool_button(label: &'static str, id: &'static str, action: impl Fn() + 'static) -> AnyElement {
+    nsh_base::button()
+        .test_id(id)
+        .accessibility_label(label)
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .app_class("hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary")
+        .on_press(action)
+        .child(
+            text(label)
+                .text_size(px(12.0))
+                .text_color(move || nsh_base::theme().primary),
+        )
+        .into_element()
+}
+
+pub(super) fn copy_comment(body: String) -> AnyElement {
+    tool_button("Copy comment", "issue-copy-comment", move || {
+        set_clipboard(body.clone())
+    })
+}
+
+fn comment_row(comment: &CommentViewModel, images: Signal<Vec<(String, ImageSrc)>>) -> AnyElement {
+    let body = comment
+        .rich_body
+        .as_ref()
+        .map(|doc| render_document(doc, images).into_element())
+        .unwrap_or_else(|| text(comment.body.clone()).select_text().into_element());
+    view()
+        .flex_col()
+        .w_full()
+        .min_w(px(0.0))
+        .gap_1()
+        .p_2()
+        .border_b_1()
+        .border_color(move || nsh_base::theme().border)
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .child(
+                    text(comment.author.clone())
+                        .font_weight(FontWeight(600))
+                        .flex_1()
+                        .min_w(px(0.0)),
+                )
+                .child(text(comment.created.clone()).text_size(px(11.0)))
+                .child(copy_comment(comment.body.clone())),
+        )
+        .child(body)
+        .child(
+            comment
+                .updated
+                .as_ref()
+                .map(|updated| text(format!("Edited {updated}")).text_size(px(10.0))),
+        )
+        .into_element()
+}
+
+pub(super) fn render_comments(
+    comments: Rc<Vec<CommentViewModel>>,
+    images: Signal<Vec<(String, ImageSrc)>>,
+) -> AnyElement {
+    // Keep small threads mounted for native selection across the entire thread.
+    // Larger snapshots use the enclosing issue scroll view, never a nested scroller.
+    if comments.len() < 80 {
+        return view()
+            .flex_col()
+            .gap_2()
+            .children(comments.iter().map(|comment| comment_row(comment, images)))
+            .into_element();
+    }
+    let count = comments.len();
+    virtual_list(count, move |position| {
+        let comments = comments.clone();
+        dynamic(move || comment_row(&comments[position.index()], images))
+    })
+    .test_id("issue-comment-thread")
+    .keys(move || 0..count)
+    .viewport(ListViewport::Parent)
+    .estimated_item_size(px(120.0))
+    .w_full()
+    .into_element()
+}
 
 const CONTENT_IMAGE_OUTLINE: &str =
     "outline outline-1 outline-offset-[-1px] outline-black/10 dark:outline-white/10";
@@ -125,11 +239,7 @@ pub(super) fn render_gallery(
                     .get(&id)
                     .cloned()
                     .unwrap_or_else(|| format!("Jira image {id}"));
-                nsh_core::element::image(source)
-                    .label(label)
-                    .w_full()
-                    .max_w(px(480.0))
-                    .app_class(CONTENT_IMAGE_OUTLINE)
+                viewer::preview(source, label, false)
             }))
             .into_element()
     })
@@ -286,6 +396,7 @@ fn render_blocks(
             RichBlock::Heading { level: _, content } => view()
                 .child(
                     text(render_inline_text(content))
+                        .select_text()
                         .font_weight(FontWeight(700))
                         .w_full()
                         .min_w(px(0.0)),
@@ -385,7 +496,7 @@ fn render_blocks(
             RichBlock::CodeBlock { text: code, .. } => view()
                 .p_2()
                 .min_w(px(0.0))
-                .child(text(code.clone()).w_full().min_w(px(0.0)))
+                .child(text(code.clone()).select_text().w_full().min_w(px(0.0)))
                 .into_element(),
             RichBlock::BlockQuote(content)
             | RichBlock::Panel { content, .. }
@@ -428,14 +539,10 @@ fn render_blocks(
                                 .w_full()
                                 .max_w(px(MAX_IMAGE_WIDTH))
                                 .child(
-                                    view().w_full().aspect_ratio(aspect_ratio).child(
-                                        nsh_core::element::image(src)
-                                            .label(label.clone())
-                                            .w_full()
-                                            .h_full()
-                                            .app_class(CONTENT_IMAGE_OUTLINE)
-                                            .object_fit(nsh_core::element::ResizeMode::Contain),
-                                    ),
+                                    view()
+                                        .w_full()
+                                        .aspect_ratio(aspect_ratio)
+                                        .child(viewer::preview(src, label.clone(), true)),
                                 )
                                 .into_element()
                         })
@@ -463,7 +570,7 @@ fn render_blocks(
                 }
             })
             .into_element(),
-            RichBlock::Placeholder { label } => text(label.clone()).into_element(),
+            RichBlock::Placeholder { label } => text(label.clone()).select_text().into_element(),
         })
         .collect()
 }
@@ -494,6 +601,7 @@ fn image_accessible_name(alt_text: Option<&str>, filename: &str, id: &str) -> St
 
 fn render_inlines(inlines: &[RichInline]) -> impl IntoElement {
     text("")
+        .select_text()
         .test_id("rich-content-paragraph")
         .w_full()
         .min_w(px(0.0))
@@ -728,3 +836,6 @@ mod tests {
         assert!(!safe_browser_url("https://user:secret@example.test/path"));
     }
 }
+
+#[cfg(all(test, feature = "ui-automation"))]
+mod reader_tests;
