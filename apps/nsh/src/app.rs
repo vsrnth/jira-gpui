@@ -526,6 +526,7 @@ fn workspace_shell(
             button.into_element()
         }
     };
+    let issue_rail = desktop_rail;
     let desktop_rail = desktop_rail.get();
     view()
         .test_id("workspace-shell")
@@ -671,7 +672,7 @@ fn workspace_shell(
                         .min_h(px(0.0))
                         .child(match section.get() {
                             Section::Issues => {
-                                issues::issues_screen(context, desktop_rail).into_element()
+                                issues::issues_screen(context, issue_rail).into_element()
                             }
                             Section::Updates => secondary::render_updates(context),
                             Section::Team => secondary::render_team(context),
@@ -1032,6 +1033,7 @@ fn navigation_rail(
 }
 
 fn load_workspace_fixture(context: WorkspaceContext, data: sample_data::FixtureData) {
+    context.issue_state.clear();
     context.selected_issue.set(None);
     context.team_selected_issue.set(None);
     context
@@ -1272,7 +1274,30 @@ fn make_actions(
     let forget_context = context;
     let forget_saved_login = Rc::new(move || forget_saved_login(forget_context, owner));
     let logout_context = context;
-    let logout = Rc::new(move || logout_context.clear_session());
+    let logout = Rc::new(move || {
+        if !logout_context.issue_state.has_drafts() {
+            logout_context.clear_session();
+            section.set(Section::Issues);
+            return;
+        }
+        let generation = logout_context.generation.get();
+        let answer = nsh_base::alert_dialog()
+            .title("Discard unsent comments?")
+            .description("Logging out will discard all unsent comments in this workspace.")
+            .cancel("cancel", "Stay signed in")
+            .destructive("logout", "Discard and log out")
+            .close_on_escape(true)
+            .show();
+        spawn_owned(owner, async move {
+            if let Ok(response) = answer.await
+                && response.action.as_deref() == Some("logout")
+                && logout_context.generation.get() == generation
+            {
+                logout_context.clear_session();
+                section.set(Section::Issues);
+            }
+        });
+    });
     let appearance_context = context;
     let set_appearance = Rc::new(move |preference| {
         appearance_context.appearance.set(preference);
@@ -1295,6 +1320,7 @@ fn make_actions(
         refresh,
         refresh_team,
         open_issue,
+        open_issues: Rc::new(move || section.set(Section::Issues)),
         save_scope,
         save_team,
         search_users,
@@ -1316,7 +1342,7 @@ fn make_actions(
         // Fixture read actions update only the in-memory cached feed above.
         actions.test_notification = Rc::new(|| {});
         actions.forget_saved_login = Rc::new(|| {});
-        actions.logout = Rc::new(|| {});
+        // Logout clears only this in-memory context and still confirms drafts.
     }
     actions
 }

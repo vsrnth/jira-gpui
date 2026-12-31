@@ -540,20 +540,32 @@ impl LiveWorkspace {
     /// retry after dispatch.
     pub async fn create_comment(
         &self,
-        locator: IssueLocator,
+        issue_id: IssueId,
         body: String,
         cancellation: &CancellationToken,
     ) -> Result<jira_domain::IssueComment, ApplicationError> {
-        self.comments
+        // Reserve the stable ID, including for a detail opened by its Jira key.
+        // A cached detail or an older read cannot authorize a second write.
+        self.begin_issue_write(&issue_id)?;
+        let result = self
+            .comments
             .create(
                 AddCommentRequest {
                     site_id: self.site_id.clone(),
-                    locator,
+                    locator: IssueLocator::Id(issue_id.clone()),
                     body,
                 },
                 cancellation,
             )
-            .await
+            .await;
+        self.detail_cache.finish_write(
+            &issue_id,
+            result.is_ok()
+                || result.as_ref().is_err_and(|error| {
+                    error.kind() == jira_application::ErrorKind::UnknownOutcome
+                }),
+        );
+        result
     }
 
     /// Search the bounded set of users that Jira permits for assignment. An

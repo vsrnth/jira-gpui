@@ -1,10 +1,17 @@
 //! Jira issue list, exact-key lookup, detail, comment and attachment UI.
 
+mod assignee;
+mod comments;
+mod confirmation;
 mod filter;
 mod list;
 mod media;
 mod rich_content;
+mod state;
 mod writes;
+
+use confirmation::confirm_action;
+pub(crate) use state::IssueState;
 
 use std::sync::Arc;
 
@@ -25,7 +32,7 @@ use self::writes::{
     finish_transition_recovery,
 };
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct DetailState {
     issue_id: Option<IssueId>,
     detail: Option<IssueDetail>,
@@ -39,13 +46,6 @@ struct DetailState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum CommentPostState {
     Idle,
-    Confirming {
-        issue_id: IssueId,
-        issue_key: String,
-        body: String,
-        generation: u64,
-        session_generation: u64,
-    },
     Posting {
         issue_id: IssueId,
     },
@@ -147,6 +147,7 @@ fn apply_issue_recovery_result(
     result: Result<IssueDetail, jira_application::ApplicationError>,
 ) -> bool {
     match result {
+        Ok(value) if &value.core.issue.id != issue_id => false,
         Ok(value) => {
             detail.set(DetailState {
                 issue_id: Some(issue_id.clone()),
@@ -216,73 +217,37 @@ fn issue_refresh_button(
 }
 
 /// The issue list and selected issue detail surface.
-pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl IntoElement {
-    let query = signal(String::new());
-    let status_filter = signal(StatusFilter::ALL);
-    let selected = signal(None::<IssueId>);
-    let detail = signal(DetailState {
-        issue_id: None,
-        detail: None,
-        complete: false,
-        loading: false,
-        error: None,
-    });
-    let lookup_state = signal(String::new());
-    let request_generation = signal(0_u64);
-    let request_cancellation = signal_with(None::<CancellationToken>, SignalEquals::Never);
+pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> impl IntoElement {
+    let state = context.issue_state;
+    let query = state.query;
+    let status_filter = state.filter;
+    let selected = state.selected;
+    let detail = state.detail;
+    let lookup_state = state.lookup;
+    let request_generation = state.generation;
+    let request_cancellation = state.cancellation;
     let observed_refresh_epoch = signal(context.issue_detail_refresh_epoch.get_untracked());
-    let refresh_in_progress = signal(false);
-    let screen_owner = Owner::current();
-    let comment_text = signal(String::new());
-    let comment_text_issue = signal(None::<IssueId>);
-    let comment_state = signal(CommentPostState::Idle);
-    let comment_message = signal(String::new());
+    let screen_owner = state.owner;
     let download_busy = signal(false);
     let download_message = signal(String::new());
-    let watch_state = signal_with(WatchState::Idle, SignalEquals::Never);
-    let transition_state = signal_with(TransitionState::Idle, SignalEquals::Never);
-    let assignee_state = signal_with(AssigneeState::Idle, SignalEquals::Never);
-    let assignee_query = signal(String::new());
-    let preview_images = signal_with(Vec::<(String, ImageSrc)>::new(), SignalEquals::Never);
-    let list_pane_width = signal(354.0_f32);
+    let watch_state = state.watch;
+    let transition_state = state.transitions;
+    let assignee_state = state.assignee;
+    let preview_images = state.images;
+    let list_pane_width = context.issue_width;
     let compact_mode = computed(move || crate::layout::compact(context.window_width.get()));
-    let compact_detail_visible = signal(false);
-    let comments_open = signal(true);
+    let compact_detail_visible = state.compact_detail;
     let attachments_open = signal(true);
-    let comment_options_open = signal(false);
-    let comment_composer_open = signal(false);
-    // Secondary screens route issue opens through this shared signal. The local selection
-    // remains authoritative for row clicks and clears the shared hand-off after consuming it.
-    let handoff = context.selected_issue;
-    let local_selected = selected;
-    let handoff_detail = detail;
-    let handoff_workspace = context.workspace;
-    let handoff_owner = screen_owner;
-    let handoff_generation = request_generation;
-    let handoff_cancel = request_cancellation;
     effect(move || {
-        if let Some(id) = handoff.get() {
-            if local_selected.get().as_ref() != Some(&id) {
-                open_issue_detail(
-                    id.clone(),
-                    local_selected,
-                    handoff_detail,
-                    handoff_workspace,
-                    handoff_owner,
-                    context.generation,
-                    handoff_generation,
-                    handoff_cancel,
-                    context.cached,
-                    context.fixture_details,
-                    compact_detail_visible,
-                    watch_state,
-                    transition_state,
-                    assignee_state,
-                    comment_state,
-                    preview_images,
-                );
-            }
-            handoff.set(None);
+        if let Some(id) = context.selected_issue.get() {
+            context.selected_issue.set(None);
+            untracked(|| open_issue_detail(id, context, screen_owner));
+        }
+    });
+    effect(move || {
+        if let Some(key) = context.pending_issue_key.get() {
+            context.pending_issue_key.set(None);
+            untracked(|| lookup_key(context, key));
         }
     });
 
@@ -296,7 +261,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
     let refresh_watch = watch_state;
     let refresh_transition = transition_state;
     let refresh_assignee = assignee_state;
-    let refresh_comment = comment_state;
+    let refresh_comment = state;
     let refresh_images = preview_images;
     let refresh_cancellation = request_cancellation;
     effect(move || {
@@ -305,14 +270,12 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
             return;
         }
         observed_refresh_epoch.set(epoch);
-        if refresh_in_progress.get()
-            || !can_refresh_issue_detail(
-                refresh_watch,
-                refresh_transition,
-                refresh_assignee,
-                refresh_comment,
-            )
-        {
+        if !can_refresh_issue_detail(
+            refresh_watch,
+            refresh_transition,
+            refresh_assignee,
+            refresh_comment,
+        ) {
             return;
         }
         let Some(issue_id) = refresh_selected.get() else {
@@ -328,7 +291,6 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
         let Some(cancellation) = refresh_cancellation.get() else {
             return;
         };
-        refresh_in_progress.set(true);
         let session_at_start = refresh_session.get();
         let generation_at_start = refresh_generation.get();
         let pending = DetailState {
@@ -350,7 +312,6 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
                     || refresh_selected.get().as_ref() != Some(&issue_id)
                     || refresh_detail.get() != pending
                 {
-                    refresh_in_progress.set(false);
                     return;
                 }
                 if !can_refresh_issue_detail(
@@ -359,7 +320,6 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
                     refresh_assignee,
                     refresh_comment,
                 ) {
-                    refresh_in_progress.set(false);
                     refresh_detail.set(previous);
                     return;
                 }
@@ -400,7 +360,6 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
                         refresh_detail.set(failed_detail_read_state(previous, issue_id, denied));
                     }
                 }
-                refresh_in_progress.set(false);
             })
         });
     });
@@ -409,7 +368,6 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
     let issues_query = query;
     let issues_filter = status_filter;
     let issues_selected = selected;
-    let issues_detail = detail;
 
     view()
         .flex_col()
@@ -418,7 +376,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
         .gap_0()
         .bg(AdaptiveColor::rgb(0xF7F9FC, 0x131923))
         .child(dynamic(move || {
-            if desktop_rail || (compact_mode.get() && compact_detail_visible.get()) {
+            if desktop_rail.get() || (compact_mode.get() && compact_detail_visible.get()) {
                 view().into_element()
             } else {
                 view()
@@ -441,7 +399,6 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
             let issues_query = issues_query;
             let issues_filter = issues_filter;
             let issues_selected = issues_selected;
-            let issues_detail = issues_detail;
             let list_toolbar = view()
                 .test_id("issues-list-toolbar")
                 .role(AccessibilityRole::Group)
@@ -457,29 +414,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
                         .items_center()
                         .gap_2()
                         .child(view().flex_1().child(search_field(issues_query)))
-                        .child(exact_lookup_button(
-                            issues_query,
-                            lookup_state,
-                            issues_context.workspace,
-                            issues_context.cached,
-                            issues_context.fixture_details,
-                            issues_selected,
-                            issues_detail,
-                            request_generation,
-                            request_cancellation,
-                            screen_owner,
-                            context.generation,
-                            compact_detail_visible,
-                            comment_text,
-                            comment_text_issue,
-                            comment_composer_open,
-                            comment_options_open,
-                            watch_state,
-                            transition_state,
-                            assignee_state,
-                            comment_state,
-                            preview_images,
-                        )),
+                        .child(exact_lookup_button(context)),
                 )
                 .child(
                     view()
@@ -549,57 +484,14 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
                     issues_filter,
                     issues_selected,
                     compact_mode,
-                    move |id| {
-                        open_issue_detail(
-                            id,
-                            issues_selected,
-                            issues_detail,
-                            issues_context.workspace,
-                            screen_owner,
-                            context.generation,
-                            request_generation,
-                            request_cancellation,
-                            issues_context.cached,
-                            issues_context.fixture_details,
-                            compact_detail_visible,
-                            watch_state,
-                            transition_state,
-                            assignee_state,
-                            comment_state,
-                            preview_images,
-                        )
-                    },
+                    move |id| open_issue_detail(id, issues_context, screen_owner),
                 ));
             let detail_pane = detail_panel(
-                detail,
-                issues_context.workspace,
-                screen_owner,
-                comment_text,
-                comment_text_issue,
-                comment_state,
-                comment_message,
-                comments_open,
-                comment_options_open,
-                comment_composer_open,
+                context,
+                compact_mode,
                 attachments_open,
                 download_busy,
                 download_message,
-                watch_state,
-                context.authenticated_user,
-                transition_state,
-                assignee_state,
-                assignee_query,
-                request_generation,
-                preview_images,
-                context.actions,
-                selected,
-                request_cancellation,
-                compact_mode,
-                compact_detail_visible,
-                context.generation,
-                context.users,
-                context.window_width,
-                list_pane_width,
             )
             .into_element();
             if compact_mode.get() {
@@ -621,30 +513,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: bool) -> impl Into
         }))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn exact_lookup_button(
-    query: Signal<String>,
-    lookup_state: Signal<String>,
-    workspace: Signal<Option<Arc<LiveWorkspace>>>,
-    cached: Signal<CachedWorkspace>,
-    fixture_details: Signal<std::collections::HashMap<IssueId, IssueDetail>>,
-    selected: Signal<Option<IssueId>>,
-    detail: Signal<DetailState>,
-    request_generation: Signal<u64>,
-    request_cancellation: Signal<Option<CancellationToken>>,
-    owner: Owner,
-    session_generation: Signal<u64>,
-    compact_detail_visible: Signal<bool>,
-    comment_text: Signal<String>,
-    comment_text_issue: Signal<Option<IssueId>>,
-    comment_composer_open: Signal<bool>,
-    comment_options_open: Signal<bool>,
-    watch_state: Signal<WatchState>,
-    transition_state: Signal<TransitionState>,
-    assignee_state: Signal<AssigneeState>,
-    comment_state: Signal<CommentPostState>,
-    preview_images: Signal<Vec<(String, ImageSrc)>>,
-) -> impl IntoElement {
+fn exact_lookup_button(context: WorkspaceContext) -> impl IntoElement {
     button()
         .test_id("issue-find-key")
         .accessibility_label("Find exact Jira key")
@@ -655,126 +524,98 @@ fn exact_lookup_button(
         .border_color(crate::layout::CONTROL_OUTLINE)
         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
         .on_press(move || {
-            let Some(key) = normalized_issue_key(&query.get()) else {
-                lookup_state.set("Enter a valid Jira issue key.".to_owned());
-                return;
-            };
-            let Some(workspace) = workspace.get() else {
-                if let Some(previous) = request_cancellation.get() {
-                    previous.cancel();
-                }
-                request_generation.update(|value| *value = value.wrapping_add(1));
-                watch_state.set(WatchState::Idle);
-                transition_state.set(TransitionState::Idle);
-                assignee_state.set(AssigneeState::Idle);
-                comment_state.set(CommentPostState::Idle);
-                preview_images.set(Vec::new());
-                let cached_snapshot = cached.get();
-                if let Some(issue) = cached_snapshot
-                    .issues
-                    .iter()
-                    .find(|issue| issue.key == key)
-                    .cloned()
-                {
-                    let issue_id = issue.id.clone();
-                    let local_detail = cached_detail_for_issue(&issue_id, cached, fixture_details)
-                        .unwrap_or_else(|| {
-                            IssueDetail::new(
-                                jira_domain::IssueDetailCore::new(issue, Vec::new()),
-                                Vec::new(),
-                            )
-                        });
-                    selected.set(Some(issue_id.clone()));
-                    compact_detail_visible.set(true);
-                    comment_text.set(String::new());
-                    comment_text_issue.set(Some(issue_id.clone()));
-                    comment_composer_open.set(false);
-                    comment_options_open.set(false);
-                    detail.set(DetailState {
-                        issue_id: Some(issue_id.clone()),
-                        detail: Some(local_detail),
-                        complete: fixture_details.get().contains_key(&issue_id),
-                        loading: false,
-                        error: None,
-                    });
-                    lookup_state.set("Showing the exact key from local cached data.".to_owned());
-                } else {
-                    lookup_state.set(
-                        "Connect to Jira to find an issue outside the local cache.".to_owned(),
-                    );
-                }
-                return;
-            };
-            if let Some(previous) = request_cancellation.get() {
-                previous.cancel();
+            if let Some(key) = normalized_issue_key(&context.issue_state.query.get()) {
+                lookup_key(context, key);
+            } else {
+                context
+                    .issue_state
+                    .lookup
+                    .set("Enter a valid Jira issue key.".to_owned());
             }
-            let cancellation = CancellationToken::new();
-            request_cancellation.set(Some(cancellation.clone()));
-            let generation = request_generation.get().wrapping_add(1);
-            request_generation.set(generation);
-            let session_at_start = session_generation.get();
-            compact_detail_visible.set(true);
-            watch_state.set(WatchState::Idle);
-            transition_state.set(TransitionState::Idle);
-            assignee_state.set(AssigneeState::Idle);
-            comment_state.set(CommentPostState::Idle);
-            preview_images.set(Vec::new());
-            selected.set(None);
-            detail.set(DetailState {
-                issue_id: None,
-                detail: None,
-                complete: false,
-                loading: true,
-                error: None,
-            });
-            lookup_state.set(format!("Looking up {key}…"));
-            owner.run(|| {
-                spawn(async move {
-                    let result = workspace.lookup_issue(key, &cancellation).await;
-                    if request_generation.get() != generation
-                        || session_generation.get() != session_at_start
-                    {
-                        return;
-                    }
-                    let state = match result {
-                        Ok(value) => DetailState {
-                            issue_id: Some(value.core.issue.id.clone()),
-                            detail: Some(value),
-                            complete: true,
-                            loading: false,
-                            error: None,
-                        },
-                        Err(_) => DetailState {
-                            issue_id: None,
-                            detail: None,
-                            complete: false,
-                            loading: false,
-                            error: Some("Jira could not find that issue.".to_owned()),
-                        },
-                    };
-                    if let Some(issue_id) = exact_lookup_selected_issue(&state) {
-                        selected.set(Some(issue_id));
-                    }
-                    detail.set(state.clone());
-                    if let Some(issue_detail) = state.detail {
-                        load_rich_images(
-                            workspace,
-                            issue_detail,
-                            generation,
-                            request_generation,
-                            detail,
-                            preview_images,
-                            cancellation,
-                            owner,
-                            session_generation,
-                            session_at_start,
-                        );
-                    }
-                    lookup_state.set(String::new());
-                })
-            });
         })
         .child(text("Find key"))
+}
+
+fn lookup_key(context: WorkspaceContext, key: jira_domain::IssueKey) {
+    let state = context.issue_state;
+    let owner = state.owner;
+    let Some(workspace) = context.workspace.get() else {
+        let matched = context.cached.with_untracked(|cache| {
+            cache
+                .issues
+                .iter()
+                .find(|issue| issue.key == key)
+                .map(|issue| issue.id.clone())
+        });
+        if let Some(id) = matched {
+            open_issue_detail(id, context, owner);
+            state
+                .lookup
+                .set("Showing the exact key from local cached data.".to_owned());
+        } else {
+            state
+                .lookup
+                .set("Connect to Jira to find an issue outside the local cache.".to_owned());
+        }
+        return;
+    };
+    state.cancel_request();
+    state.select(None);
+    state.compact_detail.set(true);
+    let cancellation = CancellationToken::new();
+    state.cancellation.set(Some(cancellation.clone()));
+    let generation = state.generation.get();
+    let session = context.generation.get();
+    state.detail.set(DetailState {
+        loading: true,
+        ..DetailState::default()
+    });
+    state.lookup.set(format!("Looking up {key}…"));
+    owner.run(|| {
+        spawn(async move {
+            let result = workspace.lookup_issue(key, &cancellation).await;
+            if !owner.is_live()
+                || state.generation.get() != generation
+                || context.generation.get() != session
+            {
+                return;
+            }
+            let detail = match result {
+                Ok(value) => DetailState {
+                    issue_id: Some(value.core.issue.id.clone()),
+                    detail: Some(value),
+                    complete: true,
+                    ..DetailState::default()
+                },
+                Err(_) => DetailState {
+                    error: Some("Jira could not find that issue.".to_owned()),
+                    ..DetailState::default()
+                },
+            };
+            publish_lookup(state, detail.clone());
+            if let Some(value) = detail.detail {
+                load_rich_images(
+                    workspace,
+                    value,
+                    generation,
+                    state.generation,
+                    state.detail,
+                    state.images,
+                    cancellation,
+                    owner,
+                    context.generation,
+                    session,
+                );
+            }
+        })
+    });
+}
+
+fn publish_lookup(state: IssueState, detail: DetailState) {
+    state.select(exact_lookup_selected_issue(&detail));
+    state.compact_detail.set(true);
+    state.detail.set(detail);
+    state.lookup.set(String::new());
 }
 
 fn search_field(query: Signal<String>) -> impl IntoElement {
@@ -798,22 +639,24 @@ fn cached_detail_for_issue(
     cached: Signal<CachedWorkspace>,
     fixture_details: Signal<std::collections::HashMap<IssueId, IssueDetail>>,
 ) -> Option<IssueDetail> {
-    fixture_details.get().get(issue_id).cloned().or_else(|| {
-        cached
-            .with_untracked(|snapshot| {
-                snapshot
-                    .issues
-                    .iter()
-                    .find(|issue| &issue.id == issue_id)
-                    .cloned()
-            })
-            .map(|issue| {
-                IssueDetail::new(
-                    jira_domain::IssueDetailCore::new(issue, Vec::new()),
-                    Vec::new(),
-                )
-            })
-    })
+    fixture_details
+        .with_untracked(|details| details.get(issue_id).cloned())
+        .or_else(|| {
+            cached
+                .with_untracked(|snapshot| {
+                    snapshot
+                        .issues
+                        .iter()
+                        .find(|issue| &issue.id == issue_id)
+                        .cloned()
+                })
+                .map(|issue| {
+                    IssueDetail::new(
+                        jira_domain::IssueDetailCore::new(issue, Vec::new()),
+                        Vec::new(),
+                    )
+                })
+        })
 }
 
 fn initial_issue_detail_state(
@@ -840,7 +683,7 @@ fn can_refresh_issue_detail(
     watch: Signal<WatchState>,
     transitions: Signal<TransitionState>,
     assignee: Signal<AssigneeState>,
-    comment: Signal<CommentPostState>,
+    state: IssueState,
 ) -> bool {
     matches!(
         watch.get_untracked(),
@@ -848,10 +691,12 @@ fn can_refresh_issue_detail(
     ) && matches!(
         transitions.get_untracked(),
         TransitionState::Idle | TransitionState::Ready { .. }
-    ) && matches!(
-        assignee.get_untracked(),
-        AssigneeState::Idle | AssigneeState::Choosing { .. }
-    ) && matches!(comment.get_untracked(), CommentPostState::Idle)
+    ) && matches!(assignee.get_untracked(), AssigneeState::Idle)
+        && !state.selected.get_untracked().is_some_and(|id| {
+            state.posts.with_untracked(|posts| {
+                matches!(posts.get(&id), Some(CommentPostState::Posting { .. }))
+            })
+        })
 }
 
 fn failed_detail_read_state(previous: DetailState, issue_id: IssueId, denied: bool) -> DetailState {
@@ -919,47 +764,32 @@ fn status_button(
         .child(text(label))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn open_issue_detail(
-    issue_id: IssueId,
-    selected: Signal<Option<IssueId>>,
-    detail: Signal<DetailState>,
-    workspace: Signal<Option<Arc<LiveWorkspace>>>,
-    owner: Owner,
-    session_generation: Signal<u64>,
-    request_generation: Signal<u64>,
-    request_cancellation: Signal<Option<CancellationToken>>,
-    cached: Signal<CachedWorkspace>,
-    fixture_details: Signal<std::collections::HashMap<IssueId, IssueDetail>>,
-    compact_detail_visible: Signal<bool>,
-    watch_state: Signal<WatchState>,
-    transition_state: Signal<TransitionState>,
-    assignee_state: Signal<AssigneeState>,
-    comment_state: Signal<CommentPostState>,
-    preview_images: Signal<Vec<(String, ImageSrc)>>,
-) {
-    if let Some(previous) = request_cancellation.get() {
-        previous.cancel();
-    }
+fn open_issue_detail(issue_id: IssueId, context: WorkspaceContext, owner: Owner) {
+    let state = context.issue_state;
+    let workspace = context.workspace;
+    let cached = context.cached;
+    let fixture_details = context.fixture_details;
+    let detail = state.detail;
+    let request_generation = state.generation;
+    let session_generation = context.generation;
+    let preview_images = state.images;
+    let watch_state = state.watch;
+    let transition_state = state.transitions;
+    let assignee_state = state.assignee;
+    state.cancel_request();
     let cancellation = CancellationToken::new();
-    request_cancellation.set(Some(cancellation.clone()));
-    let generation = request_generation.get().wrapping_add(1);
-    request_generation.set(generation);
+    state.cancellation.set(Some(cancellation.clone()));
+    let generation = request_generation.get();
     let session_at_start = session_generation.get();
-    watch_state.set(WatchState::Idle);
-    transition_state.set(TransitionState::Idle);
-    assignee_state.set(AssigneeState::Idle);
-    comment_state.set(CommentPostState::Idle);
-    preview_images.set(Vec::new());
-    selected.set(Some(issue_id.clone()));
-    compact_detail_visible.set(true);
+    state.select(Some(issue_id.clone()));
     let Some(workspace) = workspace.get() else {
         detail.set(
             match cached_detail_for_issue(&issue_id, cached, fixture_details) {
                 Some(issue_detail) => DetailState {
                     issue_id: Some(issue_id.clone()),
                     detail: Some(issue_detail),
-                    complete: fixture_details.get().contains_key(&issue_id),
+                    complete: fixture_details
+                        .with_untracked(|details| details.contains_key(&issue_id)),
                     loading: false,
                     error: None,
                 },
@@ -1018,12 +848,9 @@ fn open_issue_detail(
             {
                 return;
             }
-            if !can_refresh_issue_detail(
-                watch_state,
-                transition_state,
-                assignee_state,
-                comment_state,
-            ) {
+            if complete
+                && !can_refresh_issue_detail(watch_state, transition_state, assignee_state, state)
+            {
                 detail.set(DetailState {
                     loading: false,
                     ..pending_state
@@ -1044,12 +871,14 @@ fn open_issue_detail(
                     {
                         return;
                     }
-                    if !can_refresh_issue_detail(
-                        watch_state,
-                        transition_state,
-                        assignee_state,
-                        comment_state,
-                    ) {
+                    if complete
+                        && !can_refresh_issue_detail(
+                            watch_state,
+                            transition_state,
+                            assignee_state,
+                            state,
+                        )
+                    {
                         detail.set(DetailState {
                             loading: false,
                             ..pending_state
@@ -1753,6 +1582,7 @@ fn issue_comment_options_toggle(open: Signal<bool>, progress: AnimatedValue) -> 
         .test_id("issue-comment-options-toggle")
         .role(AccessibilityRole::Button)
         .label("Comment options")
+        .tooltip(crate::layout::hint("Comment options").disabled(move || open.get()))
         .focusable(true)
         .accessibility_state(move || nsh_core::AccessibilityState {
             expanded: Some(open.get()),
@@ -1852,38 +1682,31 @@ fn comment_options_menu(
         .into_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn detail_panel(
-    detail: Signal<DetailState>,
-    workspace: Signal<Option<Arc<LiveWorkspace>>>,
-    owner: Owner,
-    comment_text: Signal<String>,
-    comment_text_issue: Signal<Option<IssueId>>,
-    comment_state: Signal<CommentPostState>,
-    comment_message: Signal<String>,
-    comments_open: Signal<bool>,
-    comment_options_open: Signal<bool>,
-    comment_composer_open: Signal<bool>,
+    context: WorkspaceContext,
+    compact_mode: Memo<bool>,
     attachments_open: Signal<bool>,
     download_busy: Signal<bool>,
     download_message: Signal<String>,
-    watch_state: Signal<WatchState>,
-    authenticated_user: Signal<Option<jira_domain::User>>,
-    transitions: Signal<TransitionState>,
-    assignee: Signal<AssigneeState>,
-    assignee_query: Signal<String>,
-    request_generation: Signal<u64>,
-    preview_images: Signal<Vec<(String, ImageSrc)>>,
-    actions: Signal<crate::workspace::WorkspaceActions>,
-    selected: Signal<Option<IssueId>>,
-    request_cancellation: Signal<Option<CancellationToken>>,
-    compact_mode: Memo<bool>,
-    compact_detail_visible: Signal<bool>,
-    session_generation: Signal<u64>,
-    users: Signal<Vec<User>>,
-    window_width: Signal<f32>,
-    list_pane_width: Signal<f32>,
 ) -> impl IntoElement {
+    let issue_state = context.issue_state;
+    let workspace = context.workspace;
+    let owner = issue_state.owner;
+    let download_owner = Owner::current();
+    let detail = issue_state.detail;
+    let comments_open = issue_state.comments_open;
+    let comment_options_open = issue_state.comment_options;
+    let comment_composer_open = issue_state.composer;
+    let transitions = issue_state.transitions;
+    let assignee = issue_state.assignee;
+    let request_generation = issue_state.generation;
+    let preview_images = issue_state.images;
+    let actions = context.actions;
+    let compact_detail_visible = issue_state.compact_detail;
+    let session_generation = context.generation;
+    let users = context.users;
+    let window_width = context.window_width;
+    let list_pane_width = context.issue_width;
     // These values outlive issue-detail rerenders so a pointer toggle retargets
     // from the current angle instead of rebuilding at the settled endpoint.
     let comments_chevron_rotation = animated_value(if comments_open.get_untracked() {
@@ -1909,9 +1732,18 @@ fn detail_panel(
             menu_progress.set(1.0);
         }
     });
-    view().flex_col().flex_1().min_h(px(0.0)).gap_0().pl_8().pr_4().pt_4()
+    view()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .gap_0()
+        .pl_8()
+        .pr_4()
+        .pt_4()
         .child(dynamic(move || {
-            if !compact_mode.get() || !compact_detail_visible.get() { return view().into_element(); }
+            if !compact_mode.get() || !compact_detail_visible.get() {
+                return view().into_element();
+            }
             view()
                 .mb_3()
                 .child(crate::layout::compact_back_button(
@@ -1919,556 +1751,590 @@ fn detail_panel(
                     "Back to issue list",
                     "issues-detail-back",
                     move || {
-                        if let Some(cancel) = request_cancellation.get() {
-                            cancel.cancel();
-                        }
-                        request_generation.update(|value| *value = value.wrapping_add(1));
-                        selected.set(None);
-                        compact_detail_visible.set(false);
-                        detail.set(DetailState {
-                            issue_id: None,
-                            detail: None,
-                            complete: false,
-                            loading: false,
-                            error: None,
-                        });
+                        issue_state.cancel_request();
+                        issue_state.select(None);
+                        detail.set(DetailState::default());
                     },
                 ))
                 .into_element()
         }))
-        .child(scroll().bounces(|| !reduce_motion()).flex_1().child(dynamic(move || {
-        let state = detail.get();
-        let Some(issue_detail) = state.detail else {
-            if state.loading {
-                return text("Loading Jira issue details…").into_element();
-            }
-            if let Some(error) = state.error {
-                if let Some(issue_id) = state.issue_id
-                    && workspace
-                        .get()
-                        .is_some_and(|workspace| workspace.issue_write_requires_refresh(&issue_id))
-                {
-                    let start_transition = transitions;
-                    let start_assignee = assignee;
-                    let finish_transition = transitions;
-                    let finish_assignee = assignee;
-                    let start_id = issue_id.clone();
-                    let finish_id = issue_id.clone();
-                    return view()
-                        .flex_col()
-                        .gap_2()
-                        .child(text(error))
-                        .child(issue_refresh_button(
-                            IssueRecoveryContext {
+        .child(
+            scroll()
+                .bounces(|| !reduce_motion())
+                .flex_1()
+                .child(dynamic(move || {
+                    let state = detail.get();
+                    let Some(issue_detail) = state.detail else {
+                        if state.loading {
+                            return text("Loading Jira issue details…").into_element();
+                        }
+                        if let Some(error) = state.error {
+                            if let Some(issue_id) = state.issue_id
+                                && workspace.get().is_some_and(|workspace| {
+                                    workspace.issue_write_requires_refresh(&issue_id)
+                                })
+                            {
+                                let start_transition = transitions;
+                                let start_assignee = assignee;
+                                let finish_transition = transitions;
+                                let finish_assignee = assignee;
+                                let start_id = issue_id.clone();
+                                let finish_id = issue_id.clone();
+                                return view()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(text(error))
+                                    .child(issue_refresh_button(
+                                        IssueRecoveryContext {
+                                            detail,
+                                            workspace,
+                                            owner,
+                                            request_generation,
+                                        },
+                                        issue_id,
+                                        "Refresh issue before another status or assignee change",
+                                        move || {
+                                            start_transition.set(TransitionState::Loading {
+                                                issue_id: start_id.clone(),
+                                            });
+                                            start_assignee.set(AssigneeState::Loading {
+                                                issue_id: start_id.clone(),
+                                            });
+                                        },
+                                        move |recovered| {
+                                            let mut transition = finish_transition.get();
+                                            if finish_transition_recovery(
+                                                &mut transition,
+                                                &finish_id,
+                                                recovered,
+                                            ) {
+                                                finish_transition.set(transition);
+                                            }
+                                            let mut assignee = finish_assignee.get();
+                                            if finish_assignee_recovery(
+                                                &mut assignee,
+                                                &finish_id,
+                                                recovered,
+                                            ) {
+                                                finish_assignee.set(assignee);
+                                            }
+                                        },
+                                    ))
+                                    .into_element();
+                            }
+                            return text(error).into_element();
+                        }
+                        return text("Select an issue or find an exact Jira key.").into_element();
+                    };
+                    let issue = issue_detail.core.issue.clone();
+                    let issue_view =
+                        crate::presentation::IssueViewModel::from_domain(&issue, &users.get());
+                    let detail_view = crate::presentation::IssueDetailViewModel::from_domain(
+                        &issue_detail,
+                        &users.get(),
+                    );
+                    let markdown = issue
+                        .rich_description
+                        .as_ref()
+                        .and_then(rich_content::legacy_markdown_source);
+                    let issue_key_for_breadcrumb = issue.key.to_string();
+                    let status_category = issue
+                        .status
+                        .category
+                        .clone()
+                        .unwrap_or_else(|| "Uncategorized".to_owned());
+                    let show_distinct_category =
+                        !status_category.eq_ignore_ascii_case(&issue.status.name);
+                    let property_rows = [
+                        ("Assignee", issue_view.assignee.clone()),
+                        ("Reporter", issue_view.reporter.clone()),
+                        ("Created", issue_view.created.clone()),
+                        ("Updated", issue_view.updated.clone()),
+                        ("Due date", issue_view.due_date.clone()),
+                    ];
+                    let detail_width = move || {
+                        if compact_mode.get() {
+                            (window_width.get() - 48.0).max(0.0)
+                        } else {
+                            (window_width.get()
+                                - crate::layout::clamp_split_width(
+                                    list_pane_width.get(),
+                                    window_width.get(),
+                                )
+                                - 49.0)
+                                .max(0.0)
+                        }
+                    };
+                    let wide_detail_layout = computed(move || detail_width() >= 1_034.0);
+                    let property_label_width = move || {
+                        let width = if wide_detail_layout.get() {
+                            360.0
+                        } else {
+                            detail_width()
+                        };
+                        px((width * 0.315).clamp(85.0, 190.0))
+                    };
+                    let issue_labels = issue.labels.clone();
+                    let property_table = move || {
+                        view()
+                            .flex_col()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(move || nsh_base::theme().border)
+                            .overflow_hidden()
+                            .child(
+                                view()
+                                    .flex_col()
+                                    .children(property_rows.iter().enumerate().map(
+                                        |(index, (name, value))| {
+                                            view()
+                                                .flex_row()
+                                                .gap_3()
+                                                .items_stretch()
+                                                .py_1()
+                                                .child(
+                                                    text(*name)
+                                                        .w(property_label_width)
+                                                        .flex_shrink_0()
+                                                        .px_3()
+                                                        .text_size(px(13.0))
+                                                        .text_color(move || {
+                                                            nsh_base::theme().muted_foreground
+                                                        })
+                                                        .border_r_1()
+                                                        .border_color(move || {
+                                                            nsh_base::theme().border
+                                                        }),
+                                                )
+                                                .child(
+                                                    text(value.clone())
+                                                        .flex_1()
+                                                        .min_w(px(0.0))
+                                                        .px_3()
+                                                        .text_size(px(13.0)),
+                                                )
+                                                .border_b_1()
+                                                .border_color(move || {
+                                                    if index < 4 {
+                                                        nsh_base::theme().border
+                                                    } else {
+                                                        AdaptiveColor::TRANSPARENT
+                                                    }
+                                                })
+                                        },
+                                    )),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .w_full()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1()
+                                    .border_t_1()
+                                    .border_color(move || nsh_base::theme().border)
+                                    .child(
+                                        text("Labels")
+                                            .w(property_label_width)
+                                            .flex_shrink_0()
+                                            .px_3()
+                                            .text_size(px(13.0))
+                                            .text_color(move || nsh_base::theme().muted_foreground)
+                                            .border_r_1()
+                                            .border_color(move || nsh_base::theme().border),
+                                    )
+                                    .children(issue_labels.iter().map(|label| {
+                                        view()
+                                            .px_2()
+                                            .py_1()
+                                            .rounded(px(10.0))
+                                            .bg(move || nsh_base::theme().muted)
+                                            .child(text(label.clone()).text_size(px(11.0)))
+                                    })),
+                            )
+                    };
+                    let action_controls = if state.complete {
+                        view()
+                            .test_id("issue-detail-actions")
+                            .role(AccessibilityRole::Group)
+                            .label("Issue actions")
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .mt_2()
+                            .child(transition_control(
                                 detail,
                                 workspace,
                                 owner,
+                                transitions,
                                 request_generation,
-                            },
-                            issue_id,
-                            "Refresh issue before another status or assignee change",
-                            move || {
-                                start_transition.set(TransitionState::Loading {
-                                    issue_id: start_id.clone(),
+                            ))
+                            .child(assignee_control(context))
+                            .child(watch_control(context))
+                            .into_element()
+                    } else {
+                        view().into_element()
+                    };
+                    let image_docs = std::iter::once(issue.rich_description.as_ref())
+                        .chain(
+                            detail_view
+                                .comments
+                                .iter()
+                                .map(|comment| comment.rich_body.as_ref()),
+                        )
+                        .flatten()
+                        .collect::<Vec<_>>();
+                    let image_labels = rich_content::image_ids(&image_docs)
+                        .into_iter()
+                        .map(|(id, filename, alt_text, _, _)| {
+                            let label = alt_text
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|alt| !alt.is_empty())
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| {
+                                    let filename = filename.trim();
+                                    if filename.is_empty() {
+                                        format!("Jira image {id}")
+                                    } else {
+                                        filename.to_owned()
+                                    }
                                 });
-                                start_assignee.set(AssigneeState::Loading {
-                                    issue_id: start_id.clone(),
-                                });
-                            },
-                            move |recovered| {
-                                let mut transition = finish_transition.get();
-                                if finish_transition_recovery(
-                                    &mut transition,
-                                    &finish_id,
-                                    recovered,
-                                ) {
-                                    finish_transition.set(transition);
-                                }
-                                let mut assignee = finish_assignee.get();
-                                if finish_assignee_recovery(&mut assignee, &finish_id, recovered) {
-                                    finish_assignee.set(assignee);
-                                }
-                            },
-                        ))
-                        .into_element();
-                }
-                return text(error).into_element();
-            }
-            return text("Select an issue or find an exact Jira key.").into_element();
-        };
-        let issue = issue_detail.core.issue.clone();
-        let issue_view = crate::presentation::IssueViewModel::from_domain(&issue, &users.get());
-        let detail_view = crate::presentation::IssueDetailViewModel::from_domain(&issue_detail, &users.get());
-        let markdown = issue.rich_description.as_ref().and_then(rich_content::legacy_markdown_source);
-        let issue_key_for_breadcrumb = issue.key.to_string();
-        let status_category = issue.status.category.clone().unwrap_or_else(|| "Uncategorized".to_owned());
-        let show_distinct_category = !status_category.eq_ignore_ascii_case(&issue.status.name);
-        let property_rows = [
-            ("Assignee", issue_view.assignee.clone()),
-            ("Reporter", issue_view.reporter.clone()),
-            ("Created", issue_view.created.clone()),
-            ("Updated", issue_view.updated.clone()),
-            ("Due date", issue_view.due_date.clone()),
-        ];
-        let detail_width = move || {
-            if compact_mode.get() {
-                (window_width.get() - 48.0).max(0.0)
-            } else {
-                (window_width.get()
-                    - crate::layout::clamp_split_width(list_pane_width.get(), window_width.get())
-                    - 49.0)
-                    .max(0.0)
-            }
-        };
-        let wide_detail_layout = computed(move || detail_width() >= 1_034.0);
-        let property_label_width = move || {
-            let width = if wide_detail_layout.get() {
-                360.0
-            } else {
-                detail_width()
-            };
-            px((width * 0.315).clamp(85.0, 190.0))
-        };
-        let issue_labels = issue.labels.clone();
-        let property_table = move || view()
-            .flex_col()
-            .rounded_md()
-            .border_1()
-            .border_color(move || nsh_base::theme().border)
-            .overflow_hidden()
-            .child(view().flex_col().children(
-                property_rows
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (name, value))| {
-                        view()
-                            .flex_row()
-                            .gap_3()
-                            .items_stretch()
-                            .py_1()
-                            .child(
-                                text(*name)
-                                    .w(property_label_width)
-                                    .flex_shrink_0()
-                                    .px_3()
-                                    .text_size(px(13.0))
-                                    .text_color(move || nsh_base::theme().muted_foreground)
-                                    .border_r_1()
-                                    .border_color(move || nsh_base::theme().border),
-                            )
-                            .child(text(value.clone()).flex_1().min_w(px(0.0)).px_3().text_size(px(13.0)))
-                            .border_b_1()
-                            .border_color(move || {
-                                if index < 4 {
-                                    nsh_base::theme().border
-                                } else {
-                                    AdaptiveColor::TRANSPARENT
-                                }
-                            })
-                    }),
-            ))
-            .child(
-                view()
-                    .flex_row()
-                    .w_full()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .border_t_1()
-                    .border_color(move || nsh_base::theme().border)
-                    .child(
-                        text("Labels")
-                            .w(property_label_width)
-                            .flex_shrink_0()
-                            .px_3()
-                            .text_size(px(13.0))
-                            .text_color(move || nsh_base::theme().muted_foreground)
-                            .border_r_1()
-                            .border_color(move || nsh_base::theme().border),
-                    )
-                    .children(issue_labels.iter().map(|label| {
-                        view()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(10.0))
-                            .bg(move || nsh_base::theme().muted)
-                            .child(text(label.clone()).text_size(px(11.0)))
-                    })),
-            );
-        let action_controls = if state.complete {
-            view()
-            .test_id("issue-detail-actions")
-            .role(AccessibilityRole::Group)
-            .label("Issue actions")
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .mt_2()
-            .child(transition_control(detail, workspace, owner, transitions, request_generation))
-            .child(assignee_control(detail, workspace, owner, assignee, assignee_query, request_generation))
-            .child(watch_control(detail, workspace, owner, watch_state, authenticated_user, request_generation))
-            .into_element()
-        } else {
-            view().into_element()
-        };
-        let image_docs = std::iter::once(issue.rich_description.as_ref())
-            .chain(detail_view.comments.iter().map(|comment| comment.rich_body.as_ref()))
-            .flatten()
-            .collect::<Vec<_>>();
-        let image_labels = rich_content::image_ids(&image_docs)
-            .into_iter()
-            .map(|(id, filename, alt_text, _, _)| {
-                let label = alt_text
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|alt| !alt.is_empty())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| {
-                        let filename = filename.trim();
-                        if filename.is_empty() {
-                            format!("Jira image {id}")
+                            (id, label)
+                        })
+                        .collect();
+                    let rich_description = issue.rich_description.clone();
+                    let fallback_description = issue.description_text.clone();
+                    let description_section = move || {
+                        let body = if let Some(source) = markdown.clone() {
+                            rich_content::render_legacy_markdown(source, workspace).into_element()
+                        } else if let Some(document) = rich_description.as_ref() {
+                            rich_content::render_document(document, preview_images).into_element()
                         } else {
-                            filename.to_owned()
+                            text(rich_content::document_text(
+                                None,
+                                fallback_description.as_deref(),
+                            ))
+                            .select_text()
+                            .into_element()
+                        };
+                        view()
+                            .test_id("issue-detail-description")
+                            .role(AccessibilityRole::Group)
+                            .label("Description")
+                            .flex_col()
+                            .min_w(px(0.0))
+                            .gap_2()
+                            .child(
+                                text("Description")
+                                    .text_size(px(16.0))
+                                    .font_weight(FontWeight(700)),
+                            )
+                            .child(body)
+                    };
+                    let details_section = move || {
+                        view()
+                            .test_id("issue-detail-properties")
+                            .role(AccessibilityRole::Group)
+                            .label("Issue details")
+                            .flex_col()
+                            .min_w(px(0.0))
+                            .gap_2()
+                            .child(
+                                text("Details")
+                                    .text_size(px(15.0))
+                                    .font_weight(FontWeight(700)),
+                            )
+                            .child(property_table())
+                            .into_element()
+                    };
+                    let section_issue = issue.clone();
+                    let issue_sections = dynamic(move || {
+                        if wide_detail_layout.get() {
+                            view()
+                                .test_id("issue-detail-content-columns")
+                                .flex_row()
+                                .items_start()
+                                .gap_6()
+                                .child(
+                                    view()
+                                        .test_id("issue-detail-description-column")
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .child(description_section()),
+                                )
+                                .child(
+                                    view()
+                                        .test_id("issue-detail-metadata-column")
+                                        .w(px(360.0))
+                                        .flex_shrink_0()
+                                        .flex_col()
+                                        .gap_4()
+                                        .child(details_section())
+                                        .child(linked_issue_section(
+                                            &section_issue,
+                                            actions,
+                                            window_width,
+                                            list_pane_width,
+                                            compact_mode,
+                                            wide_detail_layout,
+                                        )),
+                                )
+                                .into_element()
+                        } else {
+                            view()
+                                .test_id("issue-detail-content-stacked")
+                                .flex_col()
+                                .gap_4()
+                                .child(
+                                    view()
+                                        .test_id("issue-detail-description-column")
+                                        .child(description_section()),
+                                )
+                                .child(
+                                    view()
+                                        .test_id("issue-detail-metadata-column")
+                                        .flex_col()
+                                        .gap_4()
+                                        .child(details_section())
+                                        .child(linked_issue_section(
+                                            &section_issue,
+                                            actions,
+                                            window_width,
+                                            list_pane_width,
+                                            compact_mode,
+                                            wide_detail_layout,
+                                        )),
+                                )
+                                .into_element()
                         }
                     });
-                (id, label)
-            })
-            .collect();
-        let rich_description = issue.rich_description.clone();
-        let fallback_description = issue.description_text.clone();
-        let description_section = move || {
-            let body = if let Some(source) = markdown.clone() {
-                rich_content::render_legacy_markdown(source, workspace).into_element()
-            } else if let Some(document) = rich_description.as_ref() {
-                rich_content::render_document(document, preview_images).into_element()
-            } else {
-                text(rich_content::document_text(None, fallback_description.as_deref())).into_element()
-            };
-            view()
-                .test_id("issue-detail-description")
-                .role(AccessibilityRole::Group)
-                .label("Description")
-                .flex_col()
-                .min_w(px(0.0))
-                .gap_2()
-                .child(text("Description").text_size(px(16.0)).font_weight(FontWeight(700)))
-                .child(body)
-        };
-        let details_section = move || {
-            view()
-                .test_id("issue-detail-properties")
-                .role(AccessibilityRole::Group)
-                .label("Issue details")
-                .flex_col()
-                .min_w(px(0.0))
-                .gap_2()
-                .child(text("Details").text_size(px(15.0)).font_weight(FontWeight(700)))
-                .child(property_table())
-                .into_element()
-        };
-        let section_issue = issue.clone();
-        let issue_sections = dynamic(move || {
-            if wide_detail_layout.get() {
-                view()
-                    .test_id("issue-detail-content-columns")
-                    .flex_row()
-                    .items_start()
-                    .gap_6()
-                    .child(view().test_id("issue-detail-description-column").flex_1().min_w(px(0.0)).child(description_section()))
-                    .child(
-                        view()
-                            .test_id("issue-detail-metadata-column")
-                            .w(px(360.0))
-                            .flex_shrink_0()
-                            .flex_col()
-                            .gap_4()
-                            .child(details_section())
-                            .child(linked_issue_section(
-                                &section_issue,
-                                actions,
-                                window_width,
-                                list_pane_width,
-                                compact_mode,
-                                wide_detail_layout,
-                            )),
-                    )
-                    .into_element()
-            } else {
-                view()
-                    .test_id("issue-detail-content-stacked")
-                    .flex_col()
-                    .gap_4()
-                    .child(view().test_id("issue-detail-description-column").child(description_section()))
-                    .child(
-                        view()
-                            .test_id("issue-detail-metadata-column")
-                            .flex_col()
-                            .gap_4()
-                            .child(details_section())
-                            .child(linked_issue_section(
-                                &section_issue,
-                                actions,
-                                window_width,
-                                list_pane_width,
-                                compact_mode,
-                                wide_detail_layout,
-                            )),
-                    )
-                    .into_element()
-            }
-        });
-        let mut content = view()
-            .flex_col()
-            .gap_4()
-            .child(view().flex_col().gap_1()
-                .child(text(format!("{}  /  {}", issue.project.name, issue_key_for_breadcrumb)).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
-                .child(text(issue.summary.clone()).test_id("issue-detail-heading").w_full().mt_1().text_size(px(28.0)).font_weight(FontWeight(700)))
-                .child(view().flex_row().flex_wrap().items_center().gap_2().mt_1()
-                    .child(status_badge(
-                        issue.status.name.clone(),
-                        status_category.as_str(),
-                        "issue-detail-status-badge",
-                    ))
-                    .child(if show_distinct_category { text(status_category).text_size(px(11.0)).text_color(move || nsh_base::theme().muted_foreground).into_element() } else { view().into_element() })
-                    .child(text(issue.issue_type.name.clone()).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
-                    .child(text(issue_view.priority.clone()).text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground)))
-                .child(action_controls))
-            .child(issue_sections)
-            .child(if state.complete { view().flex_row().items_center().justify_between().border_t_1().border_color(move || nsh_base::theme().border).pt_3()
-                .child(issue_section_trigger(
-                    "issue-comments-toggle",
-                    "Comments",
-                    issue_detail.comments.len(),
-                    comments_open,
-                    false,
-                    comments_chevron_rotation,
-                ))
-                .child(issue_comment_options_toggle(
-                    comment_options_open,
-                    menu_progress,
-                )).into_element() } else { view().into_element() })
-            .child(dynamic(move || {
-                if !comment_options_open.get() { return view().into_element(); }
-                comment_options_menu(
-                    &menu_opacity,
-                    &menu_scale,
-                    if comments_open.get() {
-                        "Hide comments and attachments"
-                    } else {
-                        "View comments"
-                    },
-                    workspace.get().is_some(),
-                    move || {
-                        let open = !comments_open.get();
-                        comments_open.set(open);
-                        attachments_open.set(open);
-                        comments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
-                        attachments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
-                        comment_options_open.set(false);
-                    },
-                    move || {
-                        if workspace.get().is_none() {
-                            return;
-                        }
-                        comments_open.set(true);
-                        comments_chevron_rotation.set(90.0);
-                        comment_composer_open.set(true);
-                        comment_options_open.set(false);
-                    },
-                )
-            }))
-            .child(dynamic({
-                let comments = detail_view.comments.clone();
-                move || if state.complete && comments_open.get() {
-                view().flex_col().gap_2().children(comments.iter().map(|comment| {
-                    let body = comment.rich_body.as_ref().map(|doc| rich_content::render_document(doc, preview_images).into_element())
-                        .unwrap_or_else(|| text(comment.body.clone()).into_element());
-                    view().flex_col().gap_1().p_2().border_b_1().border_color(move || nsh_base::theme().border).child(view().flex_row().items_center().justify_between()
-                        .child(text(comment.author.clone()).font_weight(FontWeight(600)))
-                        .child(text(comment.created.clone()).text_size(px(11.0))))
-                        .child(body)
-                        .child(if let Some(updated) = comment.updated.as_ref() { text(format!("Edited {updated}")).text_size(px(10.0)).into_element() } else { view().into_element() })
-                })).into_element()
-            } else { view().into_element() }
-            }))
-            .child(if state.complete { issue_section_trigger(
-                "issue-attachments-toggle",
-                "Attachments",
-                issue_detail.core.attachments.len(),
-                attachments_open,
-                true,
-                attachments_chevron_rotation,
-            ) } else { view().into_element() })
-            .child(dynamic({
-                let attachments = issue_detail.core.attachments.clone();
-                let attachment_issue_id = issue.id.clone();
-                move || if state.complete && attachments_open.get() { view().flex_col().gap_2().children(attachments.iter().cloned().map(|attachment| {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(text(format!("{} · {} bytes", attachment.filename, attachment.size_bytes)).flex_1().min_w(px(0.0)))
-                    .child(media::download_button(
-                        owner,
-                        workspace,
-                        attachment_issue_id.clone(),
-                        attachment,
-                        download_message,
-                        download_busy,
-                    ))
-            })).into_element() } else { view().into_element() }
-            }))
-            .child(text(move || download_message.get()));
-        let target_id = issue.id.clone();
-        let target_key = issue.key.to_string();
-        if comment_text_issue.get().as_ref() != Some(&target_id) {
-            comment_text.set(String::new());
-            comment_text_issue.set(Some(target_id.clone()));
-            comment_composer_open.set(false);
-            comment_options_open.set(false);
-        }
-        let state_now = comment_state.get();
-        if comments_open.get() && comment_composer_open.get() {
-        content = match state_now {
-            CommentPostState::Confirming { issue_id, issue_key, body, .. } if issue_id == target_id => content
-                .child(text(format!("Post this comment to {issue_key}? {} characters · {} bytes", body.chars().count(), body.len())))
-                .child(button()
-                    .accessibility_label("Confirm post comment")
-                    .on_press(move || {
-                        let current = comment_state.get();
-                        let CommentPostState::Confirming { issue_id: confirmed_id, body, generation, session_generation: write_session_generation, .. } = current else { return; };
-                        if confirmed_id != target_id || detail.get().issue_id != Some(confirmed_id.clone()) || request_generation.get() != generation || session_generation.get() != write_session_generation { return; }
-                        // Consume confirmation before starting the task; duplicate activations cannot dispatch twice.
-                        comment_state.set(CommentPostState::Posting { issue_id: confirmed_id.clone() });
-                        let Some(workspace) = workspace.get() else {
-                            comment_state.set(CommentPostState::Error { issue_id: confirmed_id, message: "Live Jira workspace is unavailable.".to_owned(), unknown: false });
-                            return;
-                        };
-                        let current_session = session_generation;
-                        Owner::detached().run(|| spawn(async move {
-                            match workspace.create_comment(IssueLocator::Id(confirmed_id.clone()), body, &CancellationToken::new()).await {
-                                Ok(_) => {
-                                    if !owner.is_live() || request_generation.get() != generation || current_session.get() != write_session_generation {
-                                        return;
-                                    }
-                                    let refreshed = workspace.fetch_issue_detail(IssueLocator::Id(confirmed_id.clone()), &CancellationToken::new()).await;
-                                    if owner.is_live()
-                                        && comment_completion_is_current(request_generation.get(), generation, current_session.get(), write_session_generation, selected.get().as_ref(), &confirmed_id)
-                                        && detail.get().issue_id == Some(confirmed_id.clone()) {
-                                        if let Ok(value) = refreshed {
-                                            detail.set(DetailState { issue_id: Some(confirmed_id.clone()), detail: Some(value), complete: true, loading: false, error: None });
-                                        }
-                                        comment_text.set(String::new());
-                                        comment_composer_open.set(false);
-                                        comment_state.set(CommentPostState::Idle);
-                                        comment_message.set("Comment posted.".to_owned());
-                                    }
-                                }
-                                Err(error) => {
-                                    let unknown = error.kind() == jira_application::ErrorKind::UnknownOutcome;
-                                    if owner.is_live()
-                                        && comment_completion_is_current(request_generation.get(), generation, current_session.get(), write_session_generation, selected.get().as_ref(), &confirmed_id) {
-                                        comment_state.set(CommentPostState::Error {
-                                            issue_id: confirmed_id,
-                                            message: if unknown { "Jira's response was unclear. Refresh the issue before trying another comment.".to_owned() } else { "Jira could not post the comment.".to_owned() },
-                                            unknown,
-                                        });
-                                    }
+                    let content = view()
+                        .selectable(true)
+                        .flex_col()
+                        .gap_4()
+                        .child(
+                            view()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    text(format!(
+                                        "{}  /  {}",
+                                        issue.project.name, issue_key_for_breadcrumb
+                                    ))
+                                    .text_size(px(12.0))
+                                    .text_color(move || nsh_base::theme().muted_foreground),
+                                )
+                                .child(
+                                    text(issue.summary.clone())
+                                        .test_id("issue-detail-heading")
+                                        .w_full()
+                                        .mt_1()
+                                        .text_size(px(28.0))
+                                        .font_weight(FontWeight(700)),
+                                )
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_2()
+                                        .mt_1()
+                                        .child(status_badge(
+                                            issue.status.name.clone(),
+                                            status_category.as_str(),
+                                            "issue-detail-status-badge",
+                                        ))
+                                        .child(if show_distinct_category {
+                                            text(status_category)
+                                                .text_size(px(11.0))
+                                                .text_color(move || {
+                                                    nsh_base::theme().muted_foreground
+                                                })
+                                                .into_element()
+                                        } else {
+                                            view().into_element()
+                                        })
+                                        .child(
+                                            text(issue.issue_type.name.clone())
+                                                .text_size(px(12.0))
+                                                .text_color(move || {
+                                                    nsh_base::theme().muted_foreground
+                                                }),
+                                        )
+                                        .child(
+                                            text(issue_view.priority.clone())
+                                                .text_size(px(12.0))
+                                                .text_color(move || {
+                                                    nsh_base::theme().muted_foreground
+                                                }),
+                                        ),
+                                )
+                                .child(action_controls)
+                                .child(rich_content::reader_tools(
+                                    &issue_detail,
+                                    preview_images,
+                                    session_generation,
+                                    context.site_label,
+                                    &detail_view,
+                                )),
+                        )
+                        .child(issue_sections)
+                        .child(if state.complete {
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .border_t_1()
+                                .border_color(move || nsh_base::theme().border)
+                                .pt_3()
+                                .child(issue_section_trigger(
+                                    "issue-comments-toggle",
+                                    "Comments",
+                                    issue_detail.comments.len(),
+                                    comments_open,
+                                    false,
+                                    comments_chevron_rotation,
+                                ))
+                                .child(issue_comment_options_toggle(
+                                    comment_options_open,
+                                    menu_progress,
+                                ))
+                                .into_element()
+                        } else {
+                            view().into_element()
+                        })
+                        .child(dynamic(move || {
+                            if !comment_options_open.get() {
+                                return view().into_element();
+                            }
+                            comment_options_menu(
+                                &menu_opacity,
+                                &menu_scale,
+                                if comments_open.get() {
+                                    "Hide comments and attachments"
+                                } else {
+                                    "View comments"
+                                },
+                                workspace.get().is_some() || cfg!(feature = "ui-automation"),
+                                move || {
+                                    let open = !comments_open.get();
+                                    comments_open.set(open);
+                                    attachments_open.set(open);
+                                    comments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
+                                    attachments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
+                                    comment_options_open.set(false);
+                                },
+                                move || {
+                                    comments_open.set(true);
+                                    comments_chevron_rotation.set(90.0);
+                                    comment_composer_open.set(true);
+                                    comment_options_open.set(false);
+                                },
+                            )
+                        }))
+                        .child(dynamic({
+                            let comments = std::rc::Rc::new(detail_view.comments.clone());
+                            move || {
+                                if state.complete && comments_open.get() {
+                                    rich_content::render_comments(comments.clone(), preview_images)
+                                } else {
+                                    view().into_element()
                                 }
                             }
-                        }));
-                    })
-                    .child(text("Post now")))
-                .child(button().on_press(move || comment_state.set(CommentPostState::Idle)).child(text("Cancel"))),
-            CommentPostState::Posting { issue_id } if issue_id == target_id => content.child(text("Posting comment…")),
-            CommentPostState::Error { issue_id, message, unknown } if issue_id == target_id => {
-                let mut error_view = view().flex_col().gap_2().child(text(message));
-                if unknown {
-                    error_view = error_view.child(button().accessibility_label("Refresh issue before comment retry").on_press(move || {
-                        if detail.get().issue_id != Some(target_id.clone()) { return; }
-                        let Some(workspace) = workspace.get() else { return; };
-                        if let Some(previous) = request_cancellation.get() { previous.cancel(); }
-                        let cancellation = CancellationToken::new();
-                        request_cancellation.set(Some(cancellation.clone()));
-                        let generation = request_generation.get().wrapping_add(1);
-                        request_generation.set(generation);
-                        let previous_detail = detail.get();
-                        detail.set(DetailState { loading: true, error: None, ..previous_detail.clone() });
-                        let task_issue_id = target_id.clone();
-                        let task_previous_detail = previous_detail.clone();
-                        let task_workspace = workspace.clone();
-                        let task_cancellation = cancellation.clone();
-                        owner.run(|| spawn(async move {
-                            let refreshed = task_workspace.fetch_issue_detail(IssueLocator::Id(task_issue_id.clone()), &task_cancellation).await;
-                            if !owner.is_live() || request_generation.get() != generation || detail.get().issue_id != Some(task_issue_id.clone()) { return; }
-                            match refreshed {
-                                Ok(value) => {
-                                    detail.set(DetailState { issue_id: Some(task_issue_id), detail: Some(value), complete: true, loading: false, error: None });
-                                    comment_text.set(String::new());
-                                    comment_state.set(CommentPostState::Idle);
-                                    comment_message.set("Issue refreshed. Review comments before drafting another comment.".to_owned());
-                                }
-                                Err(_) => {
-                                    let (restored_detail, locked_comment) = failed_comment_recovery_refresh(task_previous_detail, task_issue_id);
-                                    detail.set(restored_detail);
-                                    comment_state.set(locked_comment);
+                        }))
+                        .child(if state.complete {
+                            issue_section_trigger(
+                                "issue-attachments-toggle",
+                                "Attachments",
+                                issue_detail.core.attachments.len(),
+                                attachments_open,
+                                true,
+                                attachments_chevron_rotation,
+                            )
+                        } else {
+                            view().into_element()
+                        })
+                        .child(dynamic({
+                            let attachments = issue_detail.core.attachments.clone();
+                            let attachment_issue_id = issue.id.clone();
+                            move || {
+                                if state.complete && attachments_open.get() {
+                                    view()
+                                        .flex_col()
+                                        .gap_2()
+                                        .children(attachments.iter().cloned().map(|attachment| {
+                                            view()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    text(format!(
+                                                        "{} · {} bytes",
+                                                        attachment.filename, attachment.size_bytes
+                                                    ))
+                                                    .flex_1()
+                                                    .min_w(px(0.0)),
+                                                )
+                                                .child(media::download_button(
+                                                    download_owner,
+                                                    workspace,
+                                                    attachment_issue_id.clone(),
+                                                    attachment,
+                                                    download_message,
+                                                    download_busy,
+                                                ))
+                                        }))
+                                        .into_element()
+                                } else {
+                                    view().into_element()
                                 }
                             }
-                        }));
-                    }).child(text("Refresh issue")));
-                } else {
-                    error_view = error_view.child(button().accessibility_label("Edit comment after failure").on_press(move || comment_state.set(CommentPostState::Idle)).child(text("Edit comment")));
-                }
-                content.child(error_view)
-            }
-            _ => content
-                .child(text("Add comment").font_weight(FontWeight(700)))
-                .child(input()
-                    .label("Comment text")
-                    .placeholder("Write a Jira comment")
-                    .multiline(true)
-                    .value(move || comment_text.get())
-                    .on_change(move |value: &str| {
-                        comment_text.set(value.to_owned());
-                        if matches!(comment_state.get(), CommentPostState::Error { unknown: false, .. }) {
-                            comment_state.set(CommentPostState::Idle);
-                        }
-                    }))
-                .child(button()
-                    .accessibility_label("Post comment")
-                    .on_press(move || {
-                        if detail.get().issue_id != Some(target_id.clone()) { return; }
-                        let body = comment_text.get().trim().to_owned();
-                        let chars = body.chars().count();
-                        if body.is_empty() || chars > MAX_COMMENT_CHARS || body.len() > MAX_COMMENT_BYTES {
-                            comment_message.set("Enter a comment within Jira's length limits.".to_owned());
-                            return;
-                        }
-                        comment_state.set(CommentPostState::Confirming { issue_id: target_id.clone(), issue_key: target_key.clone(), body, generation: request_generation.get(), session_generation: session_generation.get() });
-                        comment_message.set(String::new());
-                    })
-                    .child(text("Review comment")))
-                .child(text(move || comment_message.get())),
-        };
-        }
-        content
-            .child(rich_content::render_gallery(preview_images, image_labels))
-            .child(if state.loading {
-                text(if state.complete { "Refreshing issue details…" } else { "Loading comments and attachments…" })
-                    .test_id("issue-detail-refresh-status")
-                    .text_size(px(12.0))
-                    .text_color(move || nsh_base::theme().muted_foreground)
-                    .into_element()
-            } else if let Some(error) = state.error.as_ref() {
-                text(error.clone())
-                    .test_id("issue-detail-refresh-status")
-                    .text_size(px(12.0))
-                    .text_color(move || nsh_base::theme().muted_foreground)
-                    .into_element()
-            } else { view().into_element() })
-            .into_element()
-    })))
+                        }))
+                        .child(text(move || download_message.get()));
+                    content
+                        .child(comments::composer(
+                            context,
+                            issue.id.clone(),
+                            issue.key.to_string(),
+                            state.complete,
+                        ))
+                        .child(rich_content::render_gallery(preview_images, image_labels))
+                        .child(
+                            (!state.complete && state.error.is_some() && workspace.get().is_some())
+                                .then(|| {
+                                    let id = issue.id.clone();
+                                    button()
+                                        .accessibility_label("Retry loading issue details")
+                                        .on_press(move || {
+                                            open_issue_detail(id.clone(), context, owner)
+                                        })
+                                        .child(text("Refresh issue"))
+                                }),
+                        )
+                        .child(if state.loading {
+                            text(if state.complete {
+                                "Refreshing issue details…"
+                            } else {
+                                "Loading comments and attachments…"
+                            })
+                            .test_id("issue-detail-refresh-status")
+                            .text_size(px(12.0))
+                            .text_color(move || nsh_base::theme().muted_foreground)
+                            .into_element()
+                        } else if let Some(error) = state.error.as_ref() {
+                            text(error.clone())
+                                .test_id("issue-detail-refresh-status")
+                                .text_size(px(12.0))
+                                .text_color(move || nsh_base::theme().muted_foreground)
+                                .into_element()
+                        } else {
+                            view().into_element()
+                        })
+                        .into_element()
+                })),
+        )
 }
 
 #[cfg(test)]
@@ -2651,7 +2517,8 @@ mod accessibility_fixture_tests {
             false,
         ));
         let issue_id = issue.id.clone();
-        let state = signal(DetailState {
+        let context = WorkspaceContext::new();
+        context.issue_state.detail.set(DetailState {
             issue_id: Some(issue_id.clone()),
             detail: Some(IssueDetail::new(
                 jira_domain::IssueDetailCore::new(issue, Vec::new()),
@@ -2661,46 +2528,19 @@ mod accessibility_fixture_tests {
             loading: false,
             error: None,
         });
-        let workspace = signal_with(None::<Arc<LiveWorkspace>>, SignalEquals::Never);
-        let owner = Owner::current();
-        let selected = signal(Some(issue_id));
-        let comments_open = signal(false);
-        let attachments_open = signal(false);
+        context.issue_state.selected.set(Some(issue_id));
+        context.issue_state.comments_open.set(false);
+        context.users.set(crate::sample_data::fixture_users(
+            crate::sample_data::FixtureData::Demo,
+        ));
+        context.window_width.set(window_width);
+        context.issue_width.set(350.0);
         view().w(px(detail_width)).flex_col().child(detail_panel(
-            state,
-            workspace,
-            owner,
-            signal(String::new()),
-            signal(None::<IssueId>),
-            signal(CommentPostState::Idle),
-            signal(String::new()),
-            comments_open,
-            signal(false),
-            signal(false),
-            attachments_open,
-            signal(false),
-            signal(String::new()),
-            signal_with(WatchState::Idle, SignalEquals::Never),
-            signal(None::<User>),
-            signal_with(TransitionState::Idle, SignalEquals::Never),
-            signal_with(AssigneeState::Idle, SignalEquals::Never),
-            signal(String::new()),
-            signal(0_u64),
-            signal_with(Vec::<(String, ImageSrc)>::new(), SignalEquals::Never),
-            signal_with(
-                crate::workspace::WorkspaceActions::default(),
-                SignalEquals::Never,
-            ),
-            selected,
-            signal_with(None::<CancellationToken>, SignalEquals::Never),
+            context,
             computed(|| false),
             signal(false),
-            signal(0_u64),
-            signal(crate::sample_data::fixture_users(
-                crate::sample_data::FixtureData::Demo,
-            )),
-            signal(window_width),
-            signal(350.0),
+            signal(false),
+            signal(String::new()),
         ))
     }
 
@@ -3115,6 +2955,8 @@ mod accessibility_fixture_tests {
     #[test]
     fn comment_options_pointer_press_mounts_menu_and_updates_expanded_state() {
         let mut config = EngineConfig::new(Root::of::<CommentOptionsFixture>());
+        config.environment.os = nsh_core::platform::Os::MacOs;
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
         config.viewport = Size::new(px(320.0), px(240.0));
         config.environment.window = config.viewport;
         let mut app = crate::ui_test::start(config)
@@ -3126,6 +2968,15 @@ mod accessibility_fixture_tests {
                 .accessibility_state("id:issue-comment-options-toggle")
                 .map(|state| state.expanded),
             Ok(Some(false))
+        );
+        app.hover("id:issue-comment-options-toggle")
+            .expect("the icon has an accessible pointer target");
+        app.wait(std::time::Duration::from_millis(600))
+            .expect("manual clock advances to reveal tooltip");
+        assert!(
+            app.screen()
+                .matches("text:Comment options")
+                .expect("tooltip text")
         );
         app.press("id:issue-comment-options-toggle")
             .expect("comment options trigger receives pointer press");
@@ -3297,14 +3148,10 @@ mod accessibility_fixture_tests {
             fetch_required,
             "stale full cache remains visible while refreshing"
         );
-        let state = signal(initial_state);
-        let workspace = signal_with(None::<Arc<LiveWorkspace>>, SignalEquals::Never);
-        let request_generation = signal(0_u64);
-        let request_cancellation = signal_with(None::<CancellationToken>, SignalEquals::Never);
-        let selected = signal(None::<IssueId>);
-        let owner = Owner::current();
-        let comments_open = signal(true);
-        let attachments_open = signal(true);
+        let context = WorkspaceContext::new();
+        let state = context.issue_state.detail;
+        state.set(initial_state);
+        context.window_width.set(720.0);
         view()
             .w(px(720.0))
             .flex_col()
@@ -3322,38 +3169,11 @@ mod accessibility_fixture_tests {
                     .child(text("Fail refresh")),
             )
             .child(detail_panel(
-                state,
-                workspace,
-                owner,
-                signal(String::new()),
-                signal(None::<IssueId>),
-                signal(CommentPostState::Idle),
-                signal(String::new()),
-                comments_open,
-                signal(false),
-                signal(false),
-                attachments_open,
-                signal(false),
-                signal(String::new()),
-                signal_with(WatchState::Idle, SignalEquals::Never),
-                signal(None::<User>),
-                signal_with(TransitionState::Idle, SignalEquals::Never),
-                signal_with(AssigneeState::Idle, SignalEquals::Never),
-                signal(String::new()),
-                request_generation,
-                signal_with(Vec::<(String, ImageSrc)>::new(), SignalEquals::Never),
-                signal_with(
-                    crate::workspace::WorkspaceActions::default(),
-                    SignalEquals::Never,
-                ),
-                selected,
-                request_cancellation,
+                context,
                 computed(|| false),
+                signal(true),
                 signal(false),
-                signal(0_u64),
-                signal(Vec::new()),
-                signal(720.0),
-                signal(354.0),
+                signal(String::new()),
             ))
     }
 
@@ -3459,14 +3279,14 @@ mod accessibility_fixture_tests {
     }
 }
 
-fn watch_control(
-    detail: Signal<DetailState>,
-    workspace: Signal<Option<Arc<LiveWorkspace>>>,
-    owner: Owner,
-    watch: Signal<WatchState>,
-    authenticated_user: Signal<Option<jira_domain::User>>,
-    request_generation: Signal<u64>,
-) -> impl IntoElement {
+fn watch_control(context: WorkspaceContext) -> impl IntoElement {
+    let state = context.issue_state;
+    let watch = state.watch;
+    let detail = state.detail;
+    let owner = state.owner;
+    let request_generation = state.generation;
+    let workspace = context.workspace;
+    let authenticated_user = context.authenticated_user;
     dynamic(move || {
         if authenticated_user.get().is_none() {
             return text("Sign in to manage watching for this issue.").into_element();
@@ -3476,6 +3296,12 @@ fn watch_control(
         };
         let issue_id = issue.id.clone();
         let issue_key = issue.key.to_string();
+        if state
+            .pending_watch
+            .with(|pending| pending.contains(&issue_id))
+        {
+            return text("Updating watch status…").into_element();
+        }
         match watch.get() {
             WatchState::Idle => {
                 let label = "Load watch status";
@@ -3602,57 +3428,51 @@ fn watch_control(
                 } else {
                     "Watch issue"
                 };
-                button()
-                    .accessibility_label(label)
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(move || nsh_base::theme().border)
-                    .bg(move || nsh_base::theme().background)
-                    .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-                    .on_press(move || {
-                        watch.set(WatchState::Confirming {
-                            issue_id: issue_id.clone(),
-                            issue_key: ready_key.clone(),
-                            target: !watching,
-                        })
-                    })
-                    .child(text(label))
-                    .into_element()
-            }
-            WatchState::Confirming {
-                issue_id: confirm_id,
-                issue_key: confirm_key,
-                target,
-            } if confirm_id == issue_id => {
-                let prompt = format!(
-                    "{} {confirm_key}?",
-                    if target { "Watch" } else { "Unwatch" }
-                );
-                view()
-                        .flex_row()
-                        .gap_2()
-                        .child(text(prompt))
-                        .child(button().accessibility_label("Confirm watch change").on_press(move || {
-                            let confirmed_key = confirm_key.clone();
-                            let mut current = watch.get();
-                            let Some((write_issue, write_target)) = consume_watch(&mut current, &issue_id) else { return; };
-                            // The confirmation is consumed before dispatch, preventing repeated activation.
-                            watch.set(current);
-                            let Some(workspace) = workspace.get() else {
-                                watch.set(WatchState::Error { issue_id: write_issue, message: "Live Jira workspace is unavailable.".to_owned(), unknown: false });
-                                return;
-                            };
-                            let generation = request_generation.get();
-                            Owner::detached().run(|| spawn(async move {
+                confirm_action(
+                    label.to_owned(),
+                    label.to_owned(),
+                    format!(
+                        "{} {ready_key}?",
+                        if watching { "Unwatch" } else { "Watch" }
+                    ),
+                    "Confirm watch change",
+                    || true,
+                    String::new,
+                    move |_| {
+                        if detail.with(|detail| detail.issue_id.as_ref() != Some(&issue_id)) {
+                            return;
+                        }
+                        let confirmed_key = ready_key.clone();
+                        let mut current = watch.get();
+                        let Some((write_issue, write_target)) =
+                            consume_watch(&mut current, &issue_id)
+                        else {
+                            return;
+                        };
+                        // The confirmation is consumed before dispatch, preventing repeated activation.
+                        watch.set(current);
+                        let Some(workspace) = workspace.get() else {
+                            watch.set(WatchState::Error {
+                                issue_id: write_issue,
+                                message: "Live Jira workspace is unavailable.".to_owned(),
+                                unknown: false,
+                            });
+                            return;
+                        };
+                        let generation = request_generation.get();
+                        let session = context.generation.get();
+                        state.pending_watch.update(|pending| {
+                            pending.insert(write_issue.clone());
+                        });
+                        Owner::detached().run(|| spawn(async move {
                                 let result = workspace.set_issue_watching(
                                     IssueLocator::Id(write_issue.clone()),
                                     write_target,
                                     &CancellationToken::new(),
                                 ).await;
-                                if owner.is_live()
-                                    && detail.get().issue_id == Some(write_issue.clone())
+                                if !owner.is_live() || context.generation.get() != session { return; }
+                                state.pending_watch.update(|pending| { pending.remove(&write_issue); });
+                                if detail.get().issue_id == Some(write_issue.clone())
                                     && request_generation.get() == generation
                                 {
                                     watch.set(match result {
@@ -3665,9 +3485,8 @@ fn watch_control(
                                     });
                                 }
                             }));
-                        }).child(text("Confirm")))
-                        .child(button().on_press(move || watch.set(WatchState::Idle)).child(text("Cancel")))
-                        .into_element()
+                    },
+                )
             }
             WatchState::Submitting {
                 issue_id: posting_id,
@@ -3707,9 +3526,7 @@ fn transition_control(
         let state_now = if locked
             && matches!(
                 &state_now,
-                TransitionState::Idle
-                    | TransitionState::Ready { .. }
-                    | TransitionState::Confirming { .. }
+                TransitionState::Idle | TransitionState::Ready { .. }
             ) {
             TransitionState::Error {
                 issue_id: issue_id.clone(),
@@ -3834,31 +3651,15 @@ fn transition_control(
                 .child(text("Available status changes").font_weight(FontWeight(600)))
                 .children(items.into_iter().map(|transition| {
                     let label = format!("{} → {}", transition.name, transition.to.name);
-                    let for_confirmation = transition.clone();
-                    let row_issue_id = issue_id.clone();
-                    button()
-                        .accessibility_label(format!("Choose status change {label}"))
-                        .on_press(move || {
-                            state.set(TransitionState::Confirming {
-                                issue_id: row_issue_id.clone(),
-                                transition: for_confirmation.clone(),
-                            })
-                        })
-                        .child(text(label))
-                }))
-                .into_element(),
-            TransitionState::Confirming {
-                issue_id: confirm_id,
-                transition,
-            } if confirm_id == issue_id => {
-                let prompt = format!("Move {issue_key} to {}?", transition.to.name);
-                view()
-                    .flex_row()
-                    .gap_2()
-                    .child(text(prompt))
-                    .child(button().accessibility_label("Confirm status transition").on_press(move || {
-                        let TransitionState::Confirming { issue_id: write_id, transition } = state.get() else { return; };
-                        if write_id != issue_id || detail.get().issue_id != Some(write_id.clone()) { return; }
+                    let write_issue = issue_id.clone();
+                    confirm_action(label.clone(), format!("Choose status change {label}"),
+                        format!("Move {issue_key} to {}?", transition.to.name),
+                        "Confirm status transition", || true, String::new, move |_| {
+                        let write_id = write_issue.clone();
+                        if detail.with(|detail| detail.issue_id.as_ref() != Some(&write_id))
+                            || !matches!(state.get(), TransitionState::Ready { issue_id, items } if issue_id == write_id && items.contains(&transition)) {
+                            return;
+                        }
                         let transition_id = transition.id.clone();
                         state.set(TransitionState::Submitting { issue_id: write_id.clone(), transition_id: transition_id.clone() });
                         let Some(workspace) = workspace.get() else {
@@ -3897,10 +3698,9 @@ fn transition_control(
                                 }
                             }
                         }));
-                    }).child(text("Confirm")))
-                    .child(button().on_press(move || state.set(TransitionState::Idle)).child(text("Cancel")))
-                    .into_element()
-            }
+                    })
+                }))
+                .into_element(),
             TransitionState::Submitting {
                 issue_id: posting_id,
                 ..
@@ -3910,14 +3710,13 @@ fn transition_control(
     })
 }
 
-fn assignee_control(
-    detail: Signal<DetailState>,
-    workspace: Signal<Option<Arc<LiveWorkspace>>>,
-    owner: Owner,
-    state: Signal<AssigneeState>,
-    query: Signal<String>,
-    request_generation: Signal<u64>,
-) -> impl IntoElement {
+fn assignee_control(context: WorkspaceContext) -> impl IntoElement {
+    let issue_state = context.issue_state;
+    let detail = issue_state.detail;
+    let owner = issue_state.owner;
+    let request_generation = issue_state.generation;
+    let workspace = context.workspace;
+    let state = issue_state.assignee;
     dynamic(move || {
         let current_detail = detail.get();
         let Some(issue) = current_detail.detail.map(|detail| detail.core.issue) else {
@@ -3935,9 +3734,7 @@ fn assignee_control(
         let state_now = if locked
             && matches!(
                 &state_now,
-                AssigneeState::Idle
-                    | AssigneeState::Choosing { .. }
-                    | AssigneeState::Confirming { .. }
+                AssigneeState::Idle | AssigneeState::Choosing { .. }
             ) {
             AssigneeState::Error {
                 issue_id: issue_id.clone(),
@@ -3960,49 +3757,8 @@ fn assignee_control(
                     .bg(AdaptiveColor::rgb(0xF7F9FC, 0x171D28))
                     .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                     .on_press(move || {
-                        let Some(workspace) = workspace.get() else {
-                            state.set(AssigneeState::Error {
-                                issue_id: issue_id.clone(),
-                                message: "Live Jira workspace is unavailable.".to_owned(),
-                                unknown: false,
-                            });
-                            return;
-                        };
-                        state.set(AssigneeState::Loading {
+                        state.set(AssigneeState::Choosing {
                             issue_id: issue_id.clone(),
-                        });
-                        let request_id = issue_id.clone();
-                        let request_key = issue_key.clone();
-                        let generation = request_generation.get();
-                        let query = query.get();
-                        owner.run(|| {
-                            spawn(async move {
-                                let result = workspace
-                                    .search_assignable_users(
-                                        IssueLocator::Id(request_id.clone()),
-                                        query,
-                                        50,
-                                        &CancellationToken::new(),
-                                    )
-                                    .await;
-                                if detail.get().issue_id != Some(request_id.clone())
-                                    || request_generation.get() != generation
-                                {
-                                    return;
-                                }
-                                state.set(match result {
-                                    Ok(users) => AssigneeState::Choosing {
-                                        issue_id: request_id,
-                                        issue_key: request_key,
-                                        users,
-                                    },
-                                    Err(_) => AssigneeState::Error {
-                                        issue_id: request_id,
-                                        message: "Could not load assignable Jira users.".to_owned(),
-                                        unknown: false,
-                                    },
-                                });
-                            })
                         });
                     })
                     .child(text(label))
@@ -4059,104 +3815,7 @@ fn assignee_control(
             }
             AssigneeState::Choosing {
                 issue_id: choosing_id,
-                issue_key: choosing_key,
-                users,
-            } if choosing_id == issue_id => {
-                let search = input()
-                    .label("Filter assignees")
-                    .placeholder("Search assignees")
-                    .value(move || query.get())
-                    .on_change(move |value: &str| query.set(value.to_owned()));
-                let query_now = query.get().trim().to_ascii_lowercase();
-                let visible = users
-                    .into_iter()
-                    .filter(|user| user.display_name.to_ascii_lowercase().contains(&query_now))
-                    .collect::<Vec<_>>();
-                view()
-                    .flex_col()
-                    .gap_1()
-                    .child(text(format!("Choose assignee for {choosing_key}")))
-                    .child(search)
-                    .child(
-                        button()
-                            .on_press({
-                                let unassigned_issue_id = issue_id.clone();
-                                let unassigned_key = choosing_key.clone();
-                                move || {
-                                    state.set(AssigneeState::Confirming {
-                                        issue_id: unassigned_issue_id.clone(),
-                                        issue_key: unassigned_key.clone(),
-                                        account_id: None,
-                                        display_name: "Unassigned".to_owned(),
-                                    })
-                                }
-                            })
-                            .child(text("Unassigned")),
-                    )
-                    .children(visible.into_iter().map(|user: User| {
-                        let account_id = user.account_id.clone();
-                        let display_name = user.display_name.clone();
-                        let label = display_name.clone();
-                        let candidate_issue_id = issue_id.clone();
-                        let candidate_key = choosing_key.clone();
-                        button()
-                            .accessibility_label(format!("Assign to {label}"))
-                            .on_press(move || {
-                                state.set(AssigneeState::Confirming {
-                                    issue_id: candidate_issue_id.clone(),
-                                    issue_key: candidate_key.clone(),
-                                    account_id: Some(account_id.clone()),
-                                    display_name: display_name.clone(),
-                                })
-                            })
-                            .child(text(label))
-                    }))
-                    .into_element()
-            }
-            AssigneeState::Confirming {
-                issue_id: confirm_id,
-                issue_key: confirm_key,
-                display_name,
-                ..
-            } if confirm_id == issue_id => {
-                let prompt = format!("Assign {confirm_key} to {display_name}?");
-                view().flex_row().gap_2().child(text(prompt)).child(button().accessibility_label("Confirm assignee change").on_press(move || {
-                    let AssigneeState::Confirming { issue_id: write_id, account_id, display_name, .. } = state.get() else { return; };
-                    if write_id != issue_id || detail.get().issue_id != Some(write_id.clone()) { return; }
-                    state.set(AssigneeState::Submitting { issue_id: write_id.clone(), display_name: display_name.clone() });
-                    let Some(workspace) = workspace.get() else {
-                        state.set(AssigneeState::Error { issue_id: write_id, message: "Live Jira workspace is unavailable.".to_owned(), unknown: false });
-                        return;
-                    };
-                    let generation = request_generation.get();
-                    Owner::detached().run(|| spawn(async move {
-                        let result = workspace.assign_issue(IssueLocator::Id(write_id.clone()), account_id, &CancellationToken::new()).await;
-                        if owner.is_live()
-                            && detail.get().issue_id == Some(write_id.clone())
-                            && request_generation.get() == generation
-                        {
-                            match result {
-                                Ok(()) => {
-                                    let refreshed = workspace.fetch_issue_detail(IssueLocator::Id(write_id.clone()), &CancellationToken::new()).await;
-                                    if !owner.is_live() || detail.get().issue_id != Some(write_id.clone()) || request_generation.get() != generation { return; }
-                                    if let Ok(updated) = refreshed {
-                                        detail.set(DetailState { issue_id: Some(write_id.clone()), detail: Some(updated), complete: true, loading: false, error: None });
-                                    }
-                                    state.set(AssigneeState::Idle);
-                                }
-                                Err(error) => {
-                                    let unknown = error.kind() == jira_application::ErrorKind::UnknownOutcome;
-                                    state.set(AssigneeState::Error {
-                                        issue_id: write_id,
-                                        message: if unknown { format!("Jira's assignment to {display_name} may have completed. Refresh the issue before another change.") } else { "Jira could not change the assignee.".to_owned() },
-                                        unknown,
-                                    });
-                                }
-                            }
-                        }
-                    }));
-                }).child(text("Confirm"))).child(button().on_press(move || state.set(AssigneeState::Idle)).child(text("Cancel"))).into_element()
-            }
+            } if choosing_id == issue_id => assignee::picker(context, issue_id, issue_key),
             AssigneeState::Submitting {
                 issue_id: posting_id,
                 ..

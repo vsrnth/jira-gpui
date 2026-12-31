@@ -36,6 +36,8 @@ pub struct WorkspaceActions {
     pub refresh_team: Rc<dyn Fn()>,
     /// Open an issue by its Jira identifier.
     pub open_issue: Rc<dyn Fn(IssueId)>,
+    /// Show Issues without changing the current selection.
+    pub open_issues: Rc<dyn Fn()>,
     /// Save a Jira scope preference.
     pub save_scope: Rc<dyn Fn(Option<String>)>,
     /// Save the configured team member identifiers.
@@ -67,6 +69,7 @@ impl Default for WorkspaceActions {
             refresh: Rc::new(|| {}),
             refresh_team: Rc::new(|| {}),
             open_issue: Rc::new(|_| {}),
+            open_issues: Rc::new(|| {}),
             save_scope: Rc::new(|_| {}),
             save_team: Rc::new(|_| {}),
             search_users: Rc::new(|_| {}),
@@ -107,6 +110,10 @@ pub struct WorkspaceContext {
     pub is_searching_users: Signal<bool>,
     /// Issue currently opened from another section, if any.
     pub selected_issue: Signal<Option<IssueId>>,
+    /// A validated external key to consume when Issues is ready.
+    pub pending_issue_key: Signal<Option<jira_domain::IssueKey>>,
+    /// Session-scoped navigation, drafts and write guards.
+    pub issue_state: crate::issues::IssueState,
     /// Issue selected in the team tracker detail pane.
     pub team_selected_issue: Signal<Option<IssueId>>,
     /// Width of the content viewport after the shell navigation rail.
@@ -169,6 +176,8 @@ impl WorkspaceContext {
             team_search_epoch: signal(0),
             is_searching_users: signal(false),
             selected_issue: signal_with(None, SignalEquals::Never),
+            pending_issue_key: signal(None),
+            issue_state: crate::issues::IssueState::new(),
             team_selected_issue: signal_with(None, SignalEquals::Never),
             window_width: signal(1024.0),
             sidebar_width: signal(220.0),
@@ -236,6 +245,8 @@ impl WorkspaceContext {
         self.scope.set(None);
         self.site_label.set(String::new());
         self.selected_issue.set(None);
+        self.pending_issue_key.set(None);
+        self.issue_state.clear();
         self.team_selected_issue.set(None);
         self.settings_category.set("appearance".to_owned());
         self.is_syncing.set(false);

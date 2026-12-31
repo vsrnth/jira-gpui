@@ -241,7 +241,11 @@ fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
             .all(|node| !node.hidden && node.bounds.size.width.0 <= description.size.width.0 + 1.0)
     );
     app.set_viewport(Size::new(px(720.0), px(900.0)))?;
-    app.press("text:DESK-184")?;
+    assert!(app.screen().matches("label:Back to issue list")?);
+    assert!(
+        app.screen()
+            .matches("text:Developer Experience  /  DESK-184")?
+    );
     app.wait_for("id:issue-detail-description")?;
     let compact_description = bounds(&app, "issue-detail-description");
     let compact_metadata = bounds(&app, "issue-detail-properties");
@@ -275,8 +279,8 @@ fn compact_shell_and_issue_comment_options_keep_safe_navigation_on(os: Os) -> Re
     app.wait_for("id:issue-comment-options-menu")?;
     assert!(app.screen().matches("id:issue-comment-view")?);
     assert!(
-        !app.screen().enabled("id:issue-comment-write")?,
-        "comment posting is disabled in fixture mode"
+        app.screen().enabled("id:issue-comment-write")?,
+        "fixture mode allows composing a local draft"
     );
     inside(&app, "issue-comment-options-menu", 720.0, 900.0);
     app.press("id:issue-comment-view")?;

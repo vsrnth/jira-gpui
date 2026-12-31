@@ -1,7 +1,7 @@
 //! Confirmation state for Jira's narrowly permitted issue writes.
 
 use jira_application::IssueTransition;
-use jira_domain::{AccountId, IssueId, User};
+use jira_domain::IssueId;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum WatchState {
@@ -13,11 +13,6 @@ pub(super) enum WatchState {
         issue_id: IssueId,
         issue_key: String,
         watching: bool,
-    },
-    Confirming {
-        issue_id: IssueId,
-        issue_key: String,
-        target: bool,
     },
     Submitting {
         issue_id: IssueId,
@@ -40,10 +35,6 @@ pub(super) enum TransitionState {
         issue_id: IssueId,
         items: Vec<IssueTransition>,
     },
-    Confirming {
-        issue_id: IssueId,
-        transition: IssueTransition,
-    },
     Submitting {
         issue_id: IssueId,
         transition_id: String,
@@ -63,14 +54,6 @@ pub(super) enum AssigneeState {
     },
     Choosing {
         issue_id: IssueId,
-        issue_key: String,
-        users: Vec<User>,
-    },
-    Confirming {
-        issue_id: IssueId,
-        issue_key: String,
-        account_id: Option<AccountId>,
-        display_name: String,
     },
     Submitting {
         issue_id: IssueId,
@@ -85,9 +68,9 @@ pub(super) enum AssigneeState {
 
 /// Consumes one matching explicit confirmation before a write task is started.
 pub(super) fn consume_watch(state: &mut WatchState, issue_id: &IssueId) -> Option<(IssueId, bool)> {
-    let WatchState::Confirming {
+    let WatchState::Ready {
         issue_id: target,
-        target: watching,
+        watching,
         ..
     } = state
     else {
@@ -97,7 +80,7 @@ pub(super) fn consume_watch(state: &mut WatchState, issue_id: &IssueId) -> Optio
         return None;
     }
     let target = target.clone();
-    let watching = *watching;
+    let watching = !*watching;
     *state = WatchState::Submitting {
         issue_id: target.clone(),
         target: watching,
@@ -154,10 +137,10 @@ mod tests {
     fn confirmed_watch_write_can_only_be_consumed_once_and_for_its_issue() {
         let issue_id = IssueId::new("issue-1").expect("valid write test issue");
         let other = IssueId::new("issue-2").expect("valid write test issue");
-        let mut state = WatchState::Confirming {
+        let mut state = WatchState::Ready {
             issue_id: issue_id.clone(),
             issue_key: "DESK-1".to_owned(),
-            target: true,
+            watching: false,
         };
         assert!(consume_watch(&mut state, &other).is_none());
         assert_eq!(
@@ -207,10 +190,10 @@ mod tests {
         // This is the same synchronous consumption performed by the fixture UI's
         // Confirm button, with no LiveWorkspace and therefore no Jira access.
         let issue_id = IssueId::new("fixture-issue-42").expect("valid write test issue");
-        let mut confirmation = WatchState::Confirming {
+        let mut confirmation = WatchState::Ready {
             issue_id: issue_id.clone(),
             issue_key: "FIX-42".to_owned(),
-            target: false,
+            watching: true,
         };
         let first_dispatch = consume_watch(&mut confirmation, &issue_id);
         let second_dispatch = consume_watch(&mut confirmation, &issue_id);
