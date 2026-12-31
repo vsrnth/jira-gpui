@@ -1978,12 +1978,15 @@ dependencies = [
 name = "jira-desktop-notifications"
 version = "0.1.0"
 dependencies = [
+ "blocking",
  "futures-lite",
  "jira-application",
  "jira-domain",
  "mac-usernotifications",
  "notify-rust",
+ "objc2-user-notifications",
  "time",
+ "zbus",
 ]
 
 [[package]]
