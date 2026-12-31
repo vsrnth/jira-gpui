@@ -52,7 +52,14 @@ pub(crate) fn register_from_environment() -> Result<bool, RegistrationError> {
         return Ok(false);
     };
 
-    register(&data_home, &appdir, &appimage)?;
+    let changed = register(&data_home, &appdir, &appimage)?;
+    let applications = data_home.join(APPLICATIONS_DIRECTORY);
+    if changed && applications.join("mimeinfo.cache").is_file() {
+        // Refresh only the existing user cache. The OS and user choose the default.
+        let _ = std::process::Command::new("update-desktop-database")
+            .arg(applications)
+            .status();
+    }
     Ok(true)
 }
 
@@ -98,7 +105,88 @@ fn resolve_data_home(xdg_data_home: Option<&Path>, home: Option<&Path>) -> Optio
         .then(|| home.join(".local").join("share"))
 }
 
-fn register(data_home: &Path, appdir: &Path, appimage: &Path) -> Result<(), RegistrationError> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LoginEntry {
+    Disabled,
+    Current,
+    OtherCopy,
+}
+
+/// An AppImage's current_exe() lives on a transient mount. Only use the
+/// runtime's stable, absolute launcher, and never write on a status read.
+pub(crate) fn appimage_login(change: Option<bool>) -> Result<LoginEntry, RegistrationError> {
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            env::var_os(ENV_HOME)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .map(|home| home.join(".config"))
+        })
+        .ok_or(RegistrationError)?;
+    let launcher = env::var_os(ENV_APPIMAGE)
+        .map(PathBuf::from)
+        .ok_or(RegistrationError)?;
+    login_entry(&config.join("autostart"), &launcher, change)
+}
+
+fn login_entry(
+    dir: &Path,
+    launcher: &Path,
+    change: Option<bool>,
+) -> Result<LoginEntry, RegistrationError> {
+    if !launcher.is_absolute() || !launcher.is_file() {
+        return Err(RegistrationError);
+    }
+    let launcher = launcher.canonicalize().map_err(|_| RegistrationError)?;
+    let path = launcher
+        .to_str()
+        .filter(|p| !p.chars().any(char::is_control))
+        .ok_or(RegistrationError)?;
+    let exec = format!(r#"Exec="{}""#, escape_exec_argument(path));
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=Jira Desk\n{exec}\nTryExec={}\nX-JiraDesk-AppImage=true\n",
+        escape_key_file_value(path),
+    );
+    let file = dir.join(DESKTOP_FILENAME);
+    let current = match fs::symlink_metadata(&file) {
+        Ok(meta) if meta.is_file() => read_bounded(&file, MAX_DESKTOP_BYTES)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        _ => return Err(RegistrationError),
+    };
+    let text = std::str::from_utf8(&current).map_err(|_| RegistrationError)?;
+    if !text.is_empty() && !text.lines().any(|line| line == "X-JiraDesk-AppImage=true") {
+        return Err(RegistrationError);
+    }
+    match change {
+        None if text.is_empty()
+            || text.lines().any(|line| {
+                matches!(
+                    line.trim(),
+                    "Hidden=true" | "X-GNOME-Autostart-enabled=false"
+                )
+            }) =>
+        {
+            Ok(LoginEntry::Disabled)
+        }
+        None if text.lines().any(|line| line == exec) => Ok(LoginEntry::Current),
+        None => Ok(LoginEntry::OtherCopy),
+        Some(true) => {
+            ensure_directory(dir)?;
+            atomic_write(&file, entry.as_bytes())?;
+            Ok(LoginEntry::Current)
+        }
+        Some(false) => {
+            if !text.is_empty() {
+                fs::remove_file(file).map_err(|_| RegistrationError)?;
+            }
+            Ok(LoginEntry::Disabled)
+        }
+    }
+}
+
+fn register(data_home: &Path, appdir: &Path, appimage: &Path) -> Result<bool, RegistrationError> {
     let desktop_source = source_inside_appdir(appdir, DESKTOP_SOURCE)?;
     let icon_source = source_inside_appdir(appdir, ICON_SOURCE)?;
     let desktop_template = read_bounded(&desktop_source, MAX_DESKTOP_BYTES)?;
@@ -119,8 +207,14 @@ fn register(data_home: &Path, appdir: &Path, appimage: &Path) -> Result<(), Regi
     // rename replaces a target symlink itself.
     atomic_write(&cache_icon_target, &icon)?;
     atomic_write(&stable_icon_target, &icon)?;
-    atomic_write(&applications.join(DESKTOP_FILENAME), &desktop)?;
-    Ok(())
+    let target = applications.join(DESKTOP_FILENAME);
+    if fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_file())
+        && read_bounded(&target, MAX_DESKTOP_BYTES).as_ref() == Ok(&desktop)
+    {
+        return Ok(false);
+    }
+    atomic_write(&target, &desktop)?;
+    Ok(true)
 }
 
 fn source_inside_appdir(appdir: &Path, relative: &str) -> Result<PathBuf, RegistrationError> {
@@ -166,7 +260,7 @@ fn rewrite_desktop_entry(
     }
     let escaped = escape_exec_argument(appimage);
     let escaped_icon = escape_key_file_value(icon_path);
-    let replacement = format!(r#"Exec="{escaped}""#);
+    let replacement = format!(r#"Exec="{escaped}" %u"#);
 
     let mut output = String::with_capacity(template.len() + replacement.len());
     let mut replacements = 0;
@@ -180,7 +274,7 @@ fn rewrite_desktop_entry(
         let (body, ending) = line
             .strip_suffix('\n')
             .map_or((line, ""), |line| (line, "\n"));
-        if body == "Exec=jira-gpui" {
+        if body == "Exec=jira-gpui %u" {
             output.push_str(&replacement);
             output.push_str(ending);
             replacements += 1;
@@ -267,7 +361,8 @@ fn escape_exec_argument(path: &str) -> String {
             _ => escaped.push(character),
         }
     }
-    escaped
+    // Key-file string unescaping happens before Exec argument parsing.
+    escape_key_file_value(&escaped)
 }
 
 fn validate_png(icon: &[u8]) -> Result<(), RegistrationError> {
@@ -366,7 +461,8 @@ mod tests {
     use super::*;
     use std::{fs, path::PathBuf, time::SystemTime};
 
-    const DESKTOP: &[u8] = b"[Desktop Entry]\nType=Application\nName=Jira Desk\nComment=Focused Jira workspace\nExec=jira-gpui\nIcon=dev.jiradesk.JiraDesk\nTerminal=false\n";
+    const DESKTOP: &[u8] =
+        include_bytes!("../../../packaging/appimage/dev.jiradesk.JiraDesk.desktop");
 
     fn temporary_root(label: &str) -> PathBuf {
         let nonce = SystemTime::now()
@@ -400,7 +496,11 @@ mod tests {
         fs::write(&appimage, b"appimage").expect("appimage");
         fs::write(appdir.join(DESKTOP_SOURCE), DESKTOP).expect("desktop");
         fs::write(appdir.join(ICON_SOURCE), png_256()).expect("icon");
-        (appdir, appimage, root.join("data"))
+        (
+            appdir.canonicalize().expect("canonical appdir"),
+            appimage,
+            root.join("data"),
+        )
     }
 
     fn assert_cache_icon_filename(path: &Path) {
@@ -418,6 +518,46 @@ mod tests {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         );
+    }
+
+    #[test]
+    fn login_only_writes_for_explicit_changes_and_uses_the_stable_launcher() {
+        let root = temporary_root("login");
+        let (_, launcher, _) = fixture(&root);
+        let dir = root.join("autostart");
+        let file = dir.join(DESKTOP_FILENAME);
+        assert_eq!(login_entry(&dir, &launcher, None), Ok(LoginEntry::Disabled));
+        assert!(!dir.exists());
+        assert_eq!(
+            login_entry(&dir, &launcher, Some(true)),
+            Ok(LoginEntry::Current)
+        );
+        let desktop = fs::read_to_string(&file).expect("read login entry");
+        let stable = launcher.canonicalize().expect("canonical launcher");
+        assert!(desktop.contains(&format!(r#"Exec="{}""#, stable.display())));
+        assert!(!desktop.contains("%u"));
+        assert_eq!(login_entry(&dir, &launcher, None), Ok(LoginEntry::Current));
+        assert_eq!(
+            login_entry(&dir, &launcher, Some(false)),
+            Ok(LoginEntry::Disabled)
+        );
+        assert!(!file.exists());
+        login_entry(&dir, &launcher, Some(true)).expect("enable again");
+        let moved = root.join("Jira Desk v2.AppImage");
+        fs::rename(&launcher, &moved).expect("move");
+        assert_eq!(login_entry(&dir, &moved, None), Ok(LoginEntry::OtherCopy));
+        assert_eq!(fs::read_to_string(&file).expect("untouched"), desktop);
+        login_entry(&dir, &moved, Some(false)).expect("remove old login item");
+        assert!(!file.exists());
+        let launcher = moved;
+        fs::write(&file, "Exec=another-app").expect("foreign entry");
+        assert!(login_entry(&dir, &launcher, Some(true)).is_err());
+        assert!(login_entry(&dir, &launcher, Some(false)).is_err());
+        assert_eq!(
+            fs::read_to_string(file).expect("read foreign"),
+            "Exec=another-app"
+        );
+        fs::remove_dir_all(root).expect("clean up");
     }
 
     #[test]
@@ -486,7 +626,7 @@ mod tests {
             std::str::from_utf8(&result)
                 .expect("utf8")
                 .contains(&format!(
-                    r#"Exec="/tmp/Jira Desk \"release\\100%%\$file\{}tick.AppImage""#,
+                    r#"Exec="/tmp/Jira Desk \\"release\\\\100%%\\$file\\{}tick.AppImage" %u"#,
                     96_u8 as char
                 ))
         );
@@ -546,7 +686,7 @@ mod tests {
     fn installs_exact_targets_and_updates_repeatedly() {
         let root = temporary_root("install");
         let (appdir, appimage, data) = fixture(&root);
-        register(&data, &appdir, &appimage).expect("first install");
+        assert!(register(&data, &appdir, &appimage).expect("first install"));
         let desktop_path = data.join(APPLICATIONS_DIRECTORY).join(DESKTOP_FILENAME);
         let stable_icon_path = data.join(ICON_DIRECTORY).join(ICON_FILENAME);
         assert_eq!(fs::read(&stable_icon_path).expect("stable icon"), png_256());
@@ -561,8 +701,9 @@ mod tests {
         assert_ne!(cache_icon_path, stable_icon_path);
         assert_eq!(fs::read(&cache_icon_path).expect("cache icon"), png_256());
         assert_cache_icon_filename(&cache_icon_path);
-        assert!(first_desktop.contains(r#"Exec="/tmp/"#));
-        register(&data, &appdir, &appimage).expect("repeat update");
+        assert!(first_desktop.contains(&format!(r#"Exec="{}" %u"#, appimage.display())));
+        assert!(first_desktop.contains("MimeType=x-scheme-handler/jiradesk;"));
+        assert!(!register(&data, &appdir, &appimage).expect("repeat update"));
         assert_eq!(
             fs::read_to_string(&desktop_path).expect("desktop"),
             first_desktop
@@ -621,7 +762,7 @@ mod tests {
     fn replaces_target_symlink_without_following_it() {
         let root = temporary_root("symlink");
         let (appdir, appimage, data) = fixture(&root);
-        register(&data, &appdir, &appimage).expect("first install");
+        assert!(register(&data, &appdir, &appimage).expect("first install"));
         let desktop_path = data.join(APPLICATIONS_DIRECTORY).join(DESKTOP_FILENAME);
         let old = root.join("old-desktop");
         fs::write(&old, b"must not be changed").expect("old");

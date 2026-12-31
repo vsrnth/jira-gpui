@@ -63,8 +63,12 @@ desktop_exec_count=$(awk '/^Exec=/{count++} END{print count + 0}' "$desktop")
     printf '%s\n' "Desktop template must contain exactly one Exec entry" >&2
     exit 1
 }
-grep -Fqx 'Exec=jira-gpui' "$desktop" || {
-    printf '%s\n' "Desktop template must contain exactly: Exec=jira-gpui" >&2
+grep -Fqx 'Exec=jira-gpui %u' "$desktop" || {
+    printf '%s\n' "Desktop template must contain exactly: Exec=jira-gpui %u" >&2
+    exit 1
+}
+grep -Fqx 'MimeType=x-scheme-handler/jiradesk;' "$desktop" || {
+    printf '%s\n' "Desktop template must register the jiradesk URL scheme" >&2
     exit 1
 }
 desktop_name_count=$(awk '/^Name=/{count++} END{print count + 0}' "$desktop")

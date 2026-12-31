@@ -180,6 +180,7 @@ check_plist_value() {
 }
 check_plist_value CFBundleIdentifier "$app_id"
 check_plist_value CFBundleExecutable jira-gpui
+check_plist_value CFBundleURLTypes.0.CFBundleURLSchemes.0 jiradesk
 check_plist_value CFBundleName "Jira Desk"
 check_plist_value CFBundleDisplayName "Jira Desk"
 check_plist_value CFBundleVersion "$bundle_version"
