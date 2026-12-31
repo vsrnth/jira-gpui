@@ -1476,6 +1476,7 @@ async fn wait_for_refresh_slot(context: WorkspaceContext, generation: u64) -> bo
 }
 
 fn search_users(context: WorkspaceContext, owner: Owner, query: String) {
+    context.invalidate_team_search();
     let Some(workspace) = context.workspace.get() else {
         return;
     };
@@ -1485,22 +1486,34 @@ fn search_users(context: WorkspaceContext, owner: Owner, query: String) {
     }
     context.is_searching_users.set(true);
     let generation = context.generation.get();
+    let epoch = context.team_search_epoch.get();
     spawn_owned(owner, async move {
         let cancellation = CancellationToken::new();
         let result = workspace.search_users(query, 20, &cancellation).await;
-        if context.generation.get() != generation {
-            return;
-        }
-        match result {
-            Ok(users) => {
-                context.team_search_results.set(users.clone());
-                context.users.set(users);
-                context.status.set("Jira user search complete".to_owned());
-            }
-            Err(_) => context.status.set("Jira user search failed".to_owned()),
-        }
-        context.is_searching_users.set(false);
+        finish_user_search(context, generation, epoch, result.ok());
     });
+}
+
+fn finish_user_search(
+    context: WorkspaceContext,
+    generation: u64,
+    epoch: u64,
+    result: Option<Vec<jira_domain::User>>,
+) {
+    if context.generation.get() != generation || context.team_search_epoch.get() != epoch {
+        return;
+    }
+    if let Some(users) = result {
+        context.status.set(if users.iter().any(|user| user.active) {
+            "Jira user search complete".to_owned()
+        } else {
+            "No active Jira users found".to_owned()
+        });
+        context.team_search_results.set(users);
+    } else {
+        context.status.set("Jira user search failed".to_owned());
+    }
+    context.is_searching_users.set(false);
 }
 
 fn save_team(context: WorkspaceContext, owner: Owner, identifiers: Vec<String>) {

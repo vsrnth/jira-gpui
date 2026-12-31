@@ -99,6 +99,10 @@ pub struct WorkspaceContext {
     pub users: Signal<Vec<User>>,
     /// User search results for team configuration.
     pub team_search_results: Signal<Vec<User>>,
+    /// Keep the query paired with its server results across Settings remounts.
+    pub team_search_query: Signal<String>,
+    /// Invalidate older responses even when the same query is submitted again.
+    pub team_search_epoch: Signal<u64>,
     /// Whether a Jira user search is in progress.
     pub is_searching_users: Signal<bool>,
     /// Issue currently opened from another section, if any.
@@ -156,6 +160,8 @@ impl WorkspaceContext {
             authenticated_user: signal_with(None, SignalEquals::Never),
             users: signal_with(Vec::new(), SignalEquals::Never),
             team_search_results: signal_with(Vec::new(), SignalEquals::Never),
+            team_search_query: signal(String::new()),
+            team_search_epoch: signal(0),
             is_searching_users: signal(false),
             selected_issue: signal_with(None, SignalEquals::Never),
             team_selected_issue: signal_with(None, SignalEquals::Never),
@@ -193,6 +199,14 @@ impl WorkspaceContext {
         self.configured.set(true);
     }
 
+    /// Clear old choices immediately on editing, clearing, or resubmitting.
+    pub fn invalidate_team_search(&self) {
+        self.team_search_epoch
+            .update(|epoch| *epoch = epoch.wrapping_add(1));
+        self.team_search_results.set(Vec::new());
+        self.is_searching_users.set(false);
+    }
+
     /// Clear the active session and all account-scoped visible data.
     pub fn clear_session(&self) {
         self.workspace.set(None);
@@ -207,7 +221,8 @@ impl WorkspaceContext {
         });
         self.authenticated_user.set(None);
         self.users.set(Vec::new());
-        self.team_search_results.set(Vec::new());
+        self.team_search_query.set(String::new());
+        self.invalidate_team_search();
         self.team_members.set(Vec::new());
         self.scope.set(None);
         self.site_label.set(String::new());
@@ -216,7 +231,6 @@ impl WorkspaceContext {
         self.settings_category.set("appearance".to_owned());
         self.is_syncing.set(false);
         self.configured.set(false);
-        self.is_searching_users.set(false);
         self.status.set(String::new());
         self.generation
             .update(|generation| *generation = generation.saturating_add(1));

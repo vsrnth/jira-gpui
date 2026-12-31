@@ -87,7 +87,13 @@ fn team_preferences_editor(
                         .label("Search Jira users by name or email")
                         .placeholder("Find a teammate")
                         .value(move || search.get())
-                        .on_change(move |value: &str| search.set(value.to_owned()))
+                        .on_change(move |value: &str| {
+                            context.invalidate_team_search();
+                            search.set(value.to_owned());
+                        })
+                        .on_submit(move |_: &str| {
+                            (context.actions.get().search_users)(search.get())
+                        })
                         .flex_1(),
                 )
                 .child(action_button(
@@ -111,22 +117,14 @@ fn team_preferences_editor(
             .text_color(move || nsh_base::theme().muted_foreground),
         )
         .child(dynamic(move || {
-            let query = search.get().trim().to_ascii_lowercase();
-            let mut matches = context
+            // Jira can match private email addresses that aren't in the returned
+            // display name. Keep its ranking and filter only inactive accounts.
+            let matches = context
                 .team_search_results
                 .get()
                 .into_iter()
-                .filter(|user| {
-                    user.active
-                        && (query.is_empty()
-                            || user.display_name.to_ascii_lowercase().contains(&query))
-                })
+                .filter(|user| user.active)
                 .collect::<Vec<_>>();
-            matches.sort_by(|left, right| {
-                left.display_name
-                    .to_ascii_lowercase()
-                    .cmp(&right.display_name.to_ascii_lowercase())
-            });
             view().flex_col().children(matches.into_iter().map(|user| {
                 let identifier = user.account_id.to_string();
                 let name = user.display_name.clone();
@@ -154,12 +152,19 @@ fn team_preferences_editor(
                             })
                             .child(text("Add"))
                             .on_press(move |_: &()| {
-                                members.update(|current| {
-                                    if configured_member_count(&members_input) < MAX_TEAM_MEMBERS
-                                        && !current
-                                            .lines()
-                                            .any(|line| line.trim() == add_identifier)
+                                if configured_member_count(&members) >= MAX_TEAM_MEMBERS {
+                                    return;
+                                }
+                                context.users.update(|users| {
+                                    if !users
+                                        .iter()
+                                        .any(|known| known.account_id == user.account_id)
                                     {
+                                        users.push(user.clone());
+                                    }
+                                });
+                                members.update(|current| {
+                                    if !current.lines().any(|line| line.trim() == add_identifier) {
                                         if !current.is_empty() && !current.ends_with('\n') {
                                             current.push('\n');
                                         }
@@ -312,7 +317,7 @@ pub(crate) fn render_settings(context: WorkspaceContext) -> AnyElement {
             .collect()
     };
     let team_members = signal(initial_members.join("\n"));
-    let team_search = signal(String::new());
+    let team_search = context.team_search_query;
     let scope = signal(
         context
             .scope
