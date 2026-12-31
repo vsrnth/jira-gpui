@@ -122,13 +122,15 @@ security](docs/operations.md) for credential handling and local data.
 
 ```bash
 cargo fmt --all -- --check
-cargo test --workspace --all-targets --locked
+cargo test-ui
+cargo test-e2e
+cargo test-all
 cargo clippy --workspace --lib --bins --locked -- -D warnings
 cargo run -p jira-nsh
 ```
 
-For local, fixture-based Native Shell UI validation, see
-[UI automation guide](docs/ui-automation.md).
+For local, fixture-based Native Shell headless UI tests and manual fixture previews, see
+[UI testing guide](docs/ui-automation.md).
 
 For the Linux AppImage and macOS DMG workflows and current validation
 boundaries, see [release and validation](docs/release.md),

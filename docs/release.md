@@ -76,25 +76,34 @@ not notarization or a public-release readiness claim.
 
 ## Native Shell application validation
 
-Run application validation on a native macOS 14+ arm64/x86_64 host or Linux
-x86_64 host with a Wayland session. Fixture launches use local sample data and
-do not require Jira access, credentials, or network access:
+Run Rust headless UI tests on macOS or Linux without opening a native window or
+connecting to Jira:
 
 ```bash
-cargo test --locked -p jira-nsh --features ui-automation
-tools/macos-ui-automation/run.sh --nsh-suite  # native macOS only
-cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace
-# Or launch the fixture onboarding screen:
-cargo run --locked -p jira-nsh --features ui-automation -- --fixture onboarding
+cargo test-ui
+cargo test-e2e
+cargo test-e2e activity_read_opens_linked_issue
+JIRA_NSH_TRACE=1 cargo test-e2e activity_read_opens_linked_issue -- --nocapture --test-threads=1
+cargo test-all
 ```
 
-Run the fixture application from an active Wayland session to inspect Linux
-rendering and interactions. The macOS automation suite is local-only and must
-run on a native macOS host. Tests or cross-builds can establish compilation
-for another target, but do not validate that target's runtime behavior.
-Validate distributable port artifacts separately with native AppImage or DMG
-build and inspection steps above; fixture runs and UI tests do not verify
-packaging, desktop registration, signing, or OS integrations.
+The e2e target uses `nsh-engine` and `nsh-testing` 0.6.1 with synthetic
+fixtures, isolated storage, and a stub network. It exercises both macOS and
+Linux desktop environment profiles and makes no Jira requests or writes. See
+the [UI testing guide](ui-automation.md) for listing tests, filters, manual
+fixture previews, tracing, and offline mode. The [official NSH testing and
+trace guide](https://nsh.dev/versions/v0.6.1/docs/testing-and-trace/) documents
+the Rust headless APIs used here.
+
+A manual fixture preview can inspect a native window on the current platform:
+
+```bash
+cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace
+```
+
+Headless test results and fixture previews do not validate platform rendering,
+OS integrations, or distributable packages. Validate AppImage and DMG outputs
+separately with the native build and inspection steps above.
 
 ## Manual native runtime checks
 
@@ -154,8 +163,8 @@ remote data also need a test Jira account and are manual:
 
 Do not infer Wayland compositor behavior, real Jira permission handling, OS
 notification display, or native integrations from a cross-build or fixture
-run. The macOS XCUITest suite is local-only and should remain fixture-based;
-remote permission/write checks are separate manual validation.
+run. The headless UI suite is local-only and should remain fixture-based; remote
+permission/write checks are separate manual validation.
 
 ## Workspace validation
 
@@ -164,7 +173,7 @@ evolves:
 
 ```bash
 cargo fmt --all -- --check
-cargo test --workspace --all-targets --locked
+cargo test-all
 cargo clippy --workspace --lib --bins --locked -- -D warnings
 git diff --check
 ```
