@@ -113,7 +113,7 @@ if [ -L "$output" ] || [ -L "$checksum" ] || [ -e "$output" ] || [ -e "$checksum
 fi
 
 if [ "$skip_build" -eq 0 ]; then
-    (cd "$project_root" && cargo build --release --locked -p jira-nsh)
+    (cd "$project_root" && JIRA_DESK_VERSION="$version" cargo build --release --locked -p jira-nsh)
 fi
 [ -f "$binary" ] && [ -x "$binary" ] || die "missing executable Native Shell release binary: $binary"
 

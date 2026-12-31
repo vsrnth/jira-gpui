@@ -186,6 +186,8 @@ jobs:
           fi
 
       - name: Build release binary
+        env:
+          JIRA_DESK_VERSION: ${{ steps.resolve-version.outputs.version }}
         run: cargo build --release --locked -p "${{ steps.resolve-version.outputs.package }}"
 
       - name: Build native DMG

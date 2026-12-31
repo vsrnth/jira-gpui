@@ -2034,9 +2034,11 @@ dependencies = [
  "nsh-platform-linux",
  "nsh-platform-macos",
  "nsh-testing",
+ "reqwest",
  "serde",
  "serde_json",
  "time",
+ "tokio",
  "url",
  "zeroize",
 ]

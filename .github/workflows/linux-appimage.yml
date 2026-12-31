@@ -256,6 +256,8 @@ jobs:
 
       - name: Build release binary
         if: ${{ steps.appimage-version.outputs.build_appimage == 'true' }}
+        env:
+          JIRA_DESK_VERSION: ${{ steps.appimage-version.outputs.version }}
         run: cargo build --release --locked -p "${{ steps.appimage-version.outputs.package }}"
 
       - name: Download and verify AppImage tools

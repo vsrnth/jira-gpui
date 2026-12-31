@@ -87,7 +87,7 @@ grep -Fqx "  <launchable type=\"desktop-id\">$app_id.desktop</launchable>" "$met
 }
 
 if [ "$skip_build" -eq 0 ]; then
-    (cd "$project_root" && cargo build --release --locked -p jira-nsh)
+    (cd "$project_root" && JIRA_DESK_VERSION="$version" cargo build --release --locked -p jira-nsh)
 fi
 [ -f "$binary" ] && [ -x "$binary" ] || {
     printf '%s\n' "Missing executable Native Shell release binary: $binary" >&2

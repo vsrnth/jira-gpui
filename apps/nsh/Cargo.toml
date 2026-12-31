@@ -13,6 +13,8 @@ ui-lab = []
 
 [dependencies]
 anyhow.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
 chrono.workspace = true
 image = { workspace = true, features = ["jpeg", "gif", "webp"] }
 nsh-core.workspace = true
