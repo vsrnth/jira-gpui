@@ -21,12 +21,18 @@ pub(crate) fn visible_update_group_indices(
     status_filter: IssueStatusFilter,
 ) -> Vec<usize> {
     let query = query.trim().to_lowercase();
-    let issues_by_id = issues
-        .iter()
-        .map(|issue| (issue.id.clone(), issue))
-        .collect::<HashMap<_, _>>();
+    let candidates = filtered_update_group_indices(groups, update_filter);
+    if query.is_empty() && status_filter.is_all() {
+        return candidates;
+    }
+    let issues_by_id = (!status_filter.is_all()).then(|| {
+        issues
+            .iter()
+            .map(|issue| (&issue.id, issue))
+            .collect::<HashMap<_, _>>()
+    });
 
-    filtered_update_group_indices(groups, update_filter)
+    candidates
         .into_iter()
         .filter(|index| {
             let group = &groups[*index];
@@ -37,10 +43,11 @@ pub(crate) fn visible_update_group_indices(
                     .events
                     .iter()
                     .any(|event| event.change.to_lowercase().contains(&query));
-            let matches_status = status_filter.is_all()
-                || issues_by_id
+            let matches_status = issues_by_id.as_ref().is_none_or(|issues| {
+                issues
                     .get(&group.issue_id)
-                    .is_some_and(|issue| status_filter.matches(&normalized_category(issue)));
+                    .is_some_and(|issue| status_filter.matches(&normalized_category(issue)))
+            });
             matches_query && matches_status
         })
         .collect()

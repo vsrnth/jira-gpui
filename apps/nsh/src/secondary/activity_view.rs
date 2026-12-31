@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -114,7 +114,7 @@ mod geometry_tests {
         view()
             .flex_col()
             .child(activity_toolbar(
-                context,
+                activity_feed(context),
                 signal(String::new()),
                 signal(UpdateFilter::Unread),
                 signal(IssueStatusFilter::All),
@@ -303,7 +303,8 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
     let status_filter = signal(IssueStatusFilter::All);
     let expanded = signal(HashSet::<IssueId>::new());
     let selected_issue = signal(None::<IssueId>);
-    let list_width = signal(410.0_f32);
+    let list_width = context.activity_width;
+    let feed = activity_feed(context);
 
     view()
         .test_id("updates-screen")
@@ -343,7 +344,7 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
             if crate::layout::compact(context.window_width.get()) {
                 if let Some(issue_id) = selected_issue.get() {
                     mobile_reading_pane(
-                        activity_reader(context, selected_issue, Some(issue_id), None),
+                        activity_reader(context, feed, selected_issue, Some(issue_id), None),
                         selected_issue,
                     )
                 } else {
@@ -352,7 +353,7 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                         .flex_1()
                         .min_h(px(0.0))
                         .child(activity_toolbar(
-                            context,
+                            feed,
                             query,
                             update_filter,
                             status_filter,
@@ -360,12 +361,12 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                         ))
                         .child(activity_list(
                             context,
+                            feed,
                             query,
                             update_filter,
                             status_filter,
                             selected_issue,
                             expanded,
-                            list_width,
                             true,
                             read_success_cue.clone(),
                         ))
@@ -377,7 +378,7 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                     .flex_1()
                     .min_h(px(0.0))
                     .child(activity_toolbar(
-                        context,
+                        feed,
                         query,
                         update_filter,
                         status_filter,
@@ -385,12 +386,12 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                     ))
                     .child(activity_list(
                         context,
+                        feed,
                         query,
                         update_filter,
                         status_filter,
                         selected_issue,
                         expanded,
-                        list_width,
                         false,
                         read_success_cue.clone(),
                     ));
@@ -398,6 +399,7 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
                     list,
                     activity_reader(
                         context,
+                        feed,
                         selected_issue,
                         None,
                         Some(read_success_cue.clone()),
@@ -412,8 +414,36 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
         .into_element()
 }
 
+// Group once per cache or identity change, shared by both badges, the list and the reader.
+#[derive(PartialEq)]
+struct ActivityFeed {
+    groups: Vec<UpdateGroupViewModel>,
+    issue_types: HashMap<IssueId, String>,
+}
+
+fn activity_feed(context: WorkspaceContext) -> Memo<Rc<ActivityFeed>> {
+    computed(move || {
+        context.cached.with(|cache| {
+            Rc::new(ActivityFeed {
+                groups: context.users.with(|users| {
+                    crate::presentation::update_groups_for_events(
+                        &cache.events,
+                        &cache.issues,
+                        users,
+                    )
+                }),
+                issue_types: cache
+                    .issues
+                    .iter()
+                    .map(|issue| (issue.id.clone(), issue.issue_type.name.clone()))
+                    .collect(),
+            })
+        })
+    })
+}
+
 fn activity_toolbar(
-    context: WorkspaceContext,
+    feed: Memo<Rc<ActivityFeed>>,
     query: Signal<String>,
     update_filter: Signal<UpdateFilter>,
     status_filter: Signal<IssueStatusFilter>,
@@ -452,8 +482,6 @@ fn activity_toolbar(
                 .gap_2()
                 .child({
                     let filter = update_filter;
-                    let events = context.cached;
-                    let users = context.users;
                     button()
                         .test_id("updates-filter-unread")
                         .selected(move || filter.get() == UpdateFilter::Unread)
@@ -505,14 +533,10 @@ fn activity_toolbar(
                                         })
                                         .child(
                                             text(move || {
-                                                let cached = events.get();
-                                                let groups =
-                                                    crate::presentation::update_groups_for_events(
-                                                        &cached.events,
-                                                        &cached.issues,
-                                                        &users.get(),
-                                                    );
-                                                format!("Unread · {}", unread_ticket_count(&groups))
+                                                format!(
+                                                    "Unread · {}",
+                                                    unread_ticket_count(&feed.get().groups)
+                                                )
                                             })
                                             .tabular_nums(),
                                         ),
@@ -550,19 +574,11 @@ fn activity_toolbar(
                             }
                         })
                         .child(
-                            text(move || {
-                                let cached = context.cached.get();
-                                let groups = crate::presentation::update_groups_for_events(
-                                    &cached.events,
-                                    &cached.issues,
-                                    &context.users.get(),
-                                );
-                                format!("All · {}", groups.len())
-                            })
-                            .w(move || {
-                                px(UNREAD_FILTER_COUNT_WIDTH * nsh_core::element::font_scale())
-                            })
-                            .tabular_nums(),
+                            text(move || format!("All · {}", feed.get().groups.len()))
+                                .w(move || {
+                                    px(UNREAD_FILTER_COUNT_WIDTH * nsh_core::element::font_scale())
+                                })
+                                .tabular_nums(),
                         )
                         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                         .on_press(move |_: &()| update_filter.set(UpdateFilter::All))
@@ -627,12 +643,12 @@ fn activity_toolbar(
 #[allow(clippy::too_many_arguments)]
 fn activity_list(
     context: WorkspaceContext,
+    feed: Memo<Rc<ActivityFeed>>,
     query: Signal<String>,
     update_filter: Signal<UpdateFilter>,
     status_filter: Signal<IssueStatusFilter>,
     selected_issue: Signal<Option<IssueId>>,
     expanded: Signal<HashSet<IssueId>>,
-    list_width: Signal<f32>,
     compact: bool,
     read_success_cue: Rc<dyn Fn()>,
 ) -> AnyElement {
@@ -645,41 +661,16 @@ fn activity_list(
         .min_h(px(0.0))
         .min_w(px(0.0))
         .child(dynamic(move || {
-            let cached = context.cached.get();
-            let users = context.users.get();
-            let groups = crate::presentation::update_groups_for_events(
-                &cached.events,
-                &cached.issues,
-                &users,
-            );
-            let visible = visible_update_group_indices(
-                &groups,
-                &cached.issues,
-                update_filter.get(),
-                &query.get(),
-                status_filter.get(),
-            );
-            let selected = selected_issue.get();
-            let mark_read = context.actions.get().mark_read;
-            let rows = visible
-                .iter()
-                .map(|index| {
-                    let group = &groups[*index];
-                    activity_row(
-                        group,
-                        cached
-                            .issues
-                            .iter()
-                            .find(|issue| issue.id == group.issue_id),
-                        selected_issue,
-                        selected.as_ref() == Some(&group.issue_id),
-                        expanded,
-                        mark_read.clone(),
-                        read_success_cue.clone(),
-                    )
-                    .into_element()
-                })
-                .collect::<Vec<_>>();
+            let feed = feed.get();
+            let visible = context.cached.with(|cache| {
+                visible_update_group_indices(
+                    &feed.groups,
+                    &cache.issues,
+                    update_filter.get(),
+                    &query.get(),
+                    status_filter.get(),
+                )
+            });
             view()
                 .flex_col()
                 .flex_1()
@@ -695,7 +686,7 @@ fn activity_list(
                         .child(
                             text(activity_count_label(
                                 visible.len(),
-                                unread_event_count(&groups),
+                                unread_event_count(&feed.groups),
                             ))
                             .text_size(px(12.0))
                             .text_color(ACTIVITY_SECONDARY),
@@ -703,8 +694,11 @@ fn activity_list(
                         .child(if compact {
                             view().into_element()
                         } else {
-                            crate::layout::split_pane_controls(list_width, context.window_width)
-                                .into_element()
+                            crate::layout::split_pane_controls(
+                                context.activity_width,
+                                context.window_width,
+                            )
+                            .into_element()
                         }),
                 )
                 .child(if visible.is_empty() {
@@ -714,7 +708,7 @@ fn activity_list(
                         .items_center()
                         .justify_center()
                         .child(
-                            text(if groups.is_empty() {
+                            text(if feed.groups.is_empty() {
                                 "No cached activity"
                             } else {
                                 "No matching activity"
@@ -723,12 +717,38 @@ fn activity_list(
                         )
                         .into_element()
                 } else {
-                    scroll()
-                        .bounces(|| !reduce_motion())
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .child(view().flex_col().children(rows))
-                        .into_element()
+                    let visible = Rc::new(visible);
+                    let key_feed = feed.clone();
+                    let key_indices = visible.clone();
+                    let read_success_cue = read_success_cue.clone();
+                    virtual_list(visible.len(), move |position| {
+                        let feed = feed.clone();
+                        let visible = visible.clone();
+                        let read_success_cue = read_success_cue.clone();
+                        dynamic(move || {
+                            let group = &feed.groups[visible[position.index()]];
+                            activity_row(
+                                group,
+                                feed.issue_types.get(&group.issue_id).map(String::as_str),
+                                selected_issue,
+                                expanded,
+                                context.actions.get().mark_read,
+                                read_success_cue.clone(),
+                            )
+                            .into_element()
+                        })
+                    })
+                    .keys(move || {
+                        key_indices
+                            .iter()
+                            .map(|&i| key_feed.groups[i].issue_id.clone())
+                            .collect::<Vec<_>>()
+                    })
+                    .estimated_item_size(px(128.0))
+                    .bounces(|| !reduce_motion())
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .into_element()
                 })
                 .into_element()
         }))
@@ -737,39 +757,34 @@ fn activity_list(
 
 fn activity_reader(
     context: WorkspaceContext,
+    feed: Memo<Rc<ActivityFeed>>,
     selected_issue: Signal<Option<IssueId>>,
     initial_issue_id: Option<IssueId>,
     read_success_cue: Option<Rc<dyn Fn()>>,
 ) -> AnyElement {
     dynamic(move || {
         let selected = initial_issue_id.clone().or_else(|| selected_issue.get());
-        let cached = context.cached.get();
-        let groups = crate::presentation::update_groups_for_events(
-            &cached.events,
-            &cached.issues,
-            &context.users.get(),
-        );
-        selected
-            .as_ref()
-            .map_or_else(empty_reading_pane, |issue_id| {
-                let actions = context.actions.get();
-                update_reading_pane(
-                    issue_id,
-                    &cached.issues,
-                    &groups,
-                    actions.open_issue,
-                    actions.mark_read,
-                    read_success_cue.clone(),
-                )
-            })
+        let Some(issue_id) = selected else {
+            return empty_reading_pane();
+        };
+        let actions = context.actions.get();
+        context.cached.with(|cache| {
+            update_reading_pane(
+                &issue_id,
+                &cache.issues,
+                &feed.get().groups,
+                actions.open_issue,
+                actions.mark_read,
+                read_success_cue.clone(),
+            )
+        })
     })
 }
 
 fn activity_row(
     group: &UpdateGroupViewModel,
-    issue: Option<&Issue>,
+    issue_type: Option<&str>,
     selected_issue: Signal<Option<IssueId>>,
-    is_selected: bool,
     expanded: Signal<HashSet<IssueId>>,
     mark_read: crate::workspace::MarkReadAction,
     read_success_cue: Rc<dyn Fn()>,
@@ -778,13 +793,9 @@ fn activity_row(
     let event_ids = update_group_event_ids(group);
     let events = compact_update_rows(&group.events);
     let event_count = events.len();
-    let expanded_now = expanded.get().contains(&issue_id);
-    let issue_summary = issue
-        .map(|issue| issue.summary.clone())
-        .unwrap_or_else(|| group.issue_summary.clone());
-    let issue_type = issue
-        .map(|issue| issue.issue_type.name.clone())
-        .unwrap_or_else(|| "Issue".to_owned());
+    let expanded_now = expanded.with(|ids| ids.contains(&issue_id));
+    let issue_summary = &group.issue_summary;
+    let issue_type = issue_type.unwrap_or("Issue").to_owned();
     let latest_change = events
         .first()
         .map(|event| match event {
@@ -794,9 +805,10 @@ fn activity_row(
             }
         })
         .unwrap_or_else(|| "No cached change details".to_owned());
-    let selected = selected_issue;
     let select_issue_id = issue_id.clone();
-    let selected_id = issue_id.clone();
+    let selected = selected_issue;
+    let is_selected = computed(move || selected.with(|id| id.as_ref() == Some(&issue_id)));
+
     let issue_key = group.issue_key.clone();
     let summary = issue_summary.clone();
     let latest_at = group.latest_occurred_at.clone();
@@ -819,14 +831,14 @@ fn activity_row(
         .border_b_1()
         .border_color(move || nsh_base::theme().border)
         .bg(move || {
-            if is_selected {
+            if is_selected.get() {
                 AdaptiveColor::rgb(0xEAF3FC, 0x1D2D3E)
             } else {
                 nsh_base::theme().background
             }
         })
         .child(view().w(px(3.0)).rounded(px(2.0)).bg(move || {
-            if is_selected {
+            if is_selected.get() {
                 AdaptiveColor::rgb(0x2673B8, 0x67B2F1)
             } else {
                 nsh_base::theme().background
@@ -850,7 +862,7 @@ fn activity_row(
                                 .accessibility_label(format!(
                                     "Select activity {issue_key}: {summary}"
                                 ))
-                                .selected(move || selected.get().as_ref() == Some(&selected_id))
+                                .selected(is_selected)
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .flex_col()
@@ -891,7 +903,13 @@ fn activity_row(
                                                 .into_element()
                                         }),
                                 )
-                                .child(text(summary.clone()).font_weight(FontWeight(600)))
+                                .child(
+                                    text(summary.clone())
+                                        .tooltip(crate::layout::hint(format!(
+                                            "{issue_key}: {summary}"
+                                        )))
+                                        .font_weight(FontWeight(600)),
+                                )
                                 .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                                 .on_press(move |_: &()| {
                                     selected.set(Some(select_issue_id.clone()))
@@ -1155,3 +1173,6 @@ fn mobile_reading_pane(pane: AnyElement, selected: Signal<Option<IssueId>>) -> A
         .child(pane)
         .into_element()
 }
+
+#[cfg(all(test, feature = "ui-automation"))]
+mod list_tests;

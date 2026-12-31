@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use jira_domain::{Issue, IssueId, Timestamp};
 use nsh_base::{
     DataTableCellClass, DataTableClasses, DataTableColumn, DataTableRows, DataTableSelection,
@@ -10,10 +12,12 @@ use crate::workspace::WorkspaceContext;
 use super::detail_pair;
 use super::team::{TeamSort, TeamSortDirection, TeamSortField, TeamTicketRow, team_ticket_rows};
 
+const TEAM_ROW_HEIGHT: f32 = 44.0;
+
 /// Sortable in-progress tickets with a read-only local detail pane.
 pub(crate) fn render_team(context: WorkspaceContext) -> AnyElement {
     let sort = signal(TeamSort::default());
-    let table_width = signal(510.0_f32);
+    let table_width = context.team_width;
     let cached = context.team_cached;
     let selected = context.team_selected_issue;
     let actions = context.actions.get();
@@ -58,14 +62,17 @@ pub(crate) fn render_team(context: WorkspaceContext) -> AnyElement {
                 ),
         )
         .child(dynamic(move || {
-            let cache = cached.get();
-            let mut rows = team_ticket_rows(
-                &cache.issues,
-                &cache.events,
-                &context.users.get(),
-                Timestamp::now_utc(),
-                sort.get(),
-            );
+            let rows = cached.with(|cache| {
+                context.users.with(|users| {
+                    team_ticket_rows(
+                        &cache.issues,
+                        &cache.events,
+                        users,
+                        Timestamp::now_utc(),
+                        sort.get(),
+                    )
+                })
+            });
             let configured = !context.team_members.get().is_empty()
                 || !context.preferences.get().team_members.is_empty();
             let member_count = context
@@ -81,28 +88,27 @@ pub(crate) fn render_team(context: WorkspaceContext) -> AnyElement {
                 selected.set(Some(first.issue_id.clone()));
             }
             let selected_id = selected.get();
-            let active_issue = selected_id
-                .as_ref()
-                .and_then(|id| cache.issues.iter().find(|issue| &issue.id == id));
-            let active_row = selected_id
-                .as_ref()
-                .and_then(|id| rows.iter().find(|row| &row.issue_id == id))
-                .cloned();
-            let detail = active_issue
-                .zip(active_row.as_ref())
-                .map(|(issue, row)| team_issue_detail(issue, row, actions.clone()))
-                .unwrap_or_else(|| empty_team_detail(configured));
+            let detail = selected_id.as_ref().and_then(|id| {
+                cached.with(|cache| {
+                    let issue = cache.issues.iter().find(|issue| &issue.id == id)?;
+                    Some(match rows.iter().find(|row| &row.issue_id == id) {
+                        Some(row) => team_issue_detail(issue, row, actions.clone()),
+                        None => empty_team_detail(configured),
+                    })
+                })
+            });
 
             if compact {
-                if active_issue.is_some() {
+                if let Some(detail) = detail {
                     compact_team_detail(detail, selected)
                 } else {
-                    compact_team_list(&rows, selected, configured)
+                    compact_team_list(rows, selected, configured)
                 }
             } else {
+                let detail = detail.unwrap_or_else(|| empty_team_detail(configured));
                 let ticket_count = rows.len();
                 let table = team_table_pane(
-                    &mut rows,
+                    &rows,
                     selected,
                     sort,
                     table_width,
@@ -236,7 +242,7 @@ mod compact_header_geometry_tests {
 }
 
 fn team_table_pane(
-    rows: &mut [TeamTicketRow],
+    rows: &[TeamTicketRow],
     selected: Signal<Option<IssueId>>,
     sort: Signal<TeamSort>,
     table_width: Signal<f32>,
@@ -284,7 +290,7 @@ fn team_table_pane(
 }
 
 fn team_table(
-    rows: &mut [TeamTicketRow],
+    rows: &[TeamTicketRow],
     selected: Signal<Option<IssueId>>,
     sort: Signal<TeamSort>,
 ) -> AnyElement {
@@ -370,7 +376,20 @@ fn team_table(
         .min_w(px(0.0))
         .accessibility_label("In-progress team tickets")
         .app_class("focus-within:ring-2 focus-within:ring-primary")
-        .row_height(px(44.0))
+        .row_height(px(TEAM_ROW_HEIGHT))
+        .render_cell(|cell| {
+            let label = text(cell.text.clone())
+                .number_of_lines(1)
+                .w_full()
+                .min_w(px(0.0))
+                .h(px(TEAM_ROW_HEIGHT))
+                .line_height(nsh_core::LineHeight::from(px(TEAM_ROW_HEIGHT)));
+            if cell.key.as_ref() == "age" {
+                label
+            } else {
+                label.tooltip(crate::layout::hint(cell.text.to_string()))
+            }
+        })
         .columns(columns)
         .data(values)
         .classes(|| {
@@ -499,62 +518,74 @@ fn compact_team_detail(detail: AnyElement, selected: Signal<Option<IssueId>>) ->
 }
 
 fn compact_team_list(
-    rows: &[TeamTicketRow],
+    rows: Vec<TeamTicketRow>,
     selected: Signal<Option<IssueId>>,
     configured: bool,
 ) -> AnyElement {
     if rows.is_empty() {
         return empty_team_detail(configured);
     }
-    scroll()
-        .bounces(|| !reduce_motion())
-        .test_id("team-compact-list")
-        .flex_1()
-        .min_h(px(0.0))
-        .child(view().flex_col().children(rows.iter().map(|row| {
-            let id = row.issue_id.clone();
-            let key = row.key.clone();
-            let summary = row.summary.clone();
-            let accessibility_label = format!("{key}: {summary}");
-            let assignee = row.assignee.clone();
-            let age = row.age.clone();
-            let selected_id = id.clone();
-            button()
-                .test_id("team-ticket-select")
-                .accessibility_label(accessibility_label)
-                .selected(move || selected.get().as_ref() == Some(&selected_id))
-                .flex_col()
-                .items_start()
-                .gap_1()
-                .px_4()
-                .py_3()
-                .border_b_1()
-                .border_color(move || nsh_base::theme().border)
-                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .w_full()
-                        .gap_2()
-                        .child(text(key).font_weight(FontWeight(600)))
-                        .child(
-                            text(age)
-                                .text_size(px(12.0))
-                                .text_color(move || nsh_base::theme().muted_foreground),
-                        ),
-                )
-                .child(text(summary).font_weight(FontWeight(500)))
-                .child(
-                    text(format!("{assignee} · {}", row.latest_update))
-                        .text_size(px(12.0))
-                        .text_color(move || nsh_base::theme().muted_foreground),
-                )
-                .on_press(move |_: &()| selected.set(Some(id.clone())))
-                .into_element()
-        })))
-        .into_element()
+    let rows = Rc::new(rows);
+    let keys = rows.clone();
+    virtual_list(rows.len(), move |position| {
+        // Rebind the existing button as NSH recycles its cell. The handler reads
+        // the same current ticket as the visible label and selection binding.
+        let rows = rows.clone();
+        let row = computed(move || rows[position.index()].clone());
+        let label = move || row.with(|row| format!("{}: {}", row.key, row.summary));
+        button()
+            .test_id("team-ticket-select")
+            .accessibility_label(move || Some(label().into()))
+            .selected(move || {
+                row.with(|row| selected.with(|id| id.as_ref() == Some(&row.issue_id)))
+            })
+            .flex_col()
+            .items_start()
+            .gap_1()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(move || nsh_base::theme().border)
+            .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .gap_2()
+                    .child(
+                        text(move || row.with(|row| row.key.clone())).font_weight(FontWeight(600)),
+                    )
+                    .child(
+                        text(move || row.with(|row| row.age.clone()))
+                            .text_size(px(12.0))
+                            .text_color(move || nsh_base::theme().muted_foreground),
+                    ),
+            )
+            .child(dynamic(move || {
+                text(row.with(|row| row.summary.clone()))
+                    .tooltip(crate::layout::hint(label()))
+                    .font_weight(FontWeight(500))
+            }))
+            .child(
+                text(move || row.with(|row| format!("{} · {}", row.assignee, row.latest_update)))
+                    .text_size(px(12.0))
+                    .text_color(move || nsh_base::theme().muted_foreground),
+            )
+            .on_press(move |_: &()| selected.set(Some(row.with(|row| row.issue_id.clone()))))
+    })
+    .keys(move || {
+        keys.iter()
+            .map(|row| row.issue_id.clone())
+            .collect::<Vec<_>>()
+    })
+    .estimated_item_size(px(96.0))
+    .bounces(|| !reduce_motion())
+    .test_id("team-compact-list")
+    .flex_1()
+    .min_h(px(0.0))
+    .into_element()
 }
 
 fn team_issue_detail(

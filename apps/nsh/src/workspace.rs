@@ -111,6 +111,11 @@ pub struct WorkspaceContext {
     pub team_selected_issue: Signal<Option<IssueId>>,
     /// Width of the content viewport after the shell navigation rail.
     pub window_width: Signal<f32>,
+    /// Preferred expanded navigation and list widths, in logical points.
+    pub sidebar_width: Signal<f32>,
+    pub issue_width: Signal<f32>,
+    pub team_width: Signal<f32>,
+    pub activity_width: Signal<f32>,
     /// Session generation, used to discard stale async completions.
     pub generation: Signal<u64>,
     /// Successful primary issue refreshes, used to refresh visible issue details.
@@ -166,6 +171,10 @@ impl WorkspaceContext {
             selected_issue: signal_with(None, SignalEquals::Never),
             team_selected_issue: signal_with(None, SignalEquals::Never),
             window_width: signal(1024.0),
+            sidebar_width: signal(220.0),
+            issue_width: signal(354.0),
+            team_width: signal(510.0),
+            activity_width: signal(410.0),
             generation: signal(0),
             issue_detail_refresh_epoch: signal(0),
             is_syncing: signal(false),

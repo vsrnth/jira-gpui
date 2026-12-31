@@ -13,6 +13,20 @@ pub(crate) const UI_EASE_OUT: nsh_core::animation::Easing =
 const MIN_FIRST_PANE: f32 = 280.0;
 const MIN_SECOND_PANE: f32 = 320.0;
 
+/// A compact, keyboard-accessible hint for truncated content and icon actions.
+pub(crate) fn hint(label: impl Into<String>) -> nsh_base::TooltipElement {
+    nsh_base::tooltip()
+        .max_w(px(320.0))
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(move || nsh_base::theme().border)
+        .bg(move || nsh_base::theme().background)
+        .text_color(move || nsh_base::theme().foreground)
+        .child(text(label.into()).text_size(px(12.0)))
+}
+
 /// Whether a content viewport should use the compact navigation flow.
 pub fn compact(width: f32) -> bool {
     width < COMPACT_BREAKPOINT
@@ -69,9 +83,12 @@ pub fn split_pane_controls(
         .justify_end()
         .gap_1()
         .child(
-            button()
+            view()
+                .role(AccessibilityRole::Button)
+                .focusable(true)
                 .test_id("split-pane-narrow")
-                .accessibility_label("Narrow list pane")
+                .label("Narrow list pane")
+                .tooltip(hint("Narrow list pane"))
                 .w(px(32.0))
                 .h(px(32.0))
                 .items_center()
@@ -88,9 +105,12 @@ pub fn split_pane_controls(
                 }),
         )
         .child(
-            button()
+            view()
+                .role(AccessibilityRole::Button)
+                .focusable(true)
                 .test_id("split-pane-widen")
-                .accessibility_label("Widen list pane")
+                .label("Widen list pane")
+                .tooltip(hint("Widen list pane"))
                 .w(px(32.0))
                 .h(px(32.0))
                 .items_center()
