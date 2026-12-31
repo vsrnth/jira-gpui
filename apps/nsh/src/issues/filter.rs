@@ -83,7 +83,9 @@ mod tests {
     #[test]
     fn exact_lookup_normalizes_case_and_whitespace_but_rejects_summary_text() {
         assert_eq!(
-            normalized_issue_key("  desk-179 ").unwrap().as_str(),
+            normalized_issue_key("  desk-179 ")
+                .expect("normalized issue key is valid")
+                .as_str(),
             "DESK-179"
         );
         assert!(normalized_issue_key("Fix the dashboard bug").is_none());

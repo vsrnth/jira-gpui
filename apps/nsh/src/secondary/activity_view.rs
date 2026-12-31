@@ -81,13 +81,12 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "ui-automation", target_os = "macos"))]
+#[cfg(all(test, feature = "ui-automation"))]
 mod geometry_tests {
     use super::*;
     use crate::{live_workspace::CachedWorkspace, sample_data::sample_users};
     use jira_domain::{EventId, IssueId};
     use nsh_engine::{EngineConfig, Root};
-    use nsh_testing::Headless;
 
     fn events_with_unread_count(count: usize) -> Vec<jira_domain::UpdateEvent> {
         let template = crate::sample_data::sample_updates()[0].clone();
@@ -154,7 +153,8 @@ mod geometry_tests {
             let mut config = EngineConfig::new(Root::of::<ActivityToolbarFixtureRoot>());
             config.viewport = Size::new(px(width), px(900.0));
             config.environment.window = config.viewport;
-            let mut app = Headless::start(config).expect("activity toolbar fixture starts locally");
+            let mut app =
+                crate::ui_test::start(config).expect("activity toolbar fixture starts locally");
             app.wait_for("id:updates-filter-all")
                 .expect("All filter is rendered");
 
@@ -166,11 +166,15 @@ mod geometry_tests {
                 .expect("All filter has a stable layout node")
                 .bounds;
             assert!(app.screen().texts().contains(&"Unread · 9"));
-            assert!(app.screen().matches("text:Unread · 9").unwrap());
+            assert!(
+                app.screen()
+                    .matches("text:Unread · 9")
+                    .expect("fixture screen query succeeds")
+            );
             assert!(
                 app.screen()
                     .accessibility_state("id:updates-filter-unread")
-                    .unwrap()
+                    .expect("fixture screen query succeeds")
                     .selected
             );
 
@@ -181,7 +185,11 @@ mod geometry_tests {
                 app.press(&format!("id:{control}"))
                     .expect("fixture changes unread count locally");
                 assert!(app.screen().texts().contains(&label));
-                assert!(app.screen().matches(&format!("text:{label}")).unwrap());
+                assert!(
+                    app.screen()
+                        .matches(&format!("text:{label}"))
+                        .expect("fixture screen query succeeds")
+                );
                 let updated_all = app
                     .screen()
                     .layout_nodes()
@@ -196,7 +204,7 @@ mod geometry_tests {
                 assert!(
                     app.screen()
                         .accessibility_state("id:updates-filter-unread")
-                        .unwrap()
+                        .expect("fixture screen query succeeds")
                         .selected
                 );
             }

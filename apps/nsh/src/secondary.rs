@@ -558,13 +558,13 @@ fn appearance_button(
 mod tests {
     use super::in_progress;
 
-    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[cfg(feature = "ui-automation")]
     use super::{render_settings, render_team, render_updates};
 
-    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[cfg(feature = "ui-automation")]
     use super::*;
 
-    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[cfg(feature = "ui-automation")]
     use crate::{
         live_workspace::CachedWorkspace,
         sample_data::{
@@ -590,7 +590,7 @@ mod tests {
         assert!(!in_progress(&issue));
     }
 
-    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[cfg(feature = "ui-automation")]
     #[component]
     fn ActivityFixtureRoot() -> impl IntoElement {
         let context = crate::workspace::WorkspaceContext::new();
@@ -603,7 +603,7 @@ mod tests {
         render_updates(context)
     }
 
-    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[cfg(feature = "ui-automation")]
     #[component]
     fn TeamFixtureRoot() -> impl IntoElement {
         let context = crate::workspace::WorkspaceContext::new();
@@ -617,7 +617,7 @@ mod tests {
         render_team(context)
     }
 
-    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[cfg(feature = "ui-automation")]
     #[component]
     fn TeamWorstFixtureRoot() -> impl IntoElement {
         let context = crate::workspace::WorkspaceContext::new();
@@ -635,7 +635,7 @@ mod tests {
         render_team(context)
     }
 
-    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[cfg(feature = "ui-automation")]
     #[component]
     fn TeamWorstMissingPriorityFixtureRoot() -> impl IntoElement {
         let context = crate::workspace::WorkspaceContext::new();
@@ -655,7 +655,7 @@ mod tests {
         render_team(context)
     }
 
-    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[cfg(feature = "ui-automation")]
     #[component]
     fn SettingsFixtureRoot() -> impl IntoElement {
         let context = crate::workspace::WorkspaceContext::new();
@@ -663,13 +663,15 @@ mod tests {
         context.users.set(users);
         context.configured.set(true);
         let appearance = context.appearance;
-        let mut actions = crate::workspace::WorkspaceActions::default();
-        actions.set_appearance = std::rc::Rc::new(move |preference| appearance.set(preference));
+        let actions = crate::workspace::WorkspaceActions {
+            set_appearance: std::rc::Rc::new(move |preference| appearance.set(preference)),
+            ..crate::workspace::WorkspaceActions::default()
+        };
         context.actions.set(actions);
         render_settings(context)
     }
 
-    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
+    #[cfg(feature = "ui-automation")]
     #[component]
     fn SettingsWorstFixtureRoot() -> impl IntoElement {
         let context = crate::workspace::WorkspaceContext::new();
@@ -685,21 +687,25 @@ mod tests {
         render_settings(context)
     }
 
-    #[cfg(all(feature = "ui-automation", target_os = "macos"))]
-    mod macos_fixture_ui {
+    #[cfg(feature = "ui-automation")]
+    mod fixture_ui {
         use super::*;
         use nsh_engine::{EngineConfig, Root};
-        use nsh_testing::Headless;
 
         #[test]
         fn activity_selection_opens_local_reader_and_back_restores_list() {
-            let mut app = Headless::start(EngineConfig::new(Root::of::<ActivityFixtureRoot>()))
-                .expect("fixture activity screen starts without Jira access");
+            let mut app =
+                crate::ui_test::start(EngineConfig::new(Root::of::<ActivityFixtureRoot>()))
+                    .expect("fixture activity screen starts without Jira access");
             app.wait_for("id:updates-screen")
                 .expect("activity screen is visible");
             app.wait_for("id:update-group")
                 .expect("fixture activity rows are rendered");
-            assert!(app.screen().matches("label:Local Jira activity").unwrap());
+            assert!(
+                app.screen()
+                    .matches("label:Local Jira activity")
+                    .expect("fixture screen query succeeds")
+            );
 
             app.press("id:update-list >> id:update-select-issue >> nth=0")
                 .expect("selecting a ticket opens the local reader");
@@ -729,7 +735,8 @@ mod tests {
             let mut config = EngineConfig::new(Root::of::<TeamFixtureRoot>());
             config.viewport = Size::new(px(1370.0), px(900.0));
             config.environment.window = config.viewport;
-            let mut app = Headless::start(config).expect("fixture team screen starts locally");
+            let mut app =
+                crate::ui_test::start(config).expect("fixture team screen starts locally");
             app.wait_for("id:team-screen")
                 .expect("team tracker is visible");
             app.wait_for("id:team-ticket-table")
@@ -739,7 +746,7 @@ mod tests {
             assert!(
                 app.screen()
                     .matches("label:In-progress team tickets")
-                    .unwrap()
+                    .expect("fixture screen query succeeds")
             );
 
             let initial_ticket_order = app
@@ -753,7 +760,7 @@ mod tests {
             assert!(
                 app.screen()
                     .matches("id:team-issue-detail >> text:Read-only Jira desktop MVP")
-                    .unwrap()
+                    .expect("fixture screen query succeeds")
             );
 
             app.press("id:team-ticket-table >> id:sort:age")
@@ -769,7 +776,7 @@ mod tests {
             assert!(
                 app.screen()
                     .matches("id:team-issue-detail >> text:Read-only Jira desktop MVP")
-                    .unwrap()
+                    .expect("fixture screen query succeeds")
             );
 
             app.press("id:team-open-in-issues")
@@ -794,14 +801,19 @@ mod tests {
             let mut config = EngineConfig::new(Root::of::<TeamWorstFixtureRoot>());
             config.viewport = Size::new(px(900.0), px(820.0));
             config.environment.window = config.viewport;
-            let mut app = Headless::start(config).expect("worst-case Team fixture starts locally");
+            let mut app =
+                crate::ui_test::start(config).expect("worst-case Team fixture starts locally");
             app.wait_for("id:team-ticket-table")
                 .expect("Team table is mounted");
             app.wait_for("id:team-issue-detail")
                 .expect("worst-case issue detail is mounted");
 
-            assert!(app.screen().matches("text:Aleksandra Wiśniewska-Kowalczyk — review the cross-platform synchronization behavior for https://docs.example.com/projects/enterprise-integration/release-candidates/2026/q4/acceptance-matrix-with-required-verification-steps").unwrap());
-            assert!(app.screen().matches("text:Lowest").unwrap());
+            assert!(app.screen().matches("text:Aleksandra Wiśniewska-Kowalczyk — review the cross-platform synchronization behavior for https://docs.example.com/projects/enterprise-integration/release-candidates/2026/q4/acceptance-matrix-with-required-verification-steps").expect("fixture screen query succeeds"));
+            assert!(
+                app.screen()
+                    .matches("text:Lowest")
+                    .expect("fixture screen query succeeds")
+            );
             let nodes = app.screen().layout_nodes();
             let detail = nodes
                 .iter()
@@ -825,8 +837,8 @@ mod tests {
             let mut config = EngineConfig::new(Root::of::<TeamWorstMissingPriorityFixtureRoot>());
             config.viewport = Size::new(px(900.0), px(820.0));
             config.environment.window = config.viewport;
-            let mut app =
-                Headless::start(config).expect("missing-priority Team fixture starts locally");
+            let mut app = crate::ui_test::start(config)
+                .expect("missing-priority Team fixture starts locally");
             app.wait_for("id:team-ticket-table")
                 .expect("Team table is mounted");
             app.wait_for("id:team-issue-detail")
@@ -835,9 +847,13 @@ mod tests {
             assert!(
                 app.screen()
                     .matches("text:Jo · optional fields are unavailable")
-                    .unwrap()
+                    .expect("fixture screen query succeeds")
             );
-            assert!(app.screen().matches("text:No priority").unwrap());
+            assert!(
+                app.screen()
+                    .matches("text:No priority")
+                    .expect("fixture screen query succeeds")
+            );
         }
 
         #[test]
@@ -845,15 +861,20 @@ mod tests {
             let mut config = EngineConfig::new(Root::of::<SettingsFixtureRoot>());
             config.environment.os = nsh_core::platform::Os::MacOs;
             config.environment.idiom = nsh_core::platform::Idiom::Desktop;
-            let mut app = Headless::start(config).expect("fixture settings screen starts locally");
+            let mut app =
+                crate::ui_test::start(config).expect("fixture settings screen starts locally");
             app.wait_for("id:settings-screen")
                 .expect("settings screen is visible");
             assert!(
                 app.screen()
                     .matches("role:tablist[Settings categories]")
-                    .unwrap()
+                    .expect("fixture screen query succeeds")
             );
-            assert!(app.screen().matches("role:tab[Appearance]").unwrap());
+            assert!(
+                app.screen()
+                    .matches("role:tab[Appearance]")
+                    .expect("fixture screen query succeeds")
+            );
             assert_eq!(
                 app.screen().selected("id:settings-category-appearance"),
                 Ok(true)
@@ -897,9 +918,13 @@ mod tests {
             assert!(
                 app.screen()
                     .matches("label:Search Jira users by name or email")
-                    .unwrap()
+                    .expect("fixture screen query succeeds")
             );
-            assert!(app.screen().matches("id:settings-team-save").unwrap());
+            assert!(
+                app.screen()
+                    .matches("id:settings-team-save")
+                    .expect("fixture screen query succeeds")
+            );
         }
 
         #[test]
@@ -910,7 +935,7 @@ mod tests {
             config.environment.os = nsh_core::platform::Os::MacOs;
             config.environment.idiom = nsh_core::platform::Idiom::Desktop;
             let mut app =
-                Headless::start(config).expect("worst-case settings fixture starts locally");
+                crate::ui_test::start(config).expect("worst-case settings fixture starts locally");
             app.wait_for("id:settings-screen")
                 .expect("settings screen is visible");
             app.press("id:settings-category-team")
@@ -921,12 +946,12 @@ mod tests {
             assert!(
                 app.screen()
                     .matches("text:Aleksandra Wiśniewska-Kowalczyk")
-                    .unwrap()
+                    .expect("fixture screen query succeeds")
             );
             assert!(
                 app.screen()
                     .matches("text:Christopher Alexander Montgomery III")
-                    .unwrap()
+                    .expect("fixture screen query succeeds")
             );
             let nodes = app.screen().layout_nodes();
             let rows = nodes

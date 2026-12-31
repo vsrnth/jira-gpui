@@ -288,8 +288,8 @@ mod tests {
     fn bounded_decoder_accepts_every_policy_supported_image_format() {
         use image::ImageEncoder;
 
-        let rgba = vec![0x22, 0x88, 0xcc, 0xff].repeat(4);
-        let rgb = vec![0x22, 0x88, 0xcc].repeat(4);
+        let rgba = [0x22, 0x88, 0xcc, 0xff].repeat(4);
+        let rgb = [0x22, 0x88, 0xcc].repeat(4);
         let cases = [
             ("image/png", {
                 let mut bytes = Vec::new();
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn bounded_decode_accepts_octet_stream_and_jpeg_aliases_with_valid_signatures() {
-        let rgb = vec![0x44, 0x99, 0xdd].repeat(4);
+        let rgb = [0x44, 0x99, 0xdd].repeat(4);
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
             .encode(&rgb, 2, 2, image::ExtendedColorType::Rgb8)

@@ -1,0 +1,4 @@
+[alias]
+test-ui = ["test", "--locked", "-p", "jira-nsh", "--features", "ui-automation"]
+test-e2e = ["test", "--locked", "-p", "jira-nsh", "--features", "ui-automation", "--test", "e2e"]
+test-all = ["test", "--locked", "--workspace", "--all-targets", "--features", "jira-nsh/ui-automation"]

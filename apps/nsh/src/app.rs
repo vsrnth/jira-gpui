@@ -145,6 +145,13 @@ fn shell_icon(icon: ShellIcon) -> impl IntoElement {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    app_with_fixture(fixture_argument(), fixture_data_argument())
+}
+
+pub(crate) fn app_with_fixture(
+    fixture: Option<String>,
+    requested_fixture_data: Option<sample_data::FixtureData>,
+) -> impl IntoElement {
     let context = WorkspaceContext::new();
     let owner = Owner::current();
     let section = signal(Section::Issues);
@@ -156,14 +163,14 @@ pub fn App() -> impl IntoElement {
     let remember_credentials = signal(true);
     let onboarding_busy = signal(false);
     let onboarding_error = signal(String::new());
-    let fixture = fixture_argument();
-    let requested_fixture_data = fixture_data_argument();
     let fixture_data = signal(requested_fixture_data.unwrap_or_default());
 
     let fixture_mode = cfg!(feature = "ui-automation") && fixture.is_some();
     let actions = make_actions(context, owner, section, fixture_mode);
     context.actions.set(actions);
-    start_automatic_refresh(context, owner);
+    if !fixture_mode {
+        start_automatic_refresh(context, owner);
+    }
 
     if fixture_mode
         && matches!(
@@ -191,6 +198,9 @@ pub fn App() -> impl IntoElement {
 
     let connect = Rc::new({
         move || {
+            if fixture_mode {
+                return;
+            }
             if onboarding_busy.get() {
                 return;
             }
@@ -1955,7 +1965,6 @@ mod ui_automation_tests {
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn onboarding_scroll_bounces_follow_reduce_motion_environment() {
         use std::sync::{Arc, Mutex};
@@ -2007,7 +2016,7 @@ mod ui_automation_tests {
 
     #[test]
     fn onboarding_has_semantic_identity_and_fits_a_narrow_window() {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<FixtureOnboardingRoot>()))
+        let mut app = crate::ui_test::start(EngineConfig::new(Root::of::<FixtureOnboardingRoot>()))
             .expect("fixture app starts headlessly");
         app.wait_for("id:onboarding-screen")
             .expect("onboarding is visible");
@@ -2042,8 +2051,67 @@ mod ui_automation_tests {
     }
 
     #[test]
+    fn onboarding_token_is_the_only_secure_input() {
+        use std::sync::{Arc, Mutex};
+
+        use nsh_core::{ApproxTextEngine, MountBatch, MountItem};
+        use nsh_engine::{LocalEngine, MountSink};
+
+        type MountedInputs = (
+            Vec<(nsh_core::NodeId, String)>,
+            Vec<(nsh_core::NodeId, bool)>,
+        );
+
+        #[derive(Clone, Default)]
+        struct InputSecuritySink(Arc<Mutex<MountedInputs>>);
+
+        impl MountSink for InputSecuritySink {
+            fn submit(&self, batch: MountBatch) {
+                let mut recorded = self.0.lock().expect("input security mount lock");
+                for item in batch.items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            if let Some(test_id) = props.test_id {
+                                recorded.0.push((id, test_id.to_string()));
+                            }
+                        }
+                        MountItem::Input { id, config } => {
+                            recorded.1.push((id, config.secure));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        let sink = InputSecuritySink::default();
+        let recorded = sink.0.clone();
+        let config = EngineConfig::new(Root::of::<FixtureOnboardingRoot>());
+        let _engine = LocalEngine::start(config, ApproxTextEngine, sink)
+            .expect("onboarding input fixture starts locally");
+
+        let recorded = recorded.lock().expect("input security mount lock");
+        let secure_for = |test_id: &str| {
+            let id = recorded
+                .0
+                .iter()
+                .find_map(|(id, mounted_test_id)| (mounted_test_id == test_id).then_some(*id))
+                .unwrap_or_else(|| panic!("{test_id} has a mounted semantic identity"));
+            recorded
+                .1
+                .iter()
+                .find_map(|(input_id, secure)| (*input_id == id).then_some(*secure))
+                .unwrap_or_else(|| panic!("{test_id} has a mounted input configuration"))
+        };
+
+        assert!(!secure_for("onboarding-site"), "Jira site is readable");
+        assert!(!secure_for("onboarding-email"), "email is readable");
+        assert!(secure_for("onboarding-token"), "API token is masked");
+    }
+
+    #[test]
     fn fixture_workspace_navigation_preserves_screen_identity_and_width() {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<FixtureWorkspaceRoot>()))
+        let mut app = crate::ui_test::start(EngineConfig::new(Root::of::<FixtureWorkspaceRoot>()))
             .expect("fixture app starts headlessly");
         app.wait_for("id:workspace-shell")
             .expect("workspace shell is visible");
@@ -2121,7 +2189,7 @@ mod ui_automation_tests {
             let mut config = EngineConfig::new(Root::of::<FixtureCompactWorkspaceRoot>());
             config.viewport = Size::new(px(width), px(844.0));
             config.environment.window = config.viewport;
-            let mut app = Headless::start(config)
+            let mut app = crate::ui_test::start(config)
                 .expect("compact workspace stress fixture starts headlessly");
             app.wait_for("id:workspace-shell")
                 .expect("compact shell is visible");
@@ -2221,7 +2289,7 @@ mod ui_automation_tests {
             config.viewport = Size::new(px(width), px(height));
             config.environment.window = config.viewport;
             let mut app =
-                Headless::start(config).expect("workspace status fixture starts headlessly");
+                crate::ui_test::start(config).expect("workspace status fixture starts headlessly");
             app.wait_for("id:workspace-shell")
                 .expect("workspace shell is visible");
             let before = pane_bounds(&app);
@@ -2264,7 +2332,8 @@ mod ui_automation_tests {
             let mut config = EngineConfig::new(Root::of::<FixtureOnboardingErrorRoot>());
             config.viewport = Size::new(px(width), px(height));
             config.environment.window = config.viewport;
-            let mut app = Headless::start(config).expect("onboarding fixture starts headlessly");
+            let mut app =
+                crate::ui_test::start(config).expect("onboarding fixture starts headlessly");
             app.wait_for("id:onboarding-screen")
                 .expect("onboarding is visible");
             let ids = [

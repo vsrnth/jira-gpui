@@ -142,12 +142,11 @@ fn team_action_button(
         .into_element()
 }
 
-#[cfg(all(test, feature = "ui-automation", target_os = "macos"))]
+#[cfg(all(test, feature = "ui-automation"))]
 mod compact_header_geometry_tests {
     use super::*;
     use crate::{live_workspace::CachedWorkspace, sample_data::sample_users};
     use nsh_engine::{EngineConfig, Root};
-    use nsh_testing::Headless;
 
     #[component]
     fn TeamHeaderFixtureRoot() -> impl IntoElement {
@@ -171,7 +170,8 @@ mod compact_header_geometry_tests {
             let mut config = EngineConfig::new(Root::of::<TeamHeaderFixtureRoot>());
             config.viewport = Size::new(px(width), px(760.0));
             config.environment.window = config.viewport;
-            let mut app = Headless::start(config).expect("fixture Team screen starts locally");
+            let mut app =
+                crate::ui_test::start(config).expect("fixture Team screen starts locally");
             app.wait_for("id:team-screen")
                 .expect("Team tracker is visible");
             app.wait_for("id:team-configure")
@@ -183,7 +183,7 @@ mod compact_header_geometry_tests {
             assert!(
                 app.screen()
                     .matches("label:DESK-171: Read-only Jira desktop MVP")
-                    .unwrap()
+                    .expect("fixture screen query succeeds")
             );
 
             let nodes = app.screen().layout_nodes();
@@ -194,13 +194,25 @@ mod compact_header_geometry_tests {
                     .expect("stable Team header geometry is recorded")
                     .bounds
             };
-            assert!(app.screen().matches("text:Team tracker").unwrap());
+            assert!(
+                app.screen()
+                    .matches("text:Team tracker")
+                    .expect("fixture screen query succeeds")
+            );
             for (id, label) in [
                 ("team-configure", "Configure team"),
                 ("team-refresh", "Refresh"),
             ] {
-                assert!(app.screen().matches(&format!("id:{id}")).unwrap());
-                assert!(app.screen().matches(&format!("label:{label}")).unwrap());
+                assert!(
+                    app.screen()
+                        .matches(&format!("id:{id}"))
+                        .expect("fixture screen query succeeds")
+                );
+                assert!(
+                    app.screen()
+                        .matches(&format!("label:{label}"))
+                        .expect("fixture screen query succeeds")
+                );
                 let rect = bounds(id);
                 assert!(
                     rect.size.width.0 > 0.0,

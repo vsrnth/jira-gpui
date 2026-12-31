@@ -1,0 +1,348 @@
+//! End-to-end shell scenarios for the deterministic local fixture app.
+
+mod activity_team;
+mod journeys;
+#[path = "../support/mod.rs"]
+mod ui_test;
+
+use jira_nsh::fixtures::{CompactRoot, OnboardingRoot, StressRoot, WideRoot, WorkspaceRoot};
+use nsh_core::{
+    Size,
+    platform::{Idiom, Os},
+    prelude::*,
+};
+use nsh_engine::{EngineConfig, Root};
+use nsh_testing::Headless;
+
+fn desktop_config(root: Root, width: f32, height: f32, os: Os) -> EngineConfig {
+    let mut config = EngineConfig::new(root);
+    config.viewport = Size::new(px(width), px(height));
+    config.environment.window = config.viewport;
+    config.environment.os = os;
+    config.environment.idiom = Idiom::Desktop;
+    config.content_culling = true;
+    config
+}
+
+fn start(root: Root, width: f32, height: f32, os: Os) -> Headless {
+    ui_test::start(desktop_config(root, width, height, os))
+        .expect("local full-shell fixture starts headlessly")
+}
+
+fn both_desktop_profiles(scenario: fn(Os) -> Result<(), String>) -> Result<(), String> {
+    for os in [Os::MacOs, Os::Linux] {
+        scenario(os).map_err(|error| format!("{os:?}: {error}"))?;
+    }
+    Ok(())
+}
+
+fn bounds(app: &Headless, id: &str) -> Bounds<Points> {
+    let node = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some(id))
+        .unwrap_or_else(|| {
+            let ids = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .filter_map(|node| node.test_id)
+                .collect::<Vec<_>>();
+            panic!("{id} has a semantic layout node; found {ids:?}")
+        });
+    assert!(!node.hidden, "{id} is visible");
+    assert!(node.bounds.size.width.0.is_finite() && node.bounds.size.height.0.is_finite());
+    assert!(node.bounds.size.width.0 > 0.0 && node.bounds.size.height.0 > 0.0);
+    node.bounds
+}
+
+fn inside(app: &Headless, id: &str, width: f32, height: f32) {
+    let rect = bounds(app, id);
+    assert!(
+        rect.origin.x.0 >= -0.5 && rect.origin.y.0 >= -0.5,
+        "{id} starts in viewport"
+    );
+    assert!(
+        rect.origin.x.0 + rect.size.width.0 <= width + 0.5,
+        "{id} fits viewport width"
+    );
+    assert!(
+        rect.origin.y.0 + rect.size.height.0 <= height + 0.5,
+        "{id} fits viewport height"
+    );
+}
+
+fn inside_width(app: &Headless, id: &str, width: f32) {
+    let rect = bounds(app, id);
+    assert!(rect.origin.x.0 >= -0.5, "{id} starts inside viewport");
+    assert!(
+        rect.origin.x.0 + rect.size.width.0 <= width + 0.5,
+        "{id} fits viewport width"
+    );
+}
+
+fn text(app: &Headless, needle: &str) -> bool {
+    app.screen()
+        .texts()
+        .iter()
+        .any(|value| value.contains(needle))
+}
+
+#[test]
+fn onboarding_fill_submit_stays_inert_and_bounded() -> Result<(), String> {
+    both_desktop_profiles(onboarding_fill_submit_stays_inert_and_bounded_on)
+}
+
+fn onboarding_fill_submit_stays_inert_and_bounded_on(os: Os) -> Result<(), String> {
+    let mut app = start(Root::of::<OnboardingRoot>(), 1100.0, 820.0, os);
+    app.wait_for("id:onboarding-screen")?;
+    for (id, label) in [
+        ("onboarding-site", "Jira site"),
+        ("onboarding-email", "Atlassian email"),
+        ("onboarding-token", "Scoped API token"),
+    ] {
+        assert!(app.screen().matches(&format!("label:{label}"))?);
+        inside(&app, id, 1100.0, 820.0);
+    }
+    assert_eq!(
+        app.screen()
+            .accessibility_state("id:remember-credentials")?
+            .checked,
+        Some(nsh_core::Checked::True)
+    );
+    app.press("id:remember-credentials")?;
+    assert_eq!(
+        app.screen()
+            .accessibility_state("id:remember-credentials")?
+            .checked,
+        Some(nsh_core::Checked::False)
+    );
+    app.press("id:remember-credentials")?;
+    app.type_text("id:onboarding-site", "example.atlassian.net")?;
+    app.type_text("id:onboarding-email", "person@example.com")?;
+    app.type_text("id:onboarding-token", "local-fixture-token")?;
+    app.press_key("enter")?;
+    assert_eq!(
+        app.screen().input_text("id:onboarding-token")?,
+        Some("local-fixture-token")
+    );
+    assert!(!app.screen().enabled("id:connect-to-jira")?);
+    assert!(
+        app.press("id:connect-to-jira").is_err(),
+        "fixture Connect stays disabled after valid values"
+    );
+    assert!(text(&app, "Jira Desk"));
+    Ok(())
+}
+
+#[test]
+fn desktop_search_filter_split_sidebar_and_appearance() -> Result<(), String> {
+    both_desktop_profiles(desktop_search_filter_split_sidebar_and_appearance_on)
+}
+
+fn desktop_search_filter_split_sidebar_and_appearance_on(os: Os) -> Result<(), String> {
+    let mut app = start(Root::of::<WorkspaceRoot>(), 1440.0, 900.0, os);
+    app.wait_for("id:workspace-shell")?;
+    assert!(app.screen().selected("id:nav-issues")?);
+    inside(&app, "shell-sidebar", 1440.0, 900.0);
+    inside(&app, "issues-list-toolbar", 1440.0, 900.0);
+    let before = bounds(&app, "issues-list-toolbar").size.width.0;
+    app.press("id:split-pane-widen")?;
+    let widened = bounds(&app, "issues-list-toolbar").size.width.0;
+    assert!(widened > before + 8.0);
+    app.press("id:split-pane-narrow")?;
+    assert!((bounds(&app, "issues-list-toolbar").size.width.0 - before).abs() <= 8.0);
+    app.type_text("id:issues-search", "DESK-179")?;
+    assert!(text(&app, "DESK-179"));
+    assert!(!text(&app, "DESK-184"), "search removes nonmatching issues");
+    app.clear("id:issues-search")?;
+    app.press("label:Filter issues: To do")?;
+    assert!(app.screen().selected("label:Filter issues: To do")?);
+    assert!(text(&app, "DESK-179"));
+    assert!(
+        !text(&app, "DESK-184"),
+        "To do filter excludes In Progress issues"
+    );
+    app.press("label:Filter issues: All")?;
+    assert!(
+        text(&app, "DESK-184"),
+        "All restores the complete fixture list"
+    );
+    assert!(
+        app.screen().matches(
+            "label:Open DESK-184: Surface Jira update notifications in the desktop feed"
+        )?
+    );
+    app.press("text:DESK-184")?;
+    app.wait_for("id:issue-detail-heading")?;
+    assert!(
+        app.screen().selected(
+            "label:Open DESK-184: Surface Jira update notifications in the desktop feed"
+        )?
+    );
+    assert!(text(
+        &app,
+        "Surface Jira update notifications in the desktop feed"
+    ));
+    for id in [
+        "issue-detail-description",
+        "issue-detail-properties",
+        "issue-detail-linked-issues",
+    ] {
+        inside(&app, id, 1440.0, 900.0);
+    }
+    app.press("id:toggle-sidebar")?;
+    assert!(bounds(&app, "shell-sidebar").size.width.0 <= 80.0);
+    app.press("id:toggle-sidebar")?;
+    assert!(bounds(&app, "shell-sidebar").size.width.0 >= 216.0);
+    app.press("id:shell-account")?;
+    app.wait_for("id:settings-screen")?;
+    assert!(app.screen().selected("id:settings-category-account")?);
+    app.press("id:settings-category-appearance")?;
+    assert!(app.screen().selected("id:appearance-system")?);
+    app.press("id:appearance-light")?;
+    assert!(app.screen().selected("id:appearance-light")?);
+    app.press("id:appearance-dark")?;
+    assert!(app.screen().selected("id:appearance-dark")?);
+    inside(&app, "settings-category-appearance", 1440.0, 900.0);
+    Ok(())
+}
+
+#[test]
+fn wide_issue_detail_uses_distinct_columns() -> Result<(), String> {
+    both_desktop_profiles(wide_issue_detail_uses_distinct_columns_on)
+}
+
+fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
+    let mut app = start(Root::of::<WideRoot>(), 2000.0, 1000.0, os);
+    app.wait_for("id:workspace-shell")?;
+    app.press("label:Open DESK-184: Surface Jira update notifications in the desktop feed")?;
+    app.wait_for("id:issue-detail-description")?;
+    let description = bounds(&app, "issue-detail-description");
+    let metadata = bounds(&app, "issue-detail-properties");
+    assert!(metadata.origin.x.0 > description.origin.x.0 + description.size.width.0 * 0.55);
+    assert!(description.size.width.0 > 500.0 && description.size.width.0 < 1240.0);
+    assert!(text(&app, "DESK-184"));
+    assert!(text(&app, "canonical Jira description"));
+    let paragraphs = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .filter(|node| node.test_id.as_deref() == Some("rich-content-paragraph"))
+        .collect::<Vec<_>>();
+    assert!(
+        paragraphs.len() >= 4,
+        "paragraph and list content remain accessible"
+    );
+    assert!(
+        paragraphs
+            .iter()
+            .all(|node| !node.hidden && node.bounds.size.width.0 <= description.size.width.0 + 1.0)
+    );
+    app.set_viewport(Size::new(px(720.0), px(900.0)))?;
+    app.press("text:DESK-184")?;
+    app.wait_for("id:issue-detail-description")?;
+    let compact_description = bounds(&app, "issue-detail-description");
+    let compact_metadata = bounds(&app, "issue-detail-properties");
+    assert!(
+        compact_metadata.origin.y.0 > compact_description.origin.y.0,
+        "compact detail stacks metadata below description"
+    );
+    inside_width(&app, "issue-detail-description", 720.0);
+    Ok(())
+}
+
+#[test]
+fn compact_shell_and_issue_comment_options_keep_safe_navigation() -> Result<(), String> {
+    both_desktop_profiles(compact_shell_and_issue_comment_options_keep_safe_navigation_on)
+}
+
+fn compact_shell_and_issue_comment_options_keep_safe_navigation_on(os: Os) -> Result<(), String> {
+    let mut app = start(Root::of::<CompactRoot>(), 720.0, 900.0, os);
+    app.wait_for("id:workspace-shell")?;
+    assert!(app.screen().matches("label:Refresh Jira")?);
+    assert_eq!(bounds(&app, "shell-header").size.height.0, 52.0);
+    assert!(!app.screen().matches("id:shell-sidebar")?);
+    assert!(!app.screen().matches("id:issues-list-detail-divider")?);
+    app.press("text:DESK-184")?;
+    app.wait_for("id:issue-detail-heading")?;
+    inside(&app, "issues-detail-back", 720.0, 900.0);
+    assert!(app.screen().matches("label:Back to issue list")?);
+    app.press("id:issue-comments-toggle")?;
+    app.scroll("id:issue-detail-heading", px(900.0))?;
+    app.press("id:issue-comment-options-toggle")?;
+    app.wait_for("id:issue-comment-options-menu")?;
+    assert!(app.screen().matches("id:issue-comment-view")?);
+    assert!(
+        !app.screen().enabled("id:issue-comment-write")?,
+        "comment posting is disabled in fixture mode"
+    );
+    inside(&app, "issue-comment-options-menu", 720.0, 900.0);
+    app.press("id:issue-comment-view")?;
+    assert!(text(&app, "Comments"));
+    app.press("id:issue-comment-options-toggle")?;
+    app.wait_for("id:issue-comment-options-menu")?;
+    assert!(
+        text(&app, "Hide comments and attachments"),
+        "View comments expands the comment section"
+    );
+    app.press("id:issue-comment-options-toggle")?;
+    app.wait_for_gone(
+        "id:issue-comment-options-menu",
+        std::time::Duration::from_secs(2),
+    )?;
+    assert!(!app.screen().matches("id:issue-comment-options-menu")?);
+    app.press("id:issues-detail-back")?;
+    app.wait_for("id:issues-list-toolbar")?;
+    Ok(())
+}
+
+#[test]
+fn stress_dataset_switching_keeps_shell_and_bounds() -> Result<(), String> {
+    both_desktop_profiles(stress_dataset_switching_keeps_shell_and_bounds_on)
+}
+
+fn stress_dataset_switching_keeps_shell_and_bounds_on(os: Os) -> Result<(), String> {
+    let mut app = start(Root::of::<StressRoot>(), 720.0, 900.0, os);
+    app.wait_for("id:workspace-shell")?;
+    assert!(app.screen().selected("id:fixture-data-worst")?);
+    for id in ["nav-issues", "nav-updates", "nav-team", "nav-settings"] {
+        inside(&app, id, 720.0, 900.0);
+        let target = bounds(&app, id);
+        assert!(
+            target.size.width.0 >= 43.5 && target.size.height.0 >= 43.5,
+            "{id} has a usable compact hit target"
+        );
+    }
+    app.press("text:STRESS-1284")?;
+    app.wait_for("id:issue-detail-heading")?;
+    assert!(text(&app, "STRESS-1284"));
+    app.press("id:issues-detail-back")?;
+    app.wait_for("id:issues-list-toolbar")?;
+    app.press("id:nav-updates")?;
+    app.wait_for("id:updates-toolbar")?;
+    assert!(text(&app, "Unread · 2"));
+    app.press("id:updates-filter-all")?;
+    assert!(app.screen().selected("id:updates-filter-all")?);
+    assert!(text(&app, "All · 2"));
+    app.press("id:nav-team")?;
+    inside(&app, "team-compact-list", 720.0, 900.0);
+    app.press("id:nav-settings")?;
+    app.wait_for("id:settings-screen")?;
+    app.press("id:nav-issues")?;
+    app.press("id:fixture-data-empty")?;
+    assert!(app.screen().selected("id:fixture-data-empty")?);
+    assert!(text(&app, "No cached issues"));
+    app.press("id:fixture-data-one")?;
+    assert!(app.screen().selected("id:fixture-data-one")?);
+    assert!(text(&app, "ONCE-1"));
+    app.press("id:fixture-data-large")?;
+    assert!(app.screen().selected("id:fixture-data-large")?);
+    assert!(text(&app, "1284 cached issues"));
+    inside(&app, "issues-list-toolbar", 720.0, 900.0);
+    app.press("id:fixture-data-worst")?;
+    assert!(app.screen().selected("id:fixture-data-worst")?);
+    assert!(text(&app, "STRESS-1284"));
+    Ok(())
+}

@@ -570,8 +570,22 @@ mod tests {
 
         let large = fixture_issues(FixtureData::Large);
         assert_eq!(large.len(), 1_284);
-        assert_eq!(large.first().unwrap().key.as_str(), "BULK-1");
-        assert_eq!(large.last().unwrap().key.as_str(), "BULK-1284");
+        assert_eq!(
+            large
+                .first()
+                .expect("large fixture has a first issue")
+                .key
+                .as_str(),
+            "BULK-1"
+        );
+        assert_eq!(
+            large
+                .last()
+                .expect("large fixture has a last issue")
+                .key
+                .as_str(),
+            "BULK-1284"
+        );
         assert_eq!(fixture_updates(FixtureData::Large).len(), 3);
         assert!(
             fixture_updates(FixtureData::Large)

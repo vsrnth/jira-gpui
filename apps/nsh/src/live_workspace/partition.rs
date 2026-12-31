@@ -9,6 +9,18 @@ use jira_domain::{AccountId, UserSetId};
 
 use super::{ScopeState, TEAM_STATUS_SCOPE, TeamState};
 
+#[cfg(test)]
+pub(super) type PartitionFields<'a> = (
+    PartitionKind,
+    &'a UserSetId,
+    &'a Option<Vec<AccountId>>,
+    &'a Option<Vec<AccountId>>,
+    &'a Option<String>,
+    &'a UserSetId,
+    &'a Option<Vec<AccountId>>,
+    bool,
+);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum PartitionKind {
     Primary,
@@ -106,18 +118,7 @@ impl PartitionSpec {
     }
 
     #[cfg(test)]
-    pub(super) fn fields(
-        &self,
-    ) -> (
-        PartitionKind,
-        &UserSetId,
-        &Option<Vec<AccountId>>,
-        &Option<Vec<AccountId>>,
-        &Option<String>,
-        &UserSetId,
-        &Option<Vec<AccountId>>,
-        bool,
-    ) {
+    pub(super) fn fields(&self) -> PartitionFields<'_> {
         (
             self.kind,
             &self.user_set_id,

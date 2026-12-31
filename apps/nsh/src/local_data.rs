@@ -750,13 +750,18 @@ mod tests {
 
     #[test]
     fn preference_scope_normalization_stores_default_as_none() {
-        assert_eq!(normalize_issue_jql_scope(None).unwrap(), None);
         assert_eq!(
-            normalize_issue_jql_scope(Some(format!("  {DEFAULT_JQL_SCOPE}  "))).unwrap(),
+            normalize_issue_jql_scope(None).expect("default scope is valid"),
             None
         );
         assert_eq!(
-            normalize_issue_jql_scope(Some(" project = APP ".to_owned())).unwrap(),
+            normalize_issue_jql_scope(Some(format!("  {DEFAULT_JQL_SCOPE}  ")))
+                .expect("normalized default scope is valid"),
+            None
+        );
+        assert_eq!(
+            normalize_issue_jql_scope(Some(" project = APP ".to_owned()))
+                .expect("normalized project scope is valid"),
             Some("project = APP".to_owned())
         );
         assert!(

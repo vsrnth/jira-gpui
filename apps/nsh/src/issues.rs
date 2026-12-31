@@ -2556,7 +2556,7 @@ fn detail_panel(
     })))
 }
 
-#[cfg(all(test, feature = "ui-automation"))]
+#[cfg(test)]
 mod comment_recovery_tests {
     use super::*;
 
@@ -2682,7 +2682,7 @@ mod comment_recovery_tests {
     }
 }
 
-#[cfg(all(test, feature = "ui-automation", target_os = "macos"))]
+#[cfg(all(test, feature = "ui-automation"))]
 mod accessibility_fixture_tests {
     use super::*;
     use nsh_engine::{EngineConfig, Root};
@@ -2751,7 +2751,7 @@ mod accessibility_fixture_tests {
         let selected = signal(Some(issue_id));
         let comments_open = signal(false);
         let attachments_open = signal(false);
-        let root = view().w(px(detail_width)).flex_col().child(detail_panel(
+        view().w(px(detail_width)).flex_col().child(detail_panel(
             state,
             workspace,
             owner,
@@ -2786,8 +2786,7 @@ mod accessibility_fixture_tests {
             )),
             signal(window_width),
             signal(350.0),
-        ));
-        root
+        ))
     }
 
     #[component]
@@ -2809,8 +2808,8 @@ mod accessibility_fixture_tests {
             let mut config = EngineConfig::new(root);
             config.viewport = Size::new(px(width), px(1_100.0));
             config.environment.window = config.viewport;
-            let mut app =
-                Headless::start(config).expect("issue detail fixture starts without Jira access");
+            let mut app = crate::ui_test::start(config)
+                .expect("issue detail fixture starts without Jira access");
             app.wait_for("id:issue-detail-description")
                 .expect("description section is available");
             app.wait_for("text:Read the acceptance notes")
@@ -2906,7 +2905,7 @@ mod accessibility_fixture_tests {
                     .on_press(move || {
                         images.set(vec![(
                             "delayed-image".to_owned(),
-                            ImageSrc::rgba(4, 2, vec![80_u8, 100, 160, 255].repeat(8)),
+                            ImageSrc::rgba(4, 2, [80_u8, 100, 160, 255].repeat(8)),
                         )]);
                     })
                     .child(text("Decode local fixture")),
@@ -2928,8 +2927,8 @@ mod accessibility_fixture_tests {
             let mut config = EngineConfig::new(Root::of::<DelayedInlineImageFixture>());
             config.viewport = Size::new(px(width), px(900.0));
             config.environment.window = config.viewport;
-            let mut app =
-                Headless::start(config).expect("delayed image fixture starts without Jira access");
+            let mut app = crate::ui_test::start(config)
+                .expect("delayed image fixture starts without Jira access");
             app.wait_for("label:Delayed fixture image (preview unavailable)")
                 .expect("the initial pending image retains accessible fallback text");
             let bounds = |app: &Headless| {
@@ -3064,7 +3063,7 @@ mod accessibility_fixture_tests {
             jira_domain::RichTextDocument::new(vec![jira_domain::RichBlock::Image(image)], false);
         let images = signal(vec![(
             "fixture-image-1".to_owned(),
-            ImageSrc::rgba(4, 2, vec![30_u8, 80, 160, 255].repeat(8)),
+            ImageSrc::rgba(4, 2, [30_u8, 80, 160, 255].repeat(8)),
         )]);
         view()
             .child(issue_section_trigger(
@@ -3124,8 +3123,8 @@ mod accessibility_fixture_tests {
         let mut config = EngineConfig::new(Root::of::<IssueRowAlignmentFixture>());
         config.viewport = Size::new(px(720.0), px(760.0));
         config.environment.window = config.viewport;
-        let mut app =
-            Headless::start(config).expect("local issue row fixture starts without Jira access");
+        let mut app = crate::ui_test::start(config)
+            .expect("local issue row fixture starts without Jira access");
         app.wait_for("id:issue-status-badge")
             .expect("worst-case issue status badge is rendered");
         for label in [
@@ -3136,7 +3135,9 @@ mod accessibility_fixture_tests {
             "Open STRESS-5: Konstantin Oberhauser-Wettstein: compound names and the last actionable word",
         ] {
             assert!(
-                app.screen().matches(&format!("label:{label}")).unwrap(),
+                app.screen()
+                    .matches(&format!("label:{label}"))
+                    .expect("issue row label selector is valid"),
                 "issue rows retain accessible identity labels"
             );
         }
@@ -3170,7 +3171,7 @@ mod accessibility_fixture_tests {
         let mut config = EngineConfig::new(Root::of::<IssueAccessibilityFixture>());
         config.viewport = Size::new(px(320.0), px(760.0));
         config.environment.window = config.viewport;
-        let mut app = Headless::start(config)
+        let mut app = crate::ui_test::start(config)
             .expect("local accessibility fixture starts without Jira access");
         app.wait_for("id:issue-comments-toggle")
             .expect("Comments trigger is rendered");
@@ -3216,8 +3217,16 @@ mod accessibility_fixture_tests {
             expanded(&app, "id:issue-attachments-toggle"),
             Ok(Some(false))
         );
-        assert!(app.screen().matches("label:Comments, 2").unwrap());
-        assert!(app.screen().matches("label:Attachments, 1").unwrap());
+        assert!(
+            app.screen()
+                .matches("label:Comments, 2")
+                .expect("comments label selector is valid")
+        );
+        assert!(
+            app.screen()
+                .matches("label:Attachments, 1")
+                .expect("attachments label selector is valid")
+        );
 
         app.press("id:issue-comments-toggle")
             .expect("Comments trigger activates locally");
@@ -3241,7 +3250,7 @@ mod accessibility_fixture_tests {
         let mut config = EngineConfig::new(Root::of::<CommentOptionsFixture>());
         config.viewport = Size::new(px(320.0), px(240.0));
         config.environment.window = config.viewport;
-        let mut app = Headless::start(config)
+        let mut app = crate::ui_test::start(config)
             .expect("local comment options fixture starts without Jira access");
         app.wait_for("id:issue-comment-options-toggle")
             .expect("comment options trigger is rendered");
@@ -3330,7 +3339,7 @@ mod accessibility_fixture_tests {
         let mut config = EngineConfig::new(Root::of::<CommentOptionsFixture>());
         config.environment.os = nsh_core::platform::Os::MacOs;
         config.environment.reduce_motion = false;
-        let mut app = Headless::start(config)
+        let mut app = crate::ui_test::start(config)
             .expect("local macOS keyboard fixture starts without Jira access");
         app.wait_for("id:issue-comment-options-toggle")
             .expect("comment options trigger is rendered");
@@ -3352,7 +3361,7 @@ mod accessibility_fixture_tests {
     fn comment_options_pointer_press_with_reduced_motion_mounts_immediately() {
         let mut config = EngineConfig::new(Root::of::<CommentOptionsFixture>());
         config.environment.reduce_motion = true;
-        let mut app = Headless::start(config)
+        let mut app = crate::ui_test::start(config)
             .expect("local reduced-motion fixture starts without Jira access");
         app.wait_for("id:issue-comment-options-toggle")
             .expect("comment options trigger is rendered");
@@ -3372,7 +3381,7 @@ mod accessibility_fixture_tests {
     fn disclosure_trigger_activates_from_keyboard_without_waiting_for_motion() {
         let mut config = EngineConfig::new(Root::of::<IssueAccessibilityFixture>());
         config.environment.os = nsh_core::platform::Os::MacOs;
-        let mut app = Headless::start(config)
+        let mut app = crate::ui_test::start(config)
             .expect("local macOS accessibility fixture starts without Jira access");
         app.wait_for("id:issue-comments-toggle")
             .expect("Comments trigger is rendered");
@@ -3487,7 +3496,7 @@ mod accessibility_fixture_tests {
         config.viewport = Size::new(px(720.0), px(900.0));
         config.environment.window = config.viewport;
         config.environment.os = nsh_core::platform::Os::MacOs;
-        let mut app = Headless::start(config)
+        let mut app = crate::ui_test::start(config)
             .expect("cached issue refresh fixture starts without Jira access");
         app.wait_for("id:issue-detail-heading")
             .expect("cached summary is immediately visible during refresh");

@@ -173,11 +173,10 @@ pub(crate) fn split_panes_body_with_second_max(
         .into_element()
 }
 
-#[cfg(all(test, feature = "ui-automation", target_os = "macos"))]
+#[cfg(all(test, feature = "ui-automation"))]
 mod compact_back_button_tests {
     use super::*;
     use nsh_engine::{EngineConfig, Root};
-    use nsh_testing::Headless;
 
     #[component]
     fn CompactBackFixture() -> impl IntoElement {
@@ -197,7 +196,7 @@ mod compact_back_button_tests {
         let mut config = EngineConfig::new(Root::of::<CompactBackFixture>());
         config.viewport = Size::new(px(390.0), px(700.0));
         config.environment.window = config.viewport;
-        let mut app = Headless::start(config).expect("compact back fixture starts locally");
+        let mut app = crate::ui_test::start(config).expect("compact back fixture starts locally");
         app.wait_for("label:Back to issue list")
             .expect("the original accessible name remains available");
         let bounds = app

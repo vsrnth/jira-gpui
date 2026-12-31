@@ -202,7 +202,6 @@ mod tests {
         assert!(matches!(state, AssigneeState::Idle));
     }
 
-    #[cfg(feature = "ui-automation")]
     #[test]
     fn fixture_confirmation_consumption_dispatches_at_most_once() {
         // This is the same synchronous consumption performed by the fixture UI's
