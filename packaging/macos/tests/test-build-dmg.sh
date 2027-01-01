@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo_root=$(CDPATH= cd -- "$script_dir/../../.." && pwd)
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH='' cd -- "$script_dir/../../.." && pwd)
 build_script="$repo_root/packaging/macos/build-dmg.sh"
-test_root=$(mktemp -d "${TMPDIR:-/tmp}/jira-dmg-retry-test.XXXXXXXX")
+test_root=$(mktemp -d "${TMPDIR:-/tmp}/jira-dmg-test.XXXXXXXX")
 cleanup() {
     rm -rf "$test_root"
 }
@@ -109,4 +109,47 @@ assert_eq 3 "$(grep -c '^hdiutil: create failed: Resource busy$' "$test_root/bus
 assert_eq 2 "$(grep -c '^hdiutil create reported Resource busy; retrying attempt' "$test_root/busy-exhausted/stderr")" \
     'Retry exhaustion should report each retry'
 
-printf '%s\n' 'build-dmg hdiutil retry tests passed.'
+# Run the real entry point against an isolated, synthetic release tree.
+fixture="$test_root/fixture"
+tools="$test_root/tools"
+mkdir -p "$tools" "$fixture/packaging/macos" "$fixture/assets/app-icon" "$fixture/target/release"
+cp "$build_script" "$fixture/packaging/macos/"
+touch "$fixture/packaging/macos/Info.plist" "$fixture/assets/app-icon/dev.jiradesk.JiraDesk.svg"
+touch "$fixture/target/release/jira-nsh"
+chmod 755 "$fixture/target/release/jira-nsh"
+cat > "$tools/stub" <<'EOF'
+#!/bin/sh
+set -eu
+case "${0##*/}:$1" in
+    uname:-s) echo Darwin ;;
+    uname:-m) echo "$HOST_ARCH" ;;
+    cargo:build) exit 0 ;;
+    lipo:-archs)
+        [ "$2" = "$PWD/target/release/jira-nsh" ]
+        echo "$BINARY_ARCHS"
+        ;;
+    *) exit 2 ;;
+esac
+EOF
+chmod 755 "$tools/stub"
+for tool in uname cargo lipo sips iconutil codesign plutil shasum hdiutil; do
+    ln -s stub "$tools/$tool"
+done
+
+expect_arch_failure() (
+    cd "$fixture"
+    host=$1 binary=$2 diagnostic=$3
+    shift 3
+    if env -i PATH="$tools:/usr/bin:/bin" HOST_ARCH="$host" BINARY_ARCHS="$binary" \
+        sh packaging/macos/build-dmg.sh "$@" 2>stderr; then
+        echo "unexpected packaging success for $host host and $binary binary" >&2
+        exit 1
+    fi
+    grep -Fq "$diagnostic" stderr || { cat stderr >&2; exit 1; }
+)
+
+expect_arch_failure x86_64 arm64 'requires a native Apple silicon (arm64) host'
+expect_arch_failure arm64 x86_64 'release binary must be arm64 only (got x86_64)' --skip-build
+expect_arch_failure arm64 'x86_64 arm64' 'release binary must be arm64 only (got x86_64 arm64)'
+
+printf '%s\n' 'build-dmg architecture and hdiutil retry tests passed.'

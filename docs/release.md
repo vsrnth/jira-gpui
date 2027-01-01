@@ -20,10 +20,10 @@ Use a `vX.Y.Z` tag such as `v0.2.0`, with an optional suffix such as
 as `0.2.0`. Prefer the full three-part tag for stable releases because
 **Check for updates** requires all three numbers.
 
-After all three builds pass validation, the workflow attaches the AppImage,
-two DMGs and a SHA-256 checksum for each to the published release. It
-preserves the title, notes and prerelease status and never overwrites
-conflicting assets.
+After both builds pass validation, the workflow attaches the Linux x86_64
+AppImage, the macOS arm64 DMG and their two `.sha256` files to the published
+release. It preserves the title, notes and prerelease status and never
+overwrites conflicting assets.
 
 To create a release manually, open **Actions → Release → Run workflow**,
 select a branch and enter a tag such as `v0.2.0` or `v0.2.0-rc.1` in
@@ -34,9 +34,9 @@ suffixed tags as prereleases.
 
 For Native Shell (`jira-nsh`), the [Linux job](../.github/workflows/linux-appimage.yml)
 checks formatting, runs workspace tests and Clippy, and builds the x86_64
-Wayland AppImage. The [macOS jobs](../.github/workflows/macos-dmg.yml) run
-release-mode app tests and build native DMGs for arm64 (`macos-26`) and
-x86_64 (`macos-15-intel`) with a macOS 14.0 deployment target.
+Wayland AppImage. The [macOS job](../.github/workflows/macos-dmg.yml) runs
+release-mode app tests on `macos-26` and builds a native arm64 DMG with a
+macOS 14.0 deployment target.
 Both platforms retain the original executable name for compatibility.
 
 Package versions omit the tag's leading `v`. The macOS plist keeps only
@@ -77,36 +77,34 @@ ImageMagick 6.
 
 ## Supported macOS artifact
 
-Native macOS 14 or later on arm64 and x86_64 is supported and packaged as a
-DMG. Build on a native macOS host using the instructions in
+The DMG requires macOS 14 or later on Apple silicon (arm64). Build it in
+a native arm64 shell using the instructions in
 [`packaging/macos/README.md`](../packaging/macos/README.md):
 
 ```sh
 VERSION=0.1.34-local packaging/macos/build-dmg.sh
 ```
 
-The script selects the host architecture from `uname`, builds and validates a
-signed `Jira Desk.app`, and writes a compressed read-only DMG plus adjacent
-SHA-256 checksum under `dist/`. Use `--skip-build` only with an existing
-release binary built for that host. This procedure does not cross-compile;
-macOS validation is independent of Linux AppImage validation. The bundle ID,
-bundle name, local state paths, and executable basename remain compatible
-with existing installations.
+The script requires `uname -m` and `lipo -archs target/release/jira-nsh` to
+report only `arm64`, including with `--skip-build`. It builds and validates a
+signed `Jira Desk.app` and writes a compressed read-only DMG and its SHA-256
+checksum under `dist/`. The bundle ID, bundle name, local state paths and
+executable basename remain compatible with existing installations.
 
 To inspect a DMG on its native macOS build host:
 
 ```sh
 VERSION=0.1.34-local
-arch="$(uname -m)"
-dmg="dist/Jira_Desk-${VERSION}-${arch}.dmg"
+dmg="dist/Jira_Desk-${VERSION}-arm64.dmg"
 (cd dist && shasum -a 256 --check "$(basename "$dmg").sha256")
 hdiutil imageinfo "$dmg" >/dev/null
 mount_point="$(mktemp -d "${TMPDIR:-/tmp}/jira-desk-dmg-check.XXXXXXXX")"
 attached=$(hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$dmg" \
-  | awk 'END { print $NF }')
+  | awk '/^\/dev\// { device=$1 } END { print device }')
 contents="$mount_point/Jira Desk.app/Contents"
 executable=$(plutil -extract CFBundleExecutable raw -o - "$contents/Info.plist")
 test -n "$executable" && test -x "$contents/MacOS/$executable"
+test "$(lipo -archs "$contents/MacOS/$executable")" = arm64
 test -L "$mount_point/Applications"
 hdiutil detach "$attached" >/dev/null
 rmdir "$mount_point"

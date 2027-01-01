@@ -13,8 +13,7 @@ project labels, SQLite caching, local update events, incremental polling, lazy
 issue detail, exact Jira-key lookup, ticket-grouped activity, confirmed comment
 creation, confirmed assignment and status-transition actions, confirmed
 watch/unwatch controls for the authenticated account, Linux Wayland
-AppImage packaging, and native macOS DMG packaging. Linux is x86_64; macOS is
-native arm64 or x86_64.
+AppImage packaging, and native macOS DMG packaging.
 
 The application core remains independent of Native Shell, HTTP, and SQLite.
 The current milestone is an internal/local build, not a public release. See
@@ -23,10 +22,11 @@ The current milestone is an internal/local build, not a public release. See
 
 ## Deliberate product decisions
 
-- Linux x86_64 native Wayland and native macOS arm64/x86_64 are the supported
-  desktop targets. Linux ships as an AppImage and macOS as a DMG; X11 and
-  Windows remain unsupported. Each artifact is built and validated natively
-  on its own host and does not validate the other platform.
+- The supported desktop targets are Linux x86_64 on native Wayland and
+  macOS 14 or later on Apple silicon (arm64). Linux ships as an AppImage
+  and macOS as a DMG. X11 and Windows remain unsupported.
+  Each artifact is built and validated natively on its own host and does
+  not validate the other platform.
 - Linux uses Wayland controls, Freedesktop notifications, and XDG portals.
   macOS uses Native Shell's AppKit support, the native keyring feature, native
   file picker behavior, and its Application Support/Logs locations; the Freedesktop
@@ -68,7 +68,7 @@ The current milestone is an internal/local build, not a public release. See
 ## Remaining release work
 
 1. Broaden Linux Wayland runtime testing across supported compositors and
-   distributions, and add native macOS arm64/x86_64 smoke coverage.
+   distributions, and add native macOS smoke coverage on Apple silicon.
 2. Validate real Jira permission, authentication-expiry, rate-limit, and
    reconnect scenarios on both supported hosts.
 3. Complete production OAuth 2.0 3LO and platform secret-storage design before

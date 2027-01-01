@@ -6,7 +6,7 @@ shows a local update feed without turning Jira into a second system of record.
 
 | Supported desktop | Package | Alerts | Desktop integration |
 | --- | --- | --- | --- |
-| macOS 14+ (arm64, x86_64) | DMG | Notification Center | Menu bar, Dock badge, login item |
+| macOS 14+ (Apple silicon, arm64) | DMG | Notification Center | Menu bar, Dock badge, login item |
 | Linux x86_64 (native Wayland) | AppImage | Freedesktop | Desktop-dependent tray and launcher badge, XDG autostart |
 
 Wayland compositors control window placement. X11 and Windows are unsupported.
@@ -98,8 +98,8 @@ payloads, and raw errors.
 ## Prerequisites
 
 - Linux x86_64 with a Wayland compositor and the build dependencies listed in
-  [`packaging/appimage/README.md`](packaging/appimage/README.md), or native
-  macOS arm64/x86_64 with the tools listed in
+  [`packaging/appimage/README.md`](packaging/appimage/README.md), or
+  macOS 14 or later on Apple silicon with the tools listed in
   [`packaging/macos/README.md`](packaging/macos/README.md).
 - Rust 1.98.0, installed through [rustup](https://rustup.rs/) as pinned in
   `rust-toolchain.toml`.

@@ -65,11 +65,8 @@ case "$(uname -s)" in
     Darwin) ;;
     *) die "macOS DMG packaging requires a macOS host" ;;
 esac
-case "$(uname -m)" in
-    arm64) arch=arm64 ;;
-    x86_64) arch=x86_64 ;;
-    *) die "macOS DMG packaging requires an arm64 or x86_64 host" ;;
-esac
+arch=$(uname -m)
+[ "$arch" = arm64 ] || die "macOS DMG packaging requires a native Apple silicon (arm64) host"
 
 version=${VERSION:-0.1.0}
 case "$version" in
@@ -85,12 +82,12 @@ case "$bundle_version" in
         ;;
 esac
 
-for tool in cargo sips iconutil codesign plutil shasum; do
+for tool in cargo lipo sips iconutil codesign plutil shasum; do
     command -v "$tool" >/dev/null 2>&1 || die "required tool is not available: $tool"
 done
 command -v "$hdiutil_bin" >/dev/null 2>&1 || die "required tool is not available: $hdiutil_bin"
 
-project_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+project_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 binary="$project_root/target/release/jira-nsh"
 icon_source="$project_root/assets/app-icon/dev.jiradesk.JiraDesk.svg"
 plist_template="$project_root/packaging/macos/Info.plist"
@@ -116,6 +113,8 @@ if [ "$skip_build" -eq 0 ]; then
     (cd "$project_root" && JIRA_DESK_VERSION="$version" cargo build --release --locked -p jira-nsh)
 fi
 [ -f "$binary" ] && [ -x "$binary" ] || die "missing executable Native Shell release binary: $binary"
+binary_archs=$(lipo -archs "$binary") || die "could not inspect release binary: $binary"
+[ "$binary_archs" = arm64 ] || die "release binary must be arm64 only (got $binary_archs)"
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/jira-desk-dmg.XXXXXXXX")
 cleanup() {
