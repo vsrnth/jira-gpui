@@ -92,7 +92,7 @@ command -v "$hdiutil_bin" >/dev/null 2>&1 || die "required tool is not available
 
 project_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 binary="$project_root/target/release/jira-nsh"
-icon_source="$project_root/assets/app-icon/target-target-svgrepo-com.svg"
+icon_source="$project_root/assets/app-icon/dev.jiradesk.JiraDesk.svg"
 plist_template="$project_root/packaging/macos/Info.plist"
 output_dir="$project_root/dist"
 output="$output_dir/Jira_Desk-${version}-${arch}.dmg"

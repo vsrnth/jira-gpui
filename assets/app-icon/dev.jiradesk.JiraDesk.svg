@@ -1,12 +1,42 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
   <title id="title">Jira Desk</title>
-  <desc id="desc">A blue desk tile with a gold update spark</desc>
-  <rect width="256" height="256" rx="52" fill="#172554"/>
-  <path d="M57 74c0-9.389 7.611-17 17-17h108c9.389 0 17 7.611 17 17v108c0 9.389-7.611 17-17 17H74c-9.389 0-17-7.611-17-17V74Z" fill="#2563EB"/>
-  <path d="M82 91h92c6.075 0 11 4.925 11 11v53c0 6.075-4.925 11-11 11H82c-6.075 0-11-4.925-11-11v-53c0-6.075 4.925-11 11-11Z" fill="#EFF6FF"/>
-  <path d="M85 110h48M85 127h35M85 144h23" stroke="#2563EB" stroke-width="9" stroke-linecap="round"/>
-  <path d="m169 79 4.8 14.2L188 98l-14.2 4.8L169 117l-4.8-14.2L150 98l14.2-4.8L169 79Z" fill="#FBBF24"/>
-  <circle cx="181" cy="153" r="16" fill="#FBBF24"/>
-  <path d="m174 153 5 5 10-11" fill="none" stroke="#172554" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <desc id="desc">A white eye with a blue diamond iris and white pupil on an azure to cobalt tile.</desc>
+  <defs>
+    <path id="tile" d="M390 100H634C744 100 799 100 851 138C864 148 876 160 886 173
+      C924 225 924 280 924 390V634C924 744 924 799 886 851C876 864 864 876 851 886
+      C799 924 744 924 634 924H390C280 924 225 924 173 886C160 876 148 864 138 851
+      C100 799 100 744 100 634V390C100 280 100 225 138 173C148 160 160 148 173 138
+      C225 100 280 100 390 100Z"/>
+    <linearGradient id="blue" gradientUnits="userSpaceOnUse" x1="444" y1="100" x2="584" y2="924">
+      <stop stop-color="#229bff"/>
+      <stop offset=".5" stop-color="#1262fa"/>
+      <stop offset="1" stop-color="#1439ce"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#97e6ff"/>
+      <stop offset=".24" stop-color="#3999ff"/>
+      <stop offset=".68" stop-color="#1350e5"/>
+      <stop offset="1" stop-color="#061f85"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".56" stop-color="#f5fbff"/>
+      <stop offset="1" stop-color="#cee8ff"/>
+    </linearGradient>
+    <path id="eye" fill-rule="evenodd" d="M512 316C634 316 729 388 809 493
+      Q823 512 809 531C729 636 634 708 512 708C390 708 295 636 215 531
+      Q201 512 215 493C295 388 390 316 512 316Z
+      M496 370Q512 354 528 370L654 496Q670 512 654 528L528 654Q512 670 496 654
+      L370 528Q354 512 370 496Z"/>
+    <circle id="pupil" cx="512" cy="512" r="61"/>
+  </defs>
+  <use xlink:href="#tile" fill="url(#rim)"/>
+  <use xlink:href="#tile" transform="translate(4 4) scale(.9921875)" fill="url(#blue)"/>
+  <g transform="translate(0 5)" fill="#002186" opacity=".72">
+    <use xlink:href="#eye"/>
+    <use xlink:href="#pupil"/>
+  </g>
+  <use xlink:href="#eye" fill="url(#paper)"/>
+  <use xlink:href="#pupil" fill="#fff"/>
 </svg>
