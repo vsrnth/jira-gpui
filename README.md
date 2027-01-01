@@ -103,10 +103,39 @@ payloads, and raw errors.
   [`packaging/macos/README.md`](packaging/macos/README.md).
 - Rust 1.98.0, installed through [rustup](https://rustup.rs/) as pinned in
   `rust-toolchain.toml`.
-- A Jira Cloud site and a scoped Atlassian API token for local development. Tokens
-  are secrets: do not commit, log, or paste them into issue reports.
 
-## Quick start
+## Preview the desktop without signing in
+
+From the repository root, open a native window with synthetic data. The preview
+uses no Jira credentials, makes no Jira requests and sends no changes.
+
+```bash
+cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace --fixture-data demo
+```
+
+Use the footer to switch datasets or replace `demo` with `worst` (long names
+and text), `empty`, `one`, `large` (1,284 rows) or `wide` (long descriptions).
+For an extra-wide window, use `--fixture workspace-wide` with `--fixture-data wide`.
+
+### Desktop smoke check
+
+Optimize the resizable desktop split first. Treat the narrow single-pane
+layout as a fallback.
+
+1. Open **DESK-184** in **Demo** at the default 1360×800. Check that the
+   sidebar, issue list and reader are visible together. Compare 1440×900 and
+   1920×1080 in light and dark mode.
+2. Widen the list and resize the window. Check that Details moves below the
+   description when space runs short and returns alongside it when space
+   allows. The selected issue should stay open throughout.
+3. Open commands with **⌘K** on macOS or **Ctrl+K** on Linux. Use the mouse
+   to visit Activity, Team tracker and Settings. Check keyboard focus, text
+   wrapping and scrolling with **Worst case** and **1,284 rows**.
+
+## Connect to a live Jira site
+
+Only live use requires a Jira Cloud site and a scoped Atlassian API token.
+Never commit, log or paste tokens into issue reports.
 
 ```bash
 cargo run -p jira-nsh
@@ -132,15 +161,15 @@ security](docs/operations.md) for credential handling and local data.
 
 ```bash
 cargo fmt --all -- --check
-cargo test-ui
-cargo test-e2e
-cargo test-all
+cargo test-ui    # Native Shell package tests, including e2e
+cargo test-e2e   # Cross-screen journeys with macOS and Linux profiles
+cargo test-all   # All workspace targets, including UI tests
 cargo clippy --workspace --lib --bins --locked -- -D warnings
-cargo run -p jira-nsh
 ```
 
-For local, fixture-based Native Shell headless UI tests and manual fixture previews, see
-[UI testing guide](docs/ui-automation.md).
+The headless UI tests run locally with isolated fixtures. Check native rendering
+separately in the preview. See the [UI testing guide](docs/ui-automation.md)
+for focused tests, traces and performance measurements.
 
 For the Linux AppImage and macOS DMG workflows and current validation
 boundaries, see [release and validation](docs/release.md),

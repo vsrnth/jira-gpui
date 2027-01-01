@@ -35,6 +35,22 @@
 - Verify native UI changes with scoped, deterministic local fixture coverage and visual review where feasible. Keep fixture verification local-only and isolated from Jira credentials, network access, and Jira writes.
 - The skill workflow and verification must not require an external design service or account; optional reference services are never prerequisites.
 
+#### Desktop tuning loop for UI changes
+
+1. When a desktop is available, open the native demo from the repository root and capture the affected view before editing. See the [README preview](README.md#preview-the-desktop-without-signing-in) for dataset options.
+
+   ```bash
+   cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace --fixture-data demo
+   ```
+
+2. Tune at the default 1360×800, a 1440×900 laptop and a 1920×1080 monitor. Add 1366×768 for limited vertical space. For native captures, compare before and after in light and dark mode with the same fixture, selection, window size and pane widths.
+3. Open **DESK-184**. Keep the sidebar, list and reader visible together. Check how many rows fit while keys, summaries and controls stay legible. Try keyboard and mouse navigation, then resize the list and window. Verify that Details reflows without clipping or losing the selection or draft. Treat narrow single-pane layouts, including 320px, as fallback regression checks only.
+4. Run the focused headless journey below alongside tests for the changed view, even without a desktop. If a desktop is unavailable, report native rendering as unverified and continue. See the [UI testing guide](docs/ui-automation.md) for traces and benchmarks.
+
+   ```bash
+   cargo test-e2e desktop_reader_reflows_without_losing_the_selected_issue
+   ```
+
 ### Issue tracker
 
 Issues and PRDs are tracked in GitHub Issues. See `docs/agents/issue-tracker.md`.
