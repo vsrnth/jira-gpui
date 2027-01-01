@@ -1,6 +1,7 @@
 //! Jira issue list, exact-key lookup, detail, comment and attachment UI.
 
 mod assignee;
+mod children;
 mod comments;
 mod confirmation;
 mod filter;
@@ -261,6 +262,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
     let compact_mode = computed(move || crate::layout::compact(context.window_width.get()));
     let compact_detail_visible = state.compact_detail;
     let attachments_open = signal(true);
+    let children = children::ChildIssues::new(context);
     effect(move || {
         if let Some(id) = context.selected_issue.get() {
             context.selected_issue.set(None);
@@ -498,6 +500,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
             let detail_pane = move || {
                 detail_panel(
                     context,
+                    children,
                     compact_mode,
                     attachments_open,
                     download_busy,
@@ -1679,6 +1682,7 @@ fn comment_options_menu(
 
 fn detail_panel(
     context: WorkspaceContext,
+    children: children::ChildIssues,
     compact_mode: Memo<bool>,
     attachments_open: Signal<bool>,
     download_busy: Signal<bool>,
@@ -2010,7 +2014,8 @@ fn detail_panel(
                             .flex_col()
                             .min_w(px(0.0))
                             .gap_4()
-                            .child(description_section());
+                            .child(description_section())
+                            .child(section_issue.is_epic().then(|| children.section(context)));
                         let properties = view()
                             .test_id("issue-detail-metadata-column")
                             .flex_col()
@@ -2604,6 +2609,7 @@ mod accessibility_fixture_tests {
             .flex_col()
             .child(detail_panel(
                 context,
+                children::ChildIssues::new(context),
                 computed(|| false),
                 signal(false),
                 signal(false),
@@ -3395,6 +3401,7 @@ mod accessibility_fixture_tests {
             )
             .child(detail_panel(
                 context,
+                children::ChildIssues::new(context),
                 computed(|| false),
                 signal(true),
                 signal(false),

@@ -73,6 +73,37 @@ fn resize_filtered_issue(app: &mut Headless) -> Result<(), String> {
 }
 
 #[test]
+fn epic_opens_a_child_outside_the_filtered_list() -> Result<(), String> {
+    both_desktop_profiles(|os| workspace(os, open_epic_child))
+}
+
+fn open_epic_child(app: &mut Headless) -> Result<(), String> {
+    const ROW: &str = "issue-child-DESK-184";
+    const CHILD: &str = "id:issue-detail-children >> label:Open child issue DESK-184";
+    app.type_text("id:issues-search", "DESK-171")?;
+    app.press("id:issue-row-DESK-171")?;
+    assert!(!app.screen().matches(FEED)?);
+    for width in [WIDTH, 1020.0, 720.0, 320.0, WIDTH] {
+        app.set_viewport(Size::new(px(width), px(HEIGHT)))?;
+        app.wait_for(CHILD)?;
+        assert!(bounds(app, ROW).is_contained_within(&bounds(app, "issue-detail-children")));
+        inside_width(app, ROW, width);
+        for value in [
+            "DESK-184",
+            "Surface Jira update notifications in the desktop feed",
+            "In Progress",
+            "Amina Yusuf",
+        ] {
+            text_fits_pane(app, ROW, value)?;
+        }
+    }
+    app.press(CHILD)?;
+    app.wait_for("text:Developer Experience  /  DESK-184")?;
+    assert!(!app.screen().matches("id:issue-detail-children")?);
+    Ok(())
+}
+
+#[test]
 fn comment_draft_survives_issue_and_section_changes_and_review_cancel() -> Result<(), String> {
     both_desktop_profiles(|os| workspace(os, review_draft))
 }
