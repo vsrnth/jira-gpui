@@ -2,6 +2,39 @@
 
 use super::*;
 
+fn description_height(app: &Headless, pane: &str) -> Points {
+    let reader = bounds(app, pane);
+    let body = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .filter_map(|node| node.text)
+        .find(|body| body.text.text.contains("canonical Jira description"))
+        .expect("DESK-184 description")
+        .content;
+    // Both readers inset their content by 20 points on each side.
+    assert!((body.left().0 - reader.left().0 - 20.0).abs() <= 1.0);
+    assert!((reader.right().0 - body.right().0 - 20.0).abs() <= 1.0);
+    body.size.height
+}
+
+fn check_description_reflow(app: &mut Headless, list: &str, pane: &str) -> Result<(), String> {
+    let list_width = bounds(app, list).size.width;
+    let initial = description_height(app, pane);
+    app.set_viewport(Size::new(px(2400.0), px(1080.0)))?;
+    let reader = bounds(app, pane);
+    assert!(
+        reader.size.width > px(1200.0),
+        "{pane} grows with the window"
+    );
+    assert!((reader.right().0 - 2400.0).abs() <= 1.0);
+    assert!((bounds(app, list).size.width.0 - list_width.0).abs() <= 1.0);
+    assert!(description_height(app, pane) < initial);
+    app.set_viewport(Size::new(px(320.0), px(780.0)))?;
+    assert!(description_height(app, pane) > initial);
+    Ok(())
+}
+
 #[test]
 fn team_long_ticket_metadata_and_linked_fields_fit_the_reader() -> Result<(), String> {
     both_desktop_profiles(|os| {
@@ -66,6 +99,8 @@ fn long_activity_preview_discloses_the_full_issue() -> Result<(), String> {
         app.press("id:update-select-issue >> nth=0")?;
         assert!(text(&app, "while preserving its…"));
         inside(&app, "update-read-description", 1360.0, 800.0);
+        check_description_reflow(&mut app, "update-list", "update-reading-pane")?;
+        app.set_viewport(Size::new(px(1360.0), px(800.0)))?;
         app.press("label:Read full description")?;
         assert!(app.screen().selected("id:nav-issues")?);
         assert!(app.screen().selected("id:issue-row-DESK-184")?);
@@ -298,9 +333,13 @@ fn team_uses_tabular_counts_and_a_bounded_description() -> Result<(), String> {
             );
         }
         let description = find("This canonical Jira description");
-        assert!((465.0..=475.0).contains(&description.content.size.width.0));
         let style = &description.text.spans[0].style;
         assert_eq!(style.line_height.0, 1.5 * style.font_size.0);
+        check_description_reflow(&mut app, "team-list-pane", "team-issue-detail")?;
+        assert!(
+            app.screen()
+                .matches("id:team-issue-detail >> text:DESK-184")?
+        );
         Ok(())
     })
 }

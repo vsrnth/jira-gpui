@@ -156,7 +156,8 @@ fn window_body(reader: Rc<Reader>, images: Signal<Vec<(String, ImageSrc)>>) -> A
         },
         None => text(data.description.clone())
             .select_text()
-            .max_w(description_width)
+            .w_full()
+            .min_w(px(0.0))
             .into_element(),
     };
     let docs = data

@@ -104,6 +104,7 @@ impl Thread {
         let mut context = view()
             .flex_col()
             .w_full()
+            .min_w(px(0.0))
             .gap_1()
             .p_2()
             .border_b_1()
@@ -123,7 +124,7 @@ impl Thread {
                 text("")
                     .select_text()
                     .w_full()
-                    .max_w(prose_width)
+                    .min_w(px(0.0))
                     .line_height(nsh_core::LineHeight::Multiple(1.5))
                     .child(text(before[left..].replace('\n', " ")))
                     .child(
@@ -168,7 +169,7 @@ pub(super) fn dialog(reader: &reader::Reader, open: Signal<bool>) -> impl IntoEl
                 .child(
                     view()
                         .w_full()
-                        .max_w(px(840.0))
+                        .min_w(px(0.0))
                         .flex_1()
                         .flex_col()
                         .gap_2()
@@ -241,7 +242,7 @@ pub(super) fn dialog(reader: &reader::Reader, open: Signal<bool>) -> impl IntoEl
                                             text(thread.text.clone())
                                                 .test_id("issue-select-thread")
                                                 .w_full()
-                                                .max_w(prose_width)
+                                                .min_w(px(0.0))
                                                 .line_height(nsh_core::LineHeight::Multiple(1.5))
                                                 .select_text(),
                                         ),

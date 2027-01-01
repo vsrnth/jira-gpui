@@ -140,14 +140,25 @@ fn headings_descend_and_comment_metadata_stays_legible() -> Result<(), String> {
             px(12.0)
         );
     }
-    let comment = screen
-        .layout_nodes()
-        .into_iter()
-        .filter_map(|node| node.text)
-        .find(|t| t.text.text.starts_with("Confirm the deployment"))
-        .expect("plain comment");
-    assert!((469.0..=471.0).contains(&comment.content.size.width.0));
-    assert!(comment.content.size.height.0 >= 3.0 * 21.0);
+    let mut previous_height = px(21.0);
+    for width in [900.0, 320.0] {
+        app.set_viewport(Size::new(px(width), px(800.0)))?;
+        let comment = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .filter_map(|node| node.text)
+            .find(|t| t.text.text.starts_with("Confirm the deployment"))
+            .expect("plain comment");
+        assert!((comment.content.size.width.0 - (width - 16.0)).abs() <= 1.0);
+        assert_eq!(comment.text.spans[0].style.line_height, px(21.0));
+        assert!(
+            comment.content.size.height > previous_height,
+            "{:?}",
+            comment.content
+        );
+        previous_height = comment.content.size.height;
+    }
     Ok(())
 }
 
@@ -330,7 +341,7 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
     assert_eq!(full.text.selectable, Some(true));
     assert!(full.text.text.contains("Fix the café menu"));
     assert!(full.text.text.contains("build-31"));
-    assert!(full.content.size.width.0 <= 390.0);
+    assert!((full.content.size.width.0 - (390.0 - 24.0)).abs() <= 1.0);
     app.set_viewport(Size::new(px(980.0), px(800.0)))
         .expect("wide dialog");
     let wide = app
@@ -340,10 +351,9 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
         .find(|node| node.test_id.as_deref() == Some("issue-select-thread"))
         .and_then(|node| node.text)
         .expect("wide searchable text");
-    assert!((469.0..=471.0).contains(&wide.content.size.width.0));
+    assert!((wide.content.size.width.0 - (980.0 - 24.0)).abs() <= 1.0);
+    assert!(wide.content.size.height.0 < full.content.size.height.0);
     assert_eq!(wide.text.spans[0].style.line_height, px(21.0));
-    app.set_viewport(Size::new(px(390.0), px(800.0)))
-        .expect("restore dialog");
     app.type_text("id:issue-find-input", "CAFÉ").expect("type");
     app.wait_for("text:1 of 97")
         .expect("description plus all comments");
@@ -354,6 +364,23 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
             .font_variant
             .has(nsh_core::FontVariant::TABULAR_NUMS)
     );
+    for width in [980.0, 390.0] {
+        app.set_viewport(Size::new(px(width), px(800.0)))
+            .expect("resize search results");
+        let nodes = app.screen().layout_nodes();
+        let current = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("issue-current-match"))
+            .expect("first match mounted");
+        let snippet = nodes
+            .iter()
+            .filter(|node| node.parent == current.id)
+            .filter_map(|node| node.text.as_ref())
+            .find(|text| text.text.text.contains("Fix the café menu"))
+            .expect("matching description");
+        assert!((current.bounds.size.width.0 - (width - 24.0)).abs() <= 1.0);
+        assert!((snippet.content.size.width.0 - (current.bounds.size.width.0 - 16.0)).abs() <= 1.0);
+    }
     app.press("id:issue-find-previous").expect("previous wraps");
     app.wait_for("text:97 of 97").expect("last match");
     let nodes = app.screen().layout_nodes();
@@ -413,7 +440,16 @@ fn separate_window_keeps_snapshot_until_session_changes() {
             "monospace"
         );
         let nodes = app.screen().layout_nodes();
-        for (prefix, width) in [("Fix the café menu", 500.0), ("Comment 0.", 470.0)] {
+        let reader = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("issue-reader-window"))
+            .expect("reader window");
+        let content_width = reader.bounds.size.width.0 - 32.0; // p_4 on each side
+        assert!(content_width > 500.0);
+        for (prefix, width) in [
+            ("Fix the café menu", content_width),
+            ("Comment 0.", content_width - 16.0),
+        ] {
             let paragraph = nodes
                 .iter()
                 .filter_map(|node| node.text.as_ref())

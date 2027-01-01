@@ -475,7 +475,6 @@ pub(crate) fn render_settings(context: WorkspaceContext, desktop_rail: Signal<bo
                 .flex_col()
                 .flex_1()
                 .min_h(px(0.0))
-                .max_w(px(940.0))
                 .w_full()
                 .gap_4()
                 .px_5()
@@ -1205,9 +1204,24 @@ mod tests {
                 );
                 app.clear(scope).expect("clear the fixture scope");
             }
-            app.type_text(scope, "project = DESK")
-                .expect("enter a custom scope");
-            assert_eq!(app.screen().input_text(scope), Ok(Some("project = DESK")));
+            let draft = "project = DESK AND status != Done AND assignee = currentUser()";
+            app.type_text(scope, draft).expect("enter a custom scope");
+            for width in [1440.0, 320.0, 720.0] {
+                app.set_viewport(Size::new(px(width), px(900.0)))
+                    .expect("resize settings");
+                assert_eq!(app.screen().input_text(scope), Ok(Some(draft)));
+                let editor = app
+                    .screen()
+                    .layout_nodes()
+                    .into_iter()
+                    .find(|node| node.test_id.as_deref() == Some("settings-scope") && !node.hidden)
+                    .expect("visible JQL editor")
+                    .bounds;
+                // The page and group each have 20pt padding, plus the group's border.
+                for inset in [editor.left().0, width - editor.right().0] {
+                    assert!((40.0..=42.0).contains(&inset), "{width}pt: {editor:?}");
+                }
+            }
             assert!(!app.screen().matches(recovery).expect("corrected scope"));
             app.press("id:settings-scope-reset")
                 .expect("restore the default scope locally");

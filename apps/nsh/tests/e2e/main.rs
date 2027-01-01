@@ -456,9 +456,13 @@ fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
     app.wait_for("id:issue-detail-description")?;
     let description = bounds(&app, "issue-detail-description");
     let metadata = bounds(&app, "issue-detail-properties");
-    assert!(metadata.origin.x.0 > description.origin.x.0 + description.size.width.0 * 0.55);
-    assert!((500.0..=681.0).contains(&description.size.width.0));
-    assert!(text(&app, "DESK-184"));
+    let gutter = metadata.left().0 - description.right().0;
+    assert!(
+        (23.0..=25.0).contains(&gutter),
+        "Description leaves {gutter}pt before Details"
+    );
+    assert!(app.screen().selected("id:issue-row-DESK-184")?);
+    assert!(app.screen().matches("label:Description")?);
     assert!(text(&app, "canonical Jira description"));
     let paragraphs = app
         .screen()
@@ -470,12 +474,20 @@ fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
         paragraphs.len() >= 4,
         "paragraph and list content remain accessible"
     );
-    assert!(paragraphs.iter().all(|node| {
-        !node.hidden
-            && (499.0..=501.0).contains(&node.bounds.size.width.0)
-            && node.bounds.origin.x.0 + node.bounds.size.width.0
-                <= description.origin.x.0 + description.size.width.0 + 1.0
-    }));
+    for (index, node) in paragraphs.iter().enumerate() {
+        let rect = node
+            .text
+            .as_ref()
+            .expect("rendered description text")
+            .content;
+        assert!(!node.hidden && rect.is_contained_within(&description));
+        assert!((rect.right().0 - description.right().0).abs() <= 1.0);
+        if index == 0 {
+            assert!((rect.left().0 - description.left().0).abs() <= 1.0);
+        } else {
+            assert!(rect.left() > description.left(), "list text stays indented");
+        }
+    }
     app.set_viewport(Size::new(px(720.0), px(900.0)))?;
     assert!(app.screen().matches("label:Back to issue list")?);
     assert!(
@@ -486,10 +498,15 @@ fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
     let compact_description = bounds(&app, "issue-detail-description");
     let compact_metadata = bounds(&app, "issue-detail-properties");
     assert!(
-        compact_metadata.origin.y.0 > compact_description.origin.y.0,
+        compact_metadata.top() >= compact_description.bottom(),
         "compact detail stacks metadata below description"
     );
     inside_width(&app, "issue-detail-description", 720.0);
+    assert!(compact_description.size.height > description.size.height);
+    app.set_viewport(Size::new(px(2000.0), px(1000.0)))?;
+    assert!(app.screen().selected("id:issue-row-DESK-184")?);
+    let restored = bounds(&app, "issue-detail-description");
+    assert!((restored.size.height.0 - description.size.height.0).abs() <= 1.0);
     Ok(())
 }
 

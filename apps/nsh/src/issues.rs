@@ -539,13 +539,12 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
                     move || visuals::empty_reader(context.cached),
                 )
                 .otherwise(detail_pane);
-                crate::layout::split_panes_body_with_second_max(
+                crate::layout::split_panes_body(
                     list_pane,
                     reader,
                     list_pane_width,
                     context.window_width,
                     "issues-list-detail-divider",
-                    None,
                 )
             }
         }))
@@ -1986,14 +1985,14 @@ fn detail_panel(
                                 fallback_description.as_deref(),
                             ))
                             .select_text()
-                            .max_w(crate::layout::description_width)
+                            .w_full()
+                            .min_w(px(0.0))
                             .into_element()
                         };
                         view()
                             .test_id("issue-detail-description")
                             .role(AccessibilityRole::Group)
                             .label("Description")
-                            .max_w(px(680.0))
                             .flex_col()
                             .min_w(px(0.0))
                             .gap_2()
@@ -2564,9 +2563,10 @@ mod accessibility_fixture_tests {
             "{} {} {}",
             "Long issue text should wrap cleanly beside the fixed details column while remaining readable across the full available pane.".repeat(4),
             "Marked runs retain their inline position and wrap together with surrounding ADF paragraph content.".repeat(3),
-            "Additional description copy keeps the paragraph long enough to exercise native line wrapping.".repeat(3),
+            "Die Benachrichtigungseinstellungen müssen nach einem Arbeitsplatzwechsel erhalten bleiben. ".repeat(3),
         );
-        let list_text = "A long checklist item should wrap beneath its text rather than beneath the list marker. ".repeat(8);
+        let list_text =
+            "[!! Çħéçķ ţħé ñöţîƒîçåţîöñ šéţţîñĝš åƒţéŕ šŵîţçħîñĝ ŵöŕķšþåçéš. !!] ".repeat(8);
         issue.rich_description = Some(jira_domain::RichTextDocument::new(
             vec![
                 RichBlock::Paragraph(vec![
@@ -2688,8 +2688,9 @@ mod accessibility_fixture_tests {
             let metadata = bounds("issue-detail-metadata-column");
             let description_body = bounds("issue-detail-description");
             assert!(
-                description_body.size.width.0 <= width - 48.0 + 1.0,
-                "description remains inside the content pane at {width}pt"
+                (description_body.size.width.0 - description.size.width.0).abs() <= 1.0
+                    && description_body.size.width.0 <= width - 48.0 + 1.0,
+                "description fills its column inside the content pane at {width}pt"
             );
             if side_by_side {
                 let actions = bounds("issue-detail-actions");
@@ -2702,7 +2703,6 @@ mod accessibility_fixture_tests {
                     "the status and Jira actions share a row on desktop"
                 );
                 let links = bounds("issue-detail-linked-issues");
-                assert!((400.0..=681.0).contains(&description_body.size.width.0));
                 assert!((288.0..=361.0).contains(&metadata.size.width.0));
                 assert!(
                     (links.origin.x.0 - description_body.origin.x.0).abs() <= 1.0
@@ -2733,13 +2733,19 @@ mod accessibility_fixture_tests {
                 paragraph_nodes.len() >= 3,
                 "fixture renders the paragraph and two list rows"
             );
-            assert!(
-                paragraph_nodes.iter().all(|node| {
-                    node.bounds.size.width.0 <= description.size.width.0 + 1.0
-                        && node.bounds.size.height.0 > 20.0
-                }),
-                "long marked paragraph and list rows wrap within the Description column"
-            );
+            for (index, node) in paragraph_nodes.iter().enumerate() {
+                let indent = node.bounds.left().0 - description.left().0;
+                if index == 0 {
+                    assert!(indent.abs() <= 1.0, "paragraph starts at the column edge");
+                } else {
+                    assert!(indent > 1.0, "list text leaves space for its marker");
+                }
+                assert!(
+                    (node.bounds.right().0 - description.right().0).abs() <= 1.0
+                        && node.bounds.size.height.0 > 23.0,
+                    "paragraph {index} wraps at the column edge at {width}pt"
+                );
+            }
         }
     }
 

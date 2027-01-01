@@ -764,7 +764,8 @@ fn team_issue_detail(
                         .child(
                             text(description)
                                 .text_size(px(14.0))
-                                .max_w(crate::layout::prose_width)
+                                .w_full()
+                                .min_w(px(0.0))
                                 .line_height(nsh_core::LineHeight::Multiple(1.5)),
                         ),
                 )
