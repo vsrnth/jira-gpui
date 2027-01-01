@@ -1,24 +1,31 @@
 # Release and validation
 
-Both workflows build Native Shell (`jira-nsh`) and keep the packaged executable
-name `jira-gpui` for compatibility. Historical tags that predate `apps/nsh`
-use the original GPUI package. Headless UI tests remain local-only on both
-platforms.
+## Publish a GitHub release
 
-- [Linux AppImage](../.github/workflows/linux-appimage.yml) checks formatting,
-  runs workspace tests and Clippy on pull requests, and adds AppImage packaging
-  on pushes to `main`. Pushes of `v*.*.*` tags and manual runs build the
-  AppImage without repeating those checks. For a historical rebuild, enter
-  the full tag (for example, `v0.1.48-local`) in `release_tag`.
-- [macOS DMG](../.github/workflows/macos-dmg.yml) tests and packages the app
-  on pushes to `main` and `v*.*.*` tags. It builds separate native DMGs for
-  arm64 (`macos-26`) and x86_64 (`macos-15-intel`) with a macOS 14.0
-  deployment target.
+The [Release workflow](../.github/workflows/release.yml) runs manually.
+Branch pushes, tag pushes and pull requests trigger no builds or releases.
 
-Tag pushes and historical rebuilds use the tag version without the leading
-`v`. On `main`, Linux uses the Cargo package version and macOS appends the
-first seven characters of the commit SHA. The macOS plist keeps only the
-numeric version.
+1. Once the workflow is merged into the default branch, open **Actions →
+   Release → Run workflow** on GitHub.
+2. Select the branch to build. Enter the required `release_tag`, such as
+   `v0.1.49` for a stable release or `v0.1.49-local` for a prerelease.
+3. Choose **Run workflow**. For a new tag, the workflow uses the selected
+   branch's commit at dispatch. If the tag already exists without a release,
+   the workflow uses the exact commit it points to. It never overwrites an
+   existing release.
+
+For Native Shell (`jira-nsh`), the [Linux job](../.github/workflows/linux-appimage.yml)
+checks formatting, runs workspace tests and Clippy, and builds the x86_64
+Wayland AppImage. The [macOS jobs](../.github/workflows/macos-dmg.yml) run
+release-mode app tests and build native DMGs for arm64 (`macos-26`) and
+x86_64 (`macos-15-intel`) with a macOS 14.0 deployment target. Headless UI
+tests stay local. Historical tags that predate `apps/nsh` build the original
+GPUI package. Both platforms retain the executable name `jira-gpui`.
+
+After all three packages pass validation, the workflow publishes them
+together with their SHA-256 checksum files and generated release notes on
+GitHub. Package versions omit the tag's leading `v`. The macOS plist keeps
+only the numeric version.
 
 Both packaging workflows and build scripts set `JIRA_DESK_VERSION` at compile
 time for the manual release check. For `--skip-build`, compile with the same
