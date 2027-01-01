@@ -1,13 +1,9 @@
-# UI component audit (historical GPUI shell)
+# UI component audit (historical)
 
-This is a historical inventory for the retired GPUI shell, retained as a
-reference for past component decisions. It does not describe the current
-Native Shell implementation or prescribe its controls.
-
-This is the concise inventory for `gpui-component` adoption in the supported
-native GPUI shells: Linux x86_64 on Wayland and native macOS arm64/x86_64. The
-goal is semantic behavior and keyboard/accessibility correctness, not replacing
-working custom controls merely to increase library usage.
+This audit records component decisions for the retired desktop shell on Linux
+x86_64 Wayland and native macOS arm64/x86_64. It does not prescribe controls
+for Native Shell. The audit prioritized semantics, keyboard navigation, and
+accessibility when deciding whether to replace custom controls.
 
 ## Current baseline
 
@@ -18,9 +14,9 @@ The shell already uses or intentionally composes on both supported platforms:
 - `Input` and `Combobox` for onboarding, local search, and status filters;
 - `Notification` for in-app refresh/comment outcomes; on Linux, Freedesktop
   alerts remain independent, while the adapter/test is unavailable on macOS;
-- the registered `gpui-kit-assets` bundle for TitleBar and semantic icon
-  assets, keeping idle minimize/maximize/close controls discoverable while
-  retaining hover emphasis;
+- the registered asset bundle for TitleBar controls and semantic icons,
+  keeping minimize/maximize/close controls visible at rest and emphasizing
+  them on hover;
 - custom ADF rendering, responsive mobile navigation, and the existing detail
   presentation where domain-specific semantics matter.
 
@@ -65,13 +61,13 @@ bounded list/detail ownership model.
 
 ## Version and toolchain constraints
 
-The repository uses the published `gpui-kit` facade (`0.7.0` dependency
-constraint), which keeps GPUI, the base layer, components, and assets on one
-compatible release line. Keep that family aligned through the lockfile rather
-than adding a second GPUI source identity. Rust 1.95 remains sufficient for the
-current component set; Rust 1.97.1 is not required. Any upgrade must preserve
-native GPUI support on Linux Wayland and macOS, and rerun the platform-specific
-release smoke. Linux smoke includes media cancellation, XDG portal download,
+The retired shell used a single UI toolkit (`0.7.0` dependency constraint).
+The lockfile kept the base layer, components, and assets on one compatible
+release line from the same source. The components worked with Rust 1.95
+without an upgrade to Rust 1.97.1. Upgrades required native support on
+Linux Wayland and macOS and a fresh release smoke test on each platform.
+
+Linux smoke includes media cancellation, XDG portal download,
 and independent Freedesktop alert checks; macOS smoke uses its native file
 picker and does not require the unavailable Freedesktop adapter/test. The media
 smoke should include an unresolved ADF Media Services UUID,

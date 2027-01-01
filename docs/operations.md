@@ -147,10 +147,8 @@ Each record contains only structured safe enums and integers describing the
 diagnostic stage, outcome, bounded image limits, and decode/fallback category.
 Diagnostics never include tokens or `Authorization`, URLs or hosts, issue or
 attachment IDs, filenames or alt text, descriptions or comments, response
-bodies or raw bytes, or raw error text. In particular, a decode fallback
-diagnostic identifies the safe `gpui_decode_fallback` compatibility category
-without copying the remote payload or error into the log. The category name is
-retained for compatibility with existing diagnostic records.
+bodies or raw bytes, or raw error text. Image decode fallbacks retain their
+original category name for compatibility with existing diagnostic records.
 
 ## Identity and rich content
 
@@ -237,9 +235,8 @@ Use **Settings → Desktop** to manage startup, background operation and updates
   prompted. If you move an AppImage, re-enable startup from its new location.
   Autostart uses the AppImage path, never its temporary mount.
 - **Check for updates** contacts GitHub for the latest public release without
-  sending Jira credentials. **View releases on GitHub** opens the
-  [releases page](https://github.com/vsrnth/jira-gpui/releases) in your browser.
-  Downloads and installation are manual.
+  sending Jira credentials. **View releases on GitHub** opens the project's
+  releases page in your browser. Downloads and installation are manual.
 
 ### AppImage registration
 

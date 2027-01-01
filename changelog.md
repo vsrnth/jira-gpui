@@ -12,13 +12,13 @@ branch; it is not a published release.
   descriptions paint immediately while the guarded background refresh runs, and
   refreshed snapshots stay consistent with the Issues tab.
 - Jira ADF tables now have a bounded, transport-neutral representation with
-  rows, cells, and header-cell semantics. The GPUI rich-text view renders them
+  rows, cells, and header-cell semantics. The rich-text view renders them
   as readable bordered tables and projects their contents to plain text
   (`a8a051b`).
 - Standalone ADF rules are represented as semantic horizontal-rule blocks and
   render as bounded dividers.
 - Rich-content rendering now keeps horizontal rules and tables semantic through
-  GPUI layout, including uneven-height stretched rows and native table, row,
+  layout, including uneven-height stretched rows and native table, row,
   and cell geometry (`cf0884b`).
 - Jira ADF status nodes now accept bounded visible text and six canonical colors
   (neutral, purple, blue, red, yellow, and green), rendering as semantic
@@ -34,7 +34,7 @@ branch; it is not a published release.
   expandable sections (`expand` and `nestedExpand`), emoji, and dates. Canonical
   Jira Cloud Confluence cards render as a safe visible label without exposing
   their URL path or query (`f30d407`).
-- Issue metadata is now grouped in a native gpui-component Accordion around the
+- Issue metadata is now grouped in a native Accordion around the
   existing DescriptionList. It is expanded by default and can be collapsed and
   reopened while preserving the selected issue (`48a62a5`).
 - Valid empty ADF paragraphs with omitted `content` are preserved as blank
@@ -51,14 +51,14 @@ branch; it is not a published release.
 - Common issue types now use app-owned Lucide assets: Story → `book-open-text`,
   Task/standard task → `list-checks`, and Bug/defect → `bug`. The composite
   app `AssetSource` serves these paths while delegating the rest of the icon
-  catalog to gpui-component (`ff8c2cf`).
+  catalog to the component library (`ff8c2cf`).
 - Jira priorities now use a complete five-level icon vocabulary: double-up for
   Highest, up for High, equal bars for Medium, down for Low, and double-down
   for Lowest. The mapping is exposed in issue rows and detail surfaces with
   stable semantic priority identifiers (`1df6588`).
 - Text-only Jira ADF descriptions that contain an unambiguous Markdown block
   construct (such as headings, lists, quotes, rules, or fenced code) now use
-  gpui-component's Markdown TextView so headings and inline code render without
+  the Markdown TextView so headings and inline code render without
   literal delimiters. Canonical structured ADF remains on the native renderer,
   preserving tables, media, mentions, statuses, and attachments (`b6e8812`).
 
@@ -168,7 +168,7 @@ branch; it is not a published release.
   `target/ui-automation/adf-status-final-20260830`, with the exported
   candidate at
   `target/ui-automation/adf-status-final-20260830/candidate-export/B8721B09-B686-4AA6-81A9-5B2E48F0B291.png`.
-- Added local GPUI geometry coverage for update-card unread-dot alignment.
+- Added local geometry coverage for update-card unread-dot alignment.
 - Added targeted local-only macOS coverage for concise refresh status,
   expanded/collapsed Sidebar refresh geometry, issue-detail type/priority AX
   groups and assignee placement, and safe rich-content links. The Issues and
@@ -179,7 +179,7 @@ branch; it is not a published release.
   This was a targeted Issues+Rich Content run, not a full-suite rerun; it used
   no network, Jira credentials, or Jira writes, and did not click links,
   refresh, or assignee controls (`ae330af`, `d1edeca`, `0073ea7`, `c6176d3`).
-- Added local GPUI and macOS semantic coverage for all five priority labels,
+- Added local UI and macOS semantic coverage for all five priority labels,
   collapsed-sidebar centering, cached empty descriptions, comment image
   readiness, and the absence of a detail spinner on repeated issue selection
   (`6379508`).
@@ -219,7 +219,7 @@ branch; it is not a published release.
   `target/ui-automation/settings-after-testmanager-reset-20260831/settings/TestResults.xcresult`,
   whose saved summary reported `1 passed, 0 failed`. The initial all-in-one
   run was not wholly green because of that Settings stall.
-- Captured the deterministic offscreen five-case GPUI matrix successfully on
+- Captured the deterministic offscreen five-case UI matrix successfully on
   2026-08-31 at `target/ui-lab/cache-priority-20260831`, including the Issues
   and Settings candidate images. This capture result is separate from the
   final consolidated real-window XCUITest run recorded above.
@@ -291,7 +291,7 @@ on 2026-08-29 (`b9c4f07`); see the Unreleased testing notes and
 
 ### Native shell and settings (`c4be503`, `f8ab865`, `48089a6`)
 
-- Adopted the native gpui-component Sidebar and Settings surfaces.
+- Adopted the native Sidebar and Settings surfaces.
 - Kept Settings navigation in the application Sidebar and integrated native
   TitleBar behavior.
 - Replaced custom Team Tracker pane sizing with native Resizable panels and

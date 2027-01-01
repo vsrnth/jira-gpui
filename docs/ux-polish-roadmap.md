@@ -1,8 +1,7 @@
 # UX polish roadmap
 
-> Historical GPUI UI record. Completed implementation notes and captures refer
-> to the retired GPUI shell; current UI behavior and validation use Native
-> Shell. Retained for design history, not as the active NSH backlog.
+> This historical roadmap records design decisions and captures from the
+> retired desktop shell. Current UI work and validation use Native Shell.
 
 ## Goal
 
@@ -14,9 +13,8 @@ speculative redesign.
 
 - Use semantic tokens and explicit interaction states rather than one-off
   styling.
-- Prefer gpui-component primitives for application structure and interaction;
-  keep custom layout code only where the component contract does not cover the
-  behavior.
+- Prefer standard components for application structure and interaction.
+  Use custom layouts only for behavior those components cannot provide.
 - Use component size variants and rem-scaled helpers for ordinary layout.
   Retain pixel values only for native window/capture bounds, component APIs
   that explicitly require `Pixels`, dynamically clamped viewport geometry,
@@ -89,10 +87,10 @@ interaction quality—not a mandate to copy visual treatments.
   rich-text rendering. Malformed or unsupported structures retain the safe
   fallback instead of leaking raw ADF attributes.
 - **Issue details Accordion (`48a62a5`)** — the existing DescriptionList now
-  lives inside the gpui-component Accordion, expanded by default and
+  lives inside the Accordion, expanded by default and
   collapsible without losing the selected issue or metadata.
 - **Comment composer action sizing** — idle, error, and confirmation actions
-  use compact buttons in trailing desktop action rows; local GPUI coverage
+  use compact buttons in trailing desktop action rows; local UI coverage
   bounds the idle `Post comment` control inside the detail pane and the
   narrow/mobile confirmation `Post now` and `Cancel` controls in trailing,
   wrapping, non-overlapping intrinsic-width rows. The
@@ -133,7 +131,7 @@ interaction quality—not a mandate to copy visual treatments.
   issue attachment catalog and reuse persistent cache-first image bytes.
 - **Text-only ADF Markdown descriptions (`b6e8812`)** — conservatively route
   structureless Jira ADF text containing unmistakable block Markdown through
-  gpui-component's Markdown TextView, while canonical ADF remains on the
+  the Markdown TextView, while canonical ADF remains on the
   native renderer. Markdown links remain inert and Markdown/HTML image syntax
   is rejected so all Jira images stay on the authenticated persistent cache
   path. Rust coverage passes. Commit `1cf2f7a` stabilizes the local macOS
@@ -224,7 +222,7 @@ issues, rich-content, updates, team, and settings each reported
 `Passed, 1 passed, 0 failed`. This supersedes the targeted-only Markdown
 validation as the final evidence for these two commits.
 
-The Team Tracker detail-cache regression is covered by focused GPUI tests and
+The Team Tracker detail-cache regression is covered by focused UI tests and
 the local-only `team` fixture. Team-only cached tickets now use the same
 cache-first Refreshing state and background-refresh safeguards as Issues.
 The authoritative Team run passed on 2026-08-31 after resetting the stalled
@@ -249,9 +247,9 @@ passing bundle supersedes them.
 - `4632e3a` — make issue-row mouse selection consistent with a focus-visible-only keyboard ring and verify compact transition chooser bounds.
 - `8df4758` — distinguish typed Team Tracker refresh failures from successful zero-results empty states while preserving truthful context, accessibility, and cached rows.
 - `c279eb2` — complete explicit review and publication of the macOS UX baseline matrix.
-- `c4be503` — adopt gpui-component's native Sidebar for application navigation.
+- `c4be503` — adopt the native Sidebar for application navigation.
 - `44d3d37` — review and accept the native Sidebar capture baseline.
-- `f8ab865` — adopt gpui-component's native Settings surface.
+- `f8ab865` — adopt the native Settings surface.
 - `a41a588` — review and accept the native Settings capture baseline.
 - `fe914d0` — stabilize compact issue-list header geometry.
 - `326fab4` — bound and simplify the Sidebar refresh footer.
@@ -293,7 +291,7 @@ passing bundle supersedes them.
 - `f30d407` — render common bounded ADF task, decision, expand, emoji, date,
   and safe Confluence smart-card content.
 - `48a62a5` — present issue metadata inside a native, default-expanded
-  gpui-component Details Accordion.
+  Details Accordion.
 - `ac43742` — expose the Accordion trigger with stable macOS accessibility
   semantics.
 - `852ce4a` — add local macOS assertions for common ADF values and Accordion
@@ -342,7 +340,7 @@ recorded in **Current status** above are complete and validated.
    Resizable panels for Team table/detail geometry.
 7. **Completed — Design-guide sizing audit:** Replace ordinary fixed pixel
    spacing and dimensions with component sizes or rem-scaled helpers across the
-   GPUI adapter. The remaining pixel values are limited to:
+   UI adapter. The remaining pixel values are limited to:
    - native Resizable and Settings pane size/range APIs;
    - DataTable column measurement APIs;
    - native window, viewport-test, and offscreen-capture bounds;
@@ -376,7 +374,7 @@ recorded in **Current status** above are complete and validated.
 
 ## Latest UI verification
 
-The deterministic offscreen five-case GPUI matrix was captured successfully on
+The deterministic offscreen five-case UI matrix was captured successfully on
 2026-08-31 at `target/ui-lab/cache-priority-20260831`, including Issues and
 Settings candidate images. The final consolidated local macOS XCUITest suite
 also passed all six scenarios on 2026-08-31 at
@@ -407,7 +405,7 @@ Before each slice is committed:
 
 1. Run formatting (`cargo fmt --all -- --check`).
 2. Run focused tests for the changed behavior.
-3. Run the full `jira-gpui` library test suite.
+3. Run the full desktop library test suite.
 4. Run Clippy with `-D warnings` for the relevant library/workspace targets.
 5. Check the diff (`git diff --check`) and confirm only intended files changed.
 6. Capture relevant macOS UI states where platform behavior or layout is in

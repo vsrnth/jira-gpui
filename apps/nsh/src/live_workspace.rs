@@ -2,7 +2,7 @@
 
 //! Headless composition for a live Jira workspace.
 //!
-//! This module deliberately has no GPUI types. It owns the presentation-adapter
+//! This module avoids UI framework types. It owns the presentation-adapter
 //! wiring needed by a shell, while the application services and storage ports
 //! remain reusable by a future Tauri frontend.
 

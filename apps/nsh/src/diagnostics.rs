@@ -72,7 +72,7 @@ impl DiagnosticsSink {
             .clone()
     }
 
-    /// Injectable constructor used by the GPUI adapter and tests. The path is
+    /// Test constructor for a caller-supplied directory. The path is
     /// treated as the final app directory and receives the same safety checks
     /// and permissions as the environment-selected directory.
     #[cfg(test)]
@@ -140,8 +140,8 @@ impl DiagnosticsSink {
         }
     }
 
-    /// Record a render callback at most once per process sink. GPUI may invoke
-    /// these callbacks repeatedly while painting the same image.
+    /// Record a render callback at most once per process sink, even if the
+    /// renderer invokes it repeatedly while painting the same image.
     pub(crate) fn record_once(&self, event: DiagnosticEvent) {
         let Ok(mut state) = self.state.lock() else {
             return;

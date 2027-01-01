@@ -2,8 +2,8 @@
 
 //! Maps framework-independent domain objects into display-ready data.
 //!
-//! Keeping this mapping free of GPUI types means a future Tauri presentation
-//! adapter can reuse the same decisions without depending on the native UI.
+//! This mapping avoids UI framework types so a future Tauri adapter can
+//! reuse the same decisions without depending on the native UI.
 
 #[path = "presentation/format.rs"]
 mod format;
