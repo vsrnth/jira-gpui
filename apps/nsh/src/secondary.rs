@@ -898,6 +898,17 @@ mod tests {
                 app.screen().selected("id:settings-category-scope"),
                 Ok(true)
             );
+            let scope = "label:JQL scope";
+            let default = jira_application::DEFAULT_JQL_SCOPE;
+            assert!(default.contains(r#"createdDate >= "-365d""#));
+            assert_eq!(app.screen().input_text(scope), Ok(Some(default)));
+            app.clear(scope).expect("clear the fixture scope");
+            app.type_text(scope, "project = DESK")
+                .expect("enter a custom scope");
+            assert_eq!(app.screen().input_text(scope), Ok(Some("project = DESK")));
+            app.press("id:settings-scope-reset")
+                .expect("restore the default scope locally");
+            assert_eq!(app.screen().input_text(scope), Ok(Some(default)));
 
             app.press("id:settings-category-appearance")
                 .expect("appearance category can be opened");

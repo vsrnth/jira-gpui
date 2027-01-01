@@ -54,11 +54,16 @@ treated as authenticated identity. Environment bootstrap constructs the client
 and opens SQLite but does not set an authenticated user.
 Dashboard initialization resolves `/myself` through that client, then creates
 the authenticated assigned-or-watched workspace and loads its scoped cache
-before enabling the view. The active JQL scope defaults to Jira's generic
-issue-type/status/created-date expression and may be replaced by a validated,
-trimmed expression up to 2,000 bytes; `ORDER BY` is reserved for the adapter's
-stable pagination ordering. Scope changes use a fingerprinted user-set and
-start a quiet baseline rather than reusing another scope's cursor.
+before enabling the view.
+
+The default scope includes bugs, stories, tasks and sub-tasks created in the
+last 365 days (`createdDate >= "-365d"`). It excludes the statuses `Canceled`,
+`rejected` and `Cancelled`. The window rolls forward each day, including
+across New Year. Custom JQL replaces the default scope and keeps any date
+criteria you specify, including `startOfYear()`. The adapter accepts a
+validated, trimmed expression up to 2,000 bytes and reserves `ORDER BY` for
+stable pagination. Scope changes use a fingerprinted user-set and start a
+quiet baseline with a separate sync cursor.
 
 The Settings surface is available only after a live Jira workspace is ready.
 It stores the exact normalized default as `null` and custom scopes as trimmed

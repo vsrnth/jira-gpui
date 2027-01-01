@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// Conservative bound for the user-editable Jira scope expression. Account filters and the
 /// adapter-owned ordering are always appended outside this expression.
 pub const MAX_JQL_SCOPE_LENGTH: usize = 2_000;
-pub const DEFAULT_JQL_SCOPE: &str = "issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= startOfYear()";
+pub const DEFAULT_JQL_SCOPE: &str = "issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= \"-365d\"";
 
 pub fn validate_jql_scope(scope: Option<&str>) -> Result<(), &'static str> {
     let Some(scope) = scope else {

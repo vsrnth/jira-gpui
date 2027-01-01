@@ -16,7 +16,9 @@ Wayland compositors control window placement. X11 and Windows are unsupported.
 - Authenticates with a Jira Cloud site and derives the user from Jira's
   `/myself` endpoint; onboarding never asks for an account ID.
 - Synchronizes the configured Jira scope across projects, returning issues
-  assigned to or watched by the authenticated user.
+  assigned to or watched by the authenticated user. The default scope includes
+  issues created in the last 365 days. Custom JQL filters keep their own date
+  criteria.
 - Infers the project label from returned issues; onboarding does not contain
   project-specific choices.
 - Adapts from a single pane in narrow windows to a resizable desktop split.
