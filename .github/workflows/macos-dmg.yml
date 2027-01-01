@@ -15,16 +15,8 @@ permissions:
 
 jobs:
   dmg:
-    name: macOS native DMG (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-26
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
+    name: macOS native DMG (arm64)
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: 0
@@ -42,7 +34,6 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           SOURCE_SHA: ${{ inputs.source_sha }}
-          EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse --verify HEAD)" != "$SOURCE_SHA" ]]; then
@@ -54,8 +45,8 @@ jobs:
             exit 1
           fi
           native_arch=$(uname -m)
-          if [ "$native_arch" != "$EXPECTED_ARCH" ]; then
-            echo "Expected a native $EXPECTED_ARCH runner, got $native_arch" >&2
+          if [ "$native_arch" != arm64 ]; then
+            echo "Expected a native arm64 runner, got $native_arch" >&2
             exit 1
           fi
 
@@ -154,11 +145,10 @@ jobs:
           APP_PACKAGE: ${{ steps.release.outputs.package }}
           VERSION: ${{ inputs.version }}
           BUNDLE_VERSION: ${{ steps.release.outputs.bundle_version }}
-          NATIVE_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
 
-          dmg="dist/Jira_Desk-${VERSION}-${NATIVE_ARCH}.dmg"
+          dmg="dist/Jira_Desk-${VERSION}-arm64.dmg"
           checksum="${dmg}.sha256"
           test -f "$dmg"
           test ! -L "$dmg"
@@ -237,14 +227,14 @@ jobs:
           printf '%s\n' "$binary_info"
           grep -Fq 'Mach-O' <<<"$binary_info"
           mach_arches=$(lipo -archs "$binary")
-          test "$mach_arches" = "$NATIVE_ARCH"
+          test "$mach_arches" = arm64
           printf 'Validated native Mach-O architecture: %s\n' "$mach_arches"
 
       - name: Upload DMG artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: jira-desk-macos-${{ matrix.arch }}
+          name: jira-desk-macos-arm64
           path: |
-            dist/Jira_Desk-${{ inputs.version }}-${{ matrix.arch }}.dmg
-            dist/Jira_Desk-${{ inputs.version }}-${{ matrix.arch }}.dmg.sha256
+            dist/Jira_Desk-${{ inputs.version }}-arm64.dmg
+            dist/Jira_Desk-${{ inputs.version }}-arm64.dmg.sha256
           if-no-files-found: error

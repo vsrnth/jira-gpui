@@ -149,7 +149,6 @@ jobs:
           }
           verify_package linux-x86_64 x86_64.AppImage
           verify_package macos-arm64 arm64.dmg
-          verify_package macos-x86_64 x86_64.dmg
 
           repo="repos/$GITHUB_REPOSITORY"
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$CREATE_TAG" == true ]]; then
@@ -162,7 +161,7 @@ jobs:
           fi
 
           if [ "$GITHUB_EVENT_NAME" = release ]; then
-            # Preflight all six files before uploading any. Never replace an existing asset.
+            # Check every package and checksum before uploading. Never replace an existing asset.
             remote=$(gh api --paginate "$repo/releases/$RELEASE_ID/assets?per_page=100" | jq -cs 'add')
             pending=()
             for path in "${assets[@]}"; do
