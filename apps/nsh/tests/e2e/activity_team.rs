@@ -3,6 +3,74 @@
 use super::*;
 
 #[test]
+fn team_long_ticket_metadata_and_linked_fields_fit_the_reader() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        for width in [1360.0, 1060.0, 320.0] {
+            let mut app = start(Root::of::<StressRoot>(), 1360.0, 800.0, os);
+            app.wait_for("id:nav-team")?;
+            app.press("id:nav-team")?;
+            app.press("id:team-ticket-table >> text:STRESS-1284")?;
+            app.set_viewport(Size::new(px(width), px(780.0)))?;
+            let pane = "team-issue-detail";
+            for value in [
+                "Waiting for security and accessibility review",
+                "Story",
+                "Lowest",
+            ] {
+                text_fits_pane(&app, pane, value)?;
+            }
+            app.scroll("id:team-issue-detail", px(4000.0))?;
+            for value in [
+                "STRESS-2",
+                "is blocked by the cross-team accessibility and localization review",
+                "Confirm rendering for translated status names, long account identifiers, and attachment filenames across supported desktop layouts",
+                "Waiting for sign-off from the release coordination group",
+            ] {
+                text_fits_pane(&app, pane, value)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn enlarged_activity_count_and_team_project_fit_their_panes() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        let mut config = desktop_config(Root::of::<WorkspaceRoot>(), 320.0, 780.0, os);
+        config.environment.font_scale = 2.0;
+        let mut app = ui_test::start(config).expect("large text fixture");
+        app.wait_for("id:nav-updates")?;
+        app.press("id:nav-updates")?;
+        text_fits_pane(&app, "update-list", "3 tickets · 3 unread events")?;
+        app.set_viewport(Size::new(px(1020.0), px(768.0)))?;
+        app.press("id:nav-team")?;
+        text_fits_pane(&app, "team-issue-detail", "Developer Experience")?;
+        text_fits_pane(&app, "team-issue-detail", "DESK-171")?;
+        Ok(())
+    })
+}
+
+#[test]
+fn long_activity_preview_discloses_the_full_issue() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        let mut app = start(Root::of::<WideRoot>(), 1360.0, 800.0, os);
+        app.wait_for("id:nav-updates")?;
+        app.press("id:nav-updates")?;
+        app.press("id:update-select-issue >> nth=0")?;
+        assert!(text(&app, "while preserving its…"));
+        inside(&app, "update-read-description", 1360.0, 800.0);
+        app.press("label:Read full description")?;
+        assert!(app.screen().selected("id:nav-issues")?);
+        assert!(app.screen().selected("id:issue-row-DESK-184")?);
+        assert!(text(
+            &app,
+            "while preserving its bullet and readable line spacing"
+        ));
+        Ok(())
+    })
+}
+
+#[test]
 fn activity_empty_states_explain_how_to_recover_and_preserve_open_history() -> Result<(), String> {
     both_desktop_profiles(|os| {
         let mut app = start(Root::of::<StressRoot>(), 1360.0, 800.0, os);
@@ -86,6 +154,7 @@ fn desktop_activity_search_filters_reader_and_mark_read_on(os: Os) -> Result<(),
 
     app.press("id:update-list >> id:update-select-issue >> nth=0")?;
     app.wait_for("id:update-reading-pane")?;
+    assert!(!app.screen().matches("label:Read full description")?);
     assert!(app.screen().matches("id:update-reading-pane")?);
     assert!(app.screen().matches(
         "id:update-reading-pane >> text:Surface Jira update notifications in the desktop feed"
