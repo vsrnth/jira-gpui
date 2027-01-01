@@ -2,9 +2,23 @@ name: Warm release caches
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - 'apps/**/Cargo.toml'
+      - 'crates/**/Cargo.toml'
+      - rust-toolchain.toml
+      - .cargo/config.toml
+      - .github/ci/AppImage.Dockerfile
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   linux:
