@@ -1389,6 +1389,7 @@ pub(crate) fn status_badge(
         )
         .child(
             text(status)
+                .flex_shrink(1.0)
                 .min_w(px(0.0))
                 .text_size(px(12.0))
                 .text_color(SECONDARY_TEXT)
@@ -2055,6 +2056,7 @@ fn detail_panel(
                                                 issue.project.name, issue_key_for_breadcrumb
                                             ))
                                             .test_id("issue-detail-breadcrumb")
+                                            .max_w(relative(1.0))
                                             .text_size(px(13.0))
                                             .text_color(SECONDARY_TEXT),
                                         )
@@ -2856,9 +2858,9 @@ mod accessibility_fixture_tests {
                 app.screen()
                     .matches("id:issue-row-STRESS-2 >> text:No priority")?
             );
-            assert!(app.screen().matches(
-                "id:issue-row-STRESS-1284 >> text:Waiting for security and accessibility review"
-            )?);
+            let status_id = app.screen().id(
+                "id:issue-row-STRESS-1284 >> text:Waiting for security and accessibility review",
+            )?;
             let nodes = app.screen().layout_nodes();
             let bounds = |id: &str| {
                 nodes
@@ -2869,6 +2871,17 @@ mod accessibility_fixture_tests {
             };
             let identity = bounds("issue-row-identity");
             let badge = bounds("issue-status-badge");
+            let status = nodes
+                .iter()
+                .find(|node| !node.hidden && node.id == status_id)
+                .expect("long status text")
+                .bounds;
+            assert!(status.size.width.0 > 0.0 && status.origin.x.0 > badge.origin.x.0);
+            assert!(
+                status.origin.x.0 + status.size.width.0
+                    <= badge.origin.x.0 + badge.size.width.0 + 0.5
+            );
+            assert!(status.size.height.0 <= badge.size.height.0 + 0.5);
             for label in ["STRESS-1284", "Story"] {
                 let text = nodes
                     .iter()

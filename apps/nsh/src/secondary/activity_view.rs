@@ -57,8 +57,23 @@ fn activity_count_label(ticket_count: usize, unread_count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReadSuccessCueGate, activity_count_label};
+    use super::{ReadSuccessCueGate, activity_count_label, description_preview};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn description_preview_only_marks_longer_text_and_respects_unicode() {
+        let exact = "界".repeat(1_200);
+        assert_eq!(description_preview(&exact), (exact.clone(), false));
+        assert_eq!(
+            description_preview(&format!("{exact}界")),
+            (format!("{exact}…"), true)
+        );
+        let words = "界".repeat(1_198);
+        assert_eq!(
+            description_preview(&format!("{words} 終わり")),
+            (format!("{words}…"), true)
+        );
+    }
 
     #[test]
     fn activity_count_label_singularizes_ticket_and_unread_event_independently() {
@@ -695,6 +710,8 @@ fn activity_list(
                                 visible.len(),
                                 unread_event_count(&feed.groups),
                             ))
+                            .flex_1()
+                            .min_w(px(0.0))
                             .text_size(px(12.0))
                             .text_color(SECONDARY_TEXT),
                         )
@@ -969,6 +986,20 @@ fn activity_row(
         )
 }
 
+fn description_preview(text: &str) -> (String, bool) {
+    let Some((end, next)) = text.char_indices().nth(1_200) else {
+        return (text.to_owned(), false);
+    };
+    let mut preview = &text[..end];
+    if !next.is_whitespace()
+        && let Some((words, _)) = preview.rsplit_once(char::is_whitespace)
+        && !words.trim().is_empty()
+    {
+        preview = words;
+    }
+    (format!("{}…", preview.trim_end()), true)
+}
+
 fn update_reading_pane(
     issue_id: &IssueId,
     issues: &[Issue],
@@ -989,9 +1020,17 @@ fn update_reading_pane(
         .unwrap_or_else(|| "No issue summary is available in the local cache.".to_owned());
     let description = issue
         .and_then(|issue| issue.description_text.as_deref())
-        .map(|text| text.chars().take(1_200).collect::<String>())
         .filter(|text| !text.trim().is_empty())
-        .unwrap_or_else(|| "No cached description is available.".to_owned());
+        .unwrap_or("No cached description is available.");
+    let (description, truncated) = description_preview(description);
+    let read_more = truncated.then(|| {
+        let id = issue_id.clone();
+        let open = open_issue.clone();
+        super::control("Read full description", "update-read-description")
+            .self_start()
+            .max_w(relative(1.0))
+            .on_press(move |_: &()| open(id.clone()))
+    });
     let timeline_events = group
         .map(|group| {
             group
@@ -1118,7 +1157,8 @@ fn update_reading_pane(
                 .flex_col()
                 .gap_2()
                 .child(text("Description").font_weight(FontWeight(600)))
-                .child(text(description).text_size(px(14.0))),
+                .child(text(description).text_size(px(14.0)))
+                .child(read_more),
         )
         .into_element()
 }

@@ -106,7 +106,7 @@ pub(super) fn person(name: &str) -> AnyElement {
                         .font_weight(FontWeight(600)),
                 ),
         )
-        .child(text(name.to_owned()).min_w(px(0.0)))
+        .child(text(name.to_owned()).flex_1().min_w(px(0.0)))
         .into_element()
 }
 

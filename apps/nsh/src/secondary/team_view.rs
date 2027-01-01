@@ -119,6 +119,7 @@ pub(crate) fn team_header(context: WorkspaceContext) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .flex_wrap()
+                .max_w(relative(1.0))
                 .gap_1()
                 .child(super::toolbar_action(
                     "Configure team",
@@ -158,10 +159,17 @@ mod compact_header_geometry_tests {
 
     #[test]
     fn compact_team_header_keeps_title_and_actions_inside_viewport() {
-        for width in [720.0, 759.0] {
+        for (width, scale) in [
+            (720.0, 1.0),
+            (759.0, 1.0),
+            (720.0, 2.0),
+            (320.0, 1.0),
+            (320.0, 2.0),
+        ] {
             let mut config = EngineConfig::new(Root::of::<TeamHeaderFixtureRoot>());
             config.viewport = Size::new(px(width), px(760.0));
             config.environment.window = config.viewport;
+            config.environment.font_scale = scale;
             let mut app =
                 crate::ui_test::start(config).expect("fixture Team screen starts locally");
             app.wait_for("id:team-screen")
@@ -256,6 +264,8 @@ fn team_table_pane(
                 .child(
                     view()
                         .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
                         .gap_1()
                         .child(
                             text(format!("In-progress tickets: {ticket_count}"))
@@ -576,6 +586,7 @@ fn team_issue_detail(
         .map(|linked| {
             view()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .py_2()
@@ -583,21 +594,25 @@ fn team_issue_detail(
                 .border_color(HAIRLINE)
                 .child(
                     text(linked.key.to_string())
+                        .max_w(relative(1.0))
                         .font_weight(FontWeight(600))
                         .text_color(ACCENT_TEXT),
                 )
                 .child(
                     text(linked.relationship.clone())
+                        .max_w(relative(1.0))
                         .text_size(px(13.0))
                         .text_color(SECONDARY_TEXT),
                 )
                 .child(
                     text(linked.summary.clone().unwrap_or_default())
                         .flex_1()
+                        .min_w(px(120.0))
                         .text_size(px(13.0)),
                 )
                 .child(
                     text(linked.status.clone().unwrap_or_default())
+                        .max_w(relative(1.0))
                         .text_size(px(13.0))
                         .text_color(SECONDARY_TEXT),
                 )
@@ -652,11 +667,13 @@ fn team_issue_detail(
                                 .gap_2()
                                 .child(
                                     text(issue.project.name.clone())
+                                        .flex_shrink(1.0)
+                                        .min_w(px(0.0))
                                         .text_size(px(13.0))
                                         .text_color(SECONDARY_TEXT),
                                 )
                                 .child(text("/").text_size(px(13.0)).text_color(SECONDARY_TEXT))
-                                .child(text(key.clone()).text_size(px(13.0))),
+                                .child(text(key.clone()).max_w(relative(0.6)).text_size(px(13.0))),
                         )
                         .child(
                             text(issue.summary.clone())
@@ -675,6 +692,7 @@ fn team_issue_detail(
                             view()
                                 .flex_row()
                                 .flex_wrap()
+                                .max_w(relative(1.0))
                                 .items_center()
                                 .gap_2()
                                 .child(crate::issues::status_badge(
@@ -693,6 +711,7 @@ fn team_issue_detail(
                                             .clone()
                                             .unwrap_or_else(|| "No priority".to_owned()),
                                     )
+                                    .max_w(relative(1.0))
                                     .text_size(px(13.0))
                                     .text_color(SECONDARY_TEXT),
                                 ),

@@ -1,5 +1,6 @@
 //! Window-independent visual preferences. Kept out of Jira account data.
 use super::*;
+use crate::layout::{MAX_FIRST_PANE, MIN_FIRST_PANE};
 use nsh_core::storage::Storage;
 
 const SIDEBAR_MIN: f32 = 200.0;
@@ -26,9 +27,24 @@ pub(super) fn install(context: WorkspaceContext, collapsed: Signal<bool>) {
             SIDEBAR_MIN,
             SIDEBAR_MAX,
         ),
-        ("issues.width", context.issue_width, 280., 900.),
-        ("team.width", context.team_width, 280., 900.),
-        ("activity.width", context.activity_width, 280., 900.),
+        (
+            "issues.width",
+            context.issue_width,
+            MIN_FIRST_PANE,
+            MAX_FIRST_PANE,
+        ),
+        (
+            "team.width",
+            context.team_width,
+            MIN_FIRST_PANE,
+            MAX_FIRST_PANE,
+        ),
+        (
+            "activity.width",
+            context.activity_width,
+            MIN_FIRST_PANE,
+            MAX_FIRST_PANE,
+        ),
     ] {
         if let Some(restored) = Storage::get_item(key)
             .and_then(|value| value.parse::<f32>().ok())

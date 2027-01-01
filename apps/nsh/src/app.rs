@@ -748,7 +748,8 @@ fn workspace_shell(
                 .child(
                     view()
                         .test_id("shell-header")
-                        .h(move || px(if desktop_rail.get() { 48.0 } else { 52.0 }))
+                        .min_h(move || px(if desktop_rail.get() { 48.0 } else { 52.0 }))
+                        .flex_shrink_0()
                         .flex_row()
                         .items_center()
                         .gap_2()
@@ -760,13 +761,16 @@ fn workspace_shell(
                             if !desktop_rail.get() {
                                 return view()
                                     .flex_row()
+                                    .flex_shrink(1.0)
+                                    .min_w(px(0.0))
                                     .items_center()
                                     .gap_2()
                                     .child(app_mark(24.0))
-                                    .child(text("Jira Desk").font_weight(FontWeight::BOLD))
+                                    .child(text("Jira Desk").flex_shrink(1.0).min_w(px(0.0)).font_weight(FontWeight::BOLD))
                                     .into_element();
                             }
-                            match section.get() {
+                            // Let section tools wrap within the space left by Commands and Refresh.
+                            view().flex_1().min_w(px(0.0)).child(match section.get() {
                                 Section::Issues => desktop_issue_header(context),
                                 Section::Updates => secondary::activity_header(context),
                                 Section::Team => secondary::team_header(context),
@@ -775,11 +779,11 @@ fn workspace_shell(
                                     .text_size(px(16.0))
                                     .font_weight(FontWeight(600))
                                     .into_element(),
-                            }
+                            }).into_element()
                         }))
                         .child(dynamic(move || {
                             if desktop_rail.get() {
-                                return view().flex_1().into_element();
+                                return None;
                             }
                             let identity = |id: &'static str, label: String| {
                                 text(label.clone())
@@ -791,16 +795,16 @@ fn workspace_shell(
                                     .text_size(px(12.0))
                                     .text_color(SECONDARY_TEXT)
                             };
-                            view()
+                            Some(view()
                                 .flex_col()
                                 .flex_1()
-                                .min_w(px(0.0))
+                                .min_w(px(72.0))
                                 .child(identity("shell-site", site_label.get()))
                                 .child(identity(
                                     "shell-user",
                                     user.get().map(|user| user.display_name).unwrap_or_default(),
                                 ))
-                                .into_element()
+                            )
                         }))
                         .child(dynamic(move || {
                             commands::trigger(palette_open, desktop_rail.get())
@@ -1118,7 +1122,7 @@ fn navigation_rail(
                         .items_center()
                         .gap_2()
                         .child(app_mark(22.0))
-                        .child(text("Jira Desk").font_weight(FontWeight(600)).text_size(px(15.0))))
+                        .child(text("Jira Desk").flex_1().min_w(px(0.0)).font_weight(FontWeight(600)).text_size(px(15.0))))
                 }))
                 .child(dynamic(move || {
                     let (label, icon) = if collapsed.get() {

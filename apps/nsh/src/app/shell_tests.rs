@@ -83,6 +83,93 @@ fn minimum_width_navigation_and_all_fixture_choices_remain_reachable() -> Result
 }
 
 #[test]
+fn enlarged_header_and_settings_labels_fit_in_both_directions() -> Result<(), String> {
+    let inside = |child: Bounds<Points>, parent: Bounds<Points>| {
+        assert!(child.size.width.0 > 0.0 && child.size.height.0 > 0.0);
+        assert!(
+            child.is_contained_within(&parent),
+            "{child:?} exceeds {parent:?}"
+        );
+    };
+    let text_bounds = |app: &Headless, label: &str| {
+        let id = app
+            .screen()
+            .id(&format!("text:{label}"))
+            .expect("visible text");
+        app.screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.id == id && !node.hidden)
+            .unwrap_or_else(|| panic!("missing text {label}"))
+            .bounds
+    };
+    for rtl in [false, true] {
+        let mut options = config(Root::of::<crate::fixtures::WorkspaceRoot>(), Os::MacOs);
+        options.environment.font_scale = 2.0;
+        options.environment.rtl = rtl;
+        let mut app = crate::ui_test::start(options).expect("workspace fixture");
+        app.wait_for("id:shell-sidebar")?;
+        app.press("id:nav-team")?;
+        for width in [1366.0, 1020.0] {
+            app.set_viewport(Size::new(px(width), px(768.0)))?;
+            if width == 1020.0 {
+                app.press("id:sidebar-narrow")?;
+            }
+            let title = text_bounds(&app, "Jira Desk");
+            let toggle = bounds(&app, "toggle-sidebar");
+            assert!(!title.intersects(&toggle));
+            assert!(
+                !bounds(&app, "team-refresh").intersects(&bounds(&app, "open-command-palette"))
+            );
+            let header = bounds(&app, "shell-header");
+            assert!(
+                app.screen()
+                    .matches("id:shell-header >> label:Refresh Jira")?
+            );
+            for id in [
+                "team-title",
+                "team-configure",
+                "team-refresh",
+                "open-command-palette",
+                "refresh-jira",
+            ] {
+                inside(bounds(&app, id), header);
+            }
+        }
+        app.set_viewport(Size::new(px(320.0), px(780.0)))?;
+        let header = bounds(&app, "shell-header");
+        for id in [
+            "shell-site",
+            "shell-user",
+            "open-command-palette",
+            "refresh-jira",
+        ] {
+            inside(bounds(&app, id), header);
+        }
+        assert!(bounds(&app, "shell-site").size.width.0 >= 60.0);
+        app.press("id:nav-settings")?;
+        let tab = bounds(&app, "settings-category-notifications");
+        inside(tab, bounds(&app, "settings-category-navigation"));
+        inside(text_bounds(&app, "Desktop notifications"), tab);
+        app.press("id:settings-category-notifications")?;
+        assert!(
+            app.screen()
+                .selected("id:settings-category-notifications")?
+        );
+        assert!(app.screen().matches("label:Send test notification")?);
+        inside(
+            bounds(&app, "notification-test"),
+            bounds(&app, "settings-group"),
+        );
+        inside(
+            text_bounds(&app, "Send test notification"),
+            bounds(&app, "notification-test"),
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn desktop_issue_tools_and_fixture_notice_share_the_existing_chrome() -> Result<(), String> {
     let mut app =
         crate::ui_test::start(config(Root::of::<crate::fixtures::StressRoot>(), Os::Linux))
