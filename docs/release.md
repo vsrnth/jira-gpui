@@ -1,10 +1,24 @@
 # Release and validation
 
-Native Shell (`jira-nsh`) is the only application package in the current
-workspace. The Linux AppImage and macOS DMG workflows build it on native
-platform runners. The workflows also retain package detection for historical
-source tags that predate `apps/nsh`; those tags can still rebuild their original
-GPUI package from the checked-out historical source.
+Both workflows build Native Shell (`jira-nsh`) and keep the packaged executable
+name `jira-gpui` for compatibility. Historical tags that predate `apps/nsh`
+use the original GPUI package. Headless UI tests remain local-only on both
+platforms.
+
+- [Linux AppImage](../.github/workflows/linux-appimage.yml) checks formatting,
+  runs workspace tests and Clippy on pull requests, and adds AppImage packaging
+  on pushes to `main`. Pushes of `v*.*.*` tags and manual runs build the
+  AppImage without repeating those checks. For a historical rebuild, enter
+  the full tag (for example, `v0.1.48-local`) in `release_tag`.
+- [macOS DMG](../.github/workflows/macos-dmg.yml) tests and packages the app
+  on pushes to `main` and `v*.*.*` tags. It builds separate native DMGs for
+  arm64 (`macos-26`) and x86_64 (`macos-15-intel`) with a macOS 14.0
+  deployment target.
+
+Tag pushes and historical rebuilds use the tag version without the leading
+`v`. On `main`, Linux uses the Cargo package version and macOS appends the
+first seven characters of the commit SHA. The macOS plist keeps only the
+numeric version.
 
 Both packaging workflows and build scripts set `JIRA_DESK_VERSION` at compile
 time for the manual release check. For `--skip-build`, compile with the same

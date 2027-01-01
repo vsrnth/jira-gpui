@@ -132,19 +132,19 @@ else
 fi
 printf '%s\n' "$ldd_output"
 test "$ldd_status" -eq 0
-if ! printf '%s\n' "$ldd_output" | grep -Fq \
-    "libxkbcommon.so.0 => $appdir/usr/lib/libxkbcommon.so.0"; then
+if ! printf '%s\n' "$ldd_output" | grep -F \
+    "libxkbcommon.so.0 => $appdir/usr/lib/libxkbcommon.so.0" >/dev/null; then
     echo 'libxkbcommon.so.0 was not resolved from the extracted AppDir' >&2
     exit 1
 fi
-if printf '%s\n' "$ldd_output" | grep -Fq 'not found'; then
+if printf '%s\n' "$ldd_output" | grep -F 'not found' >/dev/null; then
     echo 'Packaged binary has an unresolved shared-library dependency' >&2
     exit 1
 fi
 cd "$repo_root"
-feature_tree="$(cargo tree -p jira-nsh --target x86_64-unknown-linux-gnu -e features --locked)"
-printf '%s\n' "$feature_tree"
-if ! printf '%s\n' "$feature_tree" | grep -Fq 'nsh-platform-linux v0.6.1'; then
+dependencies="$(cargo tree --locked -p jira-nsh --target x86_64-unknown-linux-gnu \
+    -e normal --depth 1 --prefix none)"
+if ! printf '%s\n' "$dependencies" | grep '^nsh-platform-linux ' >/dev/null; then
     echo 'Native Shell Linux backend must be enabled' >&2
     exit 1
 fi
