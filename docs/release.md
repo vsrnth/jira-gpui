@@ -7,6 +7,7 @@ runs `cargo test --workspace --lib --locked` on Ubuntu 24.04. This runs all
 workspace library tests, including `jira-nsh`, with default features. Cargo
 compiles only the test harnesses and their dependencies. CI skips the desktop
 executable, packaging and publication. Headless UI tests run only locally.
+The `ui-automation` feature enables their optional `nsh-testing` dependency.
 
 ## Publish a GitHub release
 
@@ -34,9 +35,13 @@ suffixed tags as prereleases.
 
 For Native Shell (`jira-nsh`), the [Linux job](../.github/workflows/linux-appimage.yml)
 checks formatting, runs workspace tests and Clippy, and builds the x86_64
-Wayland AppImage. The [macOS job](../.github/workflows/macos-dmg.yml) runs
-release-mode app tests on `macos-26` and builds a native arm64 DMG with a
-macOS 14.0 deployment target.
+Wayland AppImage. It restores the CI test cache from `main` when available.
+Both Linux jobs disable debug symbols for Cargo's development profile.
+
+The [macOS job](../.github/workflows/macos-dmg.yml) runs release-mode app
+tests on `macos-26` and builds a native arm64 DMG targeting macOS 14.0.
+The tests and build use the same `JIRA_DESK_VERSION` so Cargo can reuse
+dependencies compiled for the packaged version.
 Both platforms retain the original executable name for compatibility.
 
 Package versions omit the tag's leading `v`. The macOS plist keeps only
