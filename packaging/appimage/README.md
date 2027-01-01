@@ -6,12 +6,12 @@ This directory builds the supported Linux x86_64 Native Shell AppImage. The scaf
 
 - A Linux x86_64 host with GTK 4.14 or newer development files (`libgtk-4-dev` on Ubuntu 24.04), Wayland development files, and the project build libraries.
 - Rust and Cargo with the pinned repository toolchain (1.98.0) available.
-- An ImageMagick-compatible `magick` command and `rsvg-convert` to render the AppImage root icon from SVG. On Ubuntu, install `imagemagick` and `librsvg2-bin`; Ubuntu 24.04 CI also supplies a compatibility launcher for ImageMagick 6.
+- An ImageMagick-compatible `magick` command and `rsvg-convert` to render the AppImage root icon from SVG. On Ubuntu, install `imagemagick` and `librsvg2-bin`. The Linux release job supplies a compatibility launcher for ImageMagick 6 on Ubuntu 24.04.
 - `curl`, `sha256sum`, `desktop-file-validate`, `xmllint`, `ldd`, `file`, `magick`, and `rsvg-convert` for the setup and validation commands below. On Debian/Ubuntu, these are provided by packages such as `curl`, `coreutils`, `desktop-file-utils`, `libxml2-utils`, `libc-bin`, `file`, `imagemagick`, and `librsvg2-bin`.
 - Pinned, executable `linuxdeploy` and `appimagetool` paths supplied by the caller.
 - Optional pinned AppImage runtime passed with `APPIMAGE_RUNTIME`.
 
-Tools and runtimes should be pinned and SHA-256 verified by CI or by the caller. The build script itself does not download tools or runtime files and does not bundle credentials, configuration, or the local cache. If `APPIMAGE_RUNTIME` is omitted, `appimagetool` may fetch its default runtime; release CI must always supply a pinned, verified runtime.
+The manual [Release workflow](../../docs/release.md#publish-a-github-release) pins the tools and runtime and verifies their SHA-256 checksums. Follow the same steps for local builds. The build script itself does not download tools or runtime files and does not bundle credentials, configuration, or the local cache. If `APPIMAGE_RUNTIME` is omitted, `appimagetool` may fetch its default runtime.
 
 ## Reproducible local build
 
@@ -76,8 +76,8 @@ The output is `dist/Jira_Desk-${VERSION}-x86_64.AppImage` with an adjacent
 SHA-256 checksum. The [release and validation snapshot](../../docs/release.md)
 links back here for the build and inspection commands.
 
-The local build exercises packaging on the current host; it is not a claim
-that the result is identical to the published release or to CI.
+Local packages can differ from the published release because they use the
+current host's libraries.
 
 ## Independent validation without FUSE
 
