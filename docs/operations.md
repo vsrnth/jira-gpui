@@ -107,7 +107,9 @@ key lookup. A failed remote refresh leaves the last committed cache available.
 
 Remote membership uses `(assignee OR watcher)` for the authenticated account.
 The cache trusts that user-set membership so watched issues remain visible.
-Issues and comments appear newest first. Syncs after the quiet baseline
+Issues appear in order of latest update. Comment threads with the latest
+activity appear first, with replies oldest first. If Jira omits a parent
+or its link, the comment remains visible. Syncs after the quiet baseline
 check the newest 100 comments on changed issues for direct ADF mentions of
 your account. Activity stores a bounded excerpt and groups updates by issue.
 Marking one issue or all updates read changes only local state.
@@ -296,8 +298,10 @@ local destination you select.
 The composer accepts nonblank plain text up to 10,000 Unicode scalar values
 and 64 KiB UTF-8. Jira Desk sends the confirmed text as one Jira ADF paragraph.
 Drafts stay in memory for each issue as you switch issues or sections. Use
-**Review comment** to check the text before **Post comment**. Quitting with
-drafts prompts you to discard them or keep editing.
+**Review comment** to check the text before **Post comment**. To join an
+existing thread, choose **Reply** on its original comment and verify the
+target and text before confirming. Quitting with drafts prompts you to
+discard them or keep editing.
 
 **If a post's outcome is unknown, Jira may already have saved it.** Jira Desk
 keeps the draft and blocks another post until **Refresh issue** succeeds.
