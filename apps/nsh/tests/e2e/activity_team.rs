@@ -3,6 +3,63 @@
 use super::*;
 
 #[test]
+fn activity_empty_states_explain_how_to_recover_and_preserve_open_history() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        let mut app = start(Root::of::<StressRoot>(), 1360.0, 800.0, os);
+        app.wait_for("id:nav-updates")?;
+        app.press("id:nav-updates")?;
+        app.type_text("id:updates-search", "nothing matches this")?;
+        assert!(
+            app.screen()
+                .matches("id:update-list >> text:No matching activity")?
+        );
+        assert!(text(
+            &app,
+            "Change your search or filters to see more updates."
+        ));
+        app.clear("id:updates-search")?;
+        app.press("id:updates-mark-all-read")?;
+        assert!(app.screen().selected("id:updates-filter-unread")?);
+        assert!(
+            app.screen()
+                .matches("id:update-list >> text:No unread activity")?
+        );
+        let guidance = "Choose All to see updates you’ve read.";
+        assert!(
+            app.screen()
+                .matches(&format!("id:update-reading-empty >> text:{guidance}"))?
+        );
+        assert!(!text(&app, "Choose an update"));
+        inside(&app, "activity-list-empty", 1360.0, 800.0);
+        inside(&app, "activity-reader-prompt", 1360.0, 800.0);
+        app.set_viewport(Size::new(px(320.0), px(780.0)))?;
+        assert!(
+            app.screen()
+                .matches(&format!("id:update-list >> text:{guidance}"))?
+        );
+        inside(&app, "activity-list-empty", 320.0, 780.0);
+        app.press("id:updates-filter-all")?;
+        app.wait_for("id:update-select-issue >> nth=0")?;
+        app.set_viewport(Size::new(px(1360.0), px(800.0)))?;
+        app.press("id:fixture-data-empty")?;
+        assert!(text(&app, "No cached activity"));
+        assert!(text(&app, "Refresh Jira to check for updates."));
+        app.press("id:fixture-data-demo")?;
+        app.press("id:update-select-issue >> nth=0")?;
+        app.press("id:updates-mark-all-read")?;
+        assert!(
+            app.screen()
+                .matches("id:update-reading-pane >> id:update-timeline")?
+        );
+        assert!(
+            app.screen()
+                .matches(&format!("id:update-list >> text:{guidance}"))?
+        );
+        Ok(())
+    })
+}
+
+#[test]
 fn desktop_activity_search_filters_reader_and_mark_read() -> Result<(), String> {
     both_desktop_profiles(desktop_activity_search_filters_reader_and_mark_read_on)
 }

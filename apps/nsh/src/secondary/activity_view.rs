@@ -337,6 +337,44 @@ pub(crate) fn render_updates(context: WorkspaceContext, desktop_rail: Signal<boo
     let selected_issue = signal(None::<IssueId>);
     let list_width = context.activity_width;
     let feed = activity_feed(context);
+    let visible = computed(move || {
+        context.cached.with(|cache| {
+            Rc::new(visible_update_group_indices(
+                &feed.get().groups,
+                &cache.issues,
+                update_filter.get(),
+                &query.get(),
+                status_filter.get(),
+            ))
+        })
+    });
+    let empty = computed(move || {
+        if !visible.with(|rows| rows.is_empty()) {
+            return None;
+        }
+        let feed = feed.get();
+        Some(if feed.groups.is_empty() {
+            EmptyActivity {
+                list: "No cached activity",
+                reader: "No updates yet",
+                guidance: "Refresh Jira to check for updates.",
+            }
+        } else if update_filter.get() == UpdateFilter::Unread
+            && unread_ticket_count(&feed.groups) == 0
+        {
+            EmptyActivity {
+                list: "No unread activity",
+                reader: "You’re all caught up",
+                guidance: "Choose All to see updates you’ve read.",
+            }
+        } else {
+            EmptyActivity {
+                list: "No matching activity",
+                reader: "No updates match these filters",
+                guidance: "Change your search or filters to see more updates.",
+            }
+        })
+    });
 
     view()
         .test_id("updates-screen")
@@ -351,7 +389,7 @@ pub(crate) fn render_updates(context: WorkspaceContext, desktop_rail: Signal<boo
             if crate::layout::compact(context.window_width.get()) {
                 if let Some(issue_id) = selected_issue.get() {
                     mobile_reading_pane(
-                        activity_reader(context, feed, selected_issue, Some(issue_id), None),
+                        activity_reader(context, feed, selected_issue, Some(issue_id), empty, None),
                         selected_issue,
                     )
                 } else {
@@ -369,9 +407,8 @@ pub(crate) fn render_updates(context: WorkspaceContext, desktop_rail: Signal<boo
                         .child(activity_list(
                             context,
                             feed,
-                            query,
-                            update_filter,
-                            status_filter,
+                            visible,
+                            empty,
                             selected_issue,
                             expanded,
                             true,
@@ -394,9 +431,8 @@ pub(crate) fn render_updates(context: WorkspaceContext, desktop_rail: Signal<boo
                     .child(activity_list(
                         context,
                         feed,
-                        query,
-                        update_filter,
-                        status_filter,
+                        visible,
+                        empty,
                         selected_issue,
                         expanded,
                         false,
@@ -409,6 +445,7 @@ pub(crate) fn render_updates(context: WorkspaceContext, desktop_rail: Signal<boo
                         feed,
                         selected_issue,
                         None,
+                        empty,
                         Some(read_success_cue.clone()),
                     ),
                     list_width,
@@ -500,7 +537,6 @@ fn activity_toolbar(
                         .on_change(move |value: &str| query.set(value.to_owned()))
                         .w_full()
                         .min_h(px(34.0))
-                        .border_color(HAIRLINE)
                         .pl_8()
                         .pr_2(),
                 )
@@ -611,13 +647,19 @@ fn activity_toolbar(
         .into_element()
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct EmptyActivity {
+    list: &'static str,
+    reader: &'static str,
+    guidance: &'static str,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn activity_list(
     context: WorkspaceContext,
     feed: Memo<Rc<ActivityFeed>>,
-    query: Signal<String>,
-    update_filter: Signal<UpdateFilter>,
-    status_filter: Signal<IssueStatusFilter>,
+    visible: Memo<Rc<Vec<usize>>>,
+    empty: Memo<Option<EmptyActivity>>,
     selected_issue: Signal<Option<IssueId>>,
     expanded: Signal<HashSet<IssueId>>,
     compact: bool,
@@ -633,15 +675,7 @@ fn activity_list(
         .min_w(px(0.0))
         .child(dynamic(move || {
             let feed = feed.get();
-            let visible = context.cached.with(|cache| {
-                visible_update_group_indices(
-                    &feed.groups,
-                    &cache.issues,
-                    update_filter.get(),
-                    &query.get(),
-                    status_filter.get(),
-                )
-            });
+            let visible = visible.get();
             view()
                 .flex_col()
                 .flex_1()
@@ -674,23 +708,27 @@ fn activity_list(
                             .into_element()
                         }),
                 )
-                .child(if visible.is_empty() {
+                .child(if let Some(copy) = empty.get() {
                     view()
+                        .test_id("activity-list-empty")
                         .flex_1()
                         .min_h(px(0.0))
                         .items_center()
                         .justify_center()
-                        .child(
-                            text(if feed.groups.is_empty() {
-                                "No cached activity"
-                            } else {
-                                "No matching activity"
-                            })
-                            .text_color(SECONDARY_TEXT),
-                        )
+                        .px_4()
+                        .gap_1()
+                        .child(text(copy.list).font_weight(FontWeight(600)))
+                        .child(when(
+                            move || compact || selected_issue.with(Option::is_some),
+                            move || {
+                                text(copy.guidance)
+                                    .text_center()
+                                    .text_size(px(13.0))
+                                    .text_color(SECONDARY_TEXT)
+                            },
+                        ))
                         .into_element()
                 } else {
-                    let visible = Rc::new(visible);
                     let key_feed = feed.clone();
                     let key_indices = visible.clone();
                     let read_success_cue = read_success_cue.clone();
@@ -733,12 +771,13 @@ fn activity_reader(
     feed: Memo<Rc<ActivityFeed>>,
     selected_issue: Signal<Option<IssueId>>,
     initial_issue_id: Option<IssueId>,
+    empty: Memo<Option<EmptyActivity>>,
     read_success_cue: Option<Rc<dyn Fn()>>,
 ) -> AnyElement {
     dynamic(move || {
         let selected = initial_issue_id.clone().or_else(|| selected_issue.get());
         let Some(issue_id) = selected else {
-            return empty_reading_pane();
+            return empty_reading_pane(empty.get());
         };
         let actions = context.actions.get();
         context.cached.with(|cache| {
@@ -1084,11 +1123,19 @@ fn update_reading_pane(
         .into_element()
 }
 
-fn empty_reading_pane() -> AnyElement {
+fn empty_reading_pane(empty: Option<EmptyActivity>) -> AnyElement {
+    let (title, guidance, label) = match empty {
+        Some(copy) => (copy.reader, copy.guidance, copy.guidance),
+        None => (
+            "Choose an update",
+            "Select an issue to see its change history.",
+            "Select an activity to read its local issue details",
+        ),
+    };
     view()
         .test_id("update-reading-empty")
         .role(AccessibilityRole::Summary)
-        .label("Select an activity to read its local issue details")
+        .label(label)
         .flex_col()
         .flex_1()
         .justify_center()
@@ -1113,13 +1160,13 @@ fn empty_reading_pane() -> AnyElement {
             ),
         )
         .child(
-            text("Choose an update")
+            text(title)
                 .test_id("activity-reader-prompt")
                 .text_size(px(19.0))
                 .font_weight(FontWeight(600)),
         )
         .child(
-            text("Select an issue to see its change history.")
+            text(guidance)
                 .text_center()
                 .text_color(SECONDARY_TEXT)
                 .text_size(px(14.0)),
