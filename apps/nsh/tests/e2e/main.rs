@@ -83,6 +83,27 @@ fn inside_width(app: &Headless, id: &str, width: f32) {
     );
 }
 
+fn text_fits_pane(app: &Headless, pane: &str, value: &str) -> Result<(), String> {
+    let id = app.screen().id(&format!("id:{pane} >> text:{value}"))?;
+    let nodes = app.screen().layout_nodes();
+    let node = nodes
+        .iter()
+        .find(|node| node.id == id)
+        .expect("text layout");
+    let rect = node.bounds;
+    let frame = bounds(app, pane);
+    assert!(
+        !node.hidden && rect.size.width.0 > 0.0 && rect.size.height.0 > 0.0,
+        "{value}"
+    );
+    assert!(
+        rect.origin.x >= frame.origin.x
+            && rect.origin.x + rect.size.width <= frame.origin.x + frame.size.width,
+        "{value} at {rect:?} must fit {frame:?}"
+    );
+    Ok(())
+}
+
 fn text(app: &Headless, needle: &str) -> bool {
     app.screen()
         .texts()
@@ -340,6 +361,67 @@ fn desktop_reader_reflows_without_losing_the_selected_issue() -> Result<(), Stri
         drop(app);
         assert!(network.requests().is_empty());
         assert!(storage.entries().is_empty());
+        Ok(())
+    })
+}
+
+#[test]
+fn list_width_limits_keep_the_divider_and_reader_in_sync() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        let mut app = start(Root::of::<WorkspaceRoot>(), 1920.0, 1080.0, os);
+        let width = |app: &Headless| bounds(app, "issues-list-toolbar").size.width.0;
+        let widen = "label:Widen list pane";
+        let narrow = "label:Narrow list pane";
+        app.wait_for("id:issue-row-DESK-184")?;
+        app.press("id:issue-row-DESK-184")?;
+        for _ in 0..23 {
+            app.press(widen)?;
+        }
+        assert_eq!(width(&app), 900.0);
+        assert!(!app.screen().enabled(widen)?);
+        assert!(app.press(widen).is_err());
+        assert!(app.screen().matches("id:issue-detail-content-columns")?);
+        app.press(narrow)?;
+        assert_eq!(width(&app), 876.0);
+
+        app.set_viewport(Size::new(px(1020.0), px(768.0)))?;
+        assert!(!app.screen().enabled(widen)?);
+        let before = width(&app);
+        app.press(narrow)?;
+        assert_eq!(width(&app), before - 24.0);
+        assert!(app.screen().enabled(widen)?);
+        for _ in 0..8 {
+            app.press(narrow)?;
+        }
+        assert_eq!(width(&app), 280.0);
+        assert!(!app.screen().enabled(narrow)?);
+        assert!(app.screen().selected("id:issue-row-DESK-184")?);
+        Ok(())
+    })
+}
+
+#[test]
+fn reader_wraps_long_names_and_scaled_breadcrumbs() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        for (width, scale) in [(1360.0, 1.0), (320.0, 1.0), (320.0, 2.0), (1020.0, 2.0)] {
+            let mut config = desktop_config(Root::of::<StressRoot>(), width, 800.0, os);
+            config.environment.font_scale = scale;
+            let mut app = ui_test::start(config).expect("local stress fixture");
+            app.wait_for("id:issue-row-STRESS-1284")?;
+            app.press("id:issue-row-STRESS-1284")?;
+            app.wait_for("text:Developer Experience  /  STRESS-1284")?;
+            inside(&app, "issue-detail-breadcrumb", width, 800.0);
+            text_fits_pane(
+                &app,
+                "issue-detail-properties",
+                "Aleksandra Wiśniewska-Kowalczyk",
+            )?;
+            text_fits_pane(
+                &app,
+                "issue-detail-status-badge",
+                "Waiting for security and accessibility review",
+            )?;
+        }
         Ok(())
     })
 }

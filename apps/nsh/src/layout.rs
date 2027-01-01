@@ -18,7 +18,8 @@ pub(crate) const CONTROL_OUTLINE: AdaptiveColor = AdaptiveColor::rgb(0x758191, 0
 /// Shared ease-out curve for small native UI transitions.
 pub(crate) const UI_EASE_OUT: nsh_core::animation::Easing =
     nsh_core::animation::Easing::Bezier(0.23, 1.0, 0.32, 1.0);
-const MIN_FIRST_PANE: f32 = 280.0;
+pub(crate) const MIN_FIRST_PANE: f32 = 280.0;
+pub(crate) const MAX_FIRST_PANE: f32 = 900.0;
 const MIN_SECOND_PANE: f32 = 320.0;
 
 /// Compact identity for an avatar without a profile image.
@@ -105,8 +106,8 @@ pub(crate) fn compact_back_button(
 
 /// Keep both panes usable while respecting the available viewport.
 pub fn clamp_split_width(requested: f32, available: f32) -> f32 {
-    let max = (available - MIN_SECOND_PANE).max(MIN_FIRST_PANE);
-    requested.clamp(MIN_FIRST_PANE.min(max), max)
+    let max = (available - MIN_SECOND_PANE).clamp(MIN_FIRST_PANE, MAX_FIRST_PANE);
+    requested.clamp(MIN_FIRST_PANE, max)
 }
 
 /// Paired width controls share the same size, hover and keyboard affordances.
@@ -143,7 +144,7 @@ pub(crate) fn width_button(id: &'static str, label: &'static str, widen: bool) -
         .rounded_md()
         .text_color(SECONDARY_TEXT)
         .app_class(
-            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60",
         )
         .child(
             canvas(arrow)
@@ -158,23 +159,20 @@ pub fn split_pane_controls(
     first_width: Signal<f32>,
     available_width: Signal<f32>,
 ) -> impl IntoElement {
+    // Resizing the window can temporarily hide part of the preferred width.
+    // Step from the visible divider so the first click always moves it.
+    let visible = move || clamp_split_width(first_width.get(), available_width.get());
+    let change = |id, label, delta: f32| {
+        let next = move || clamp_split_width(visible() + delta, available_width.get());
+        width_button(id, label, delta > 0.0)
+            .disabled(move || next() == visible())
+            .on_press(move |_: &()| first_width.set(next()))
+    };
     view()
         .flex_row()
         .justify_end()
-        .child(
-            width_button("split-pane-narrow", "Narrow list pane", false).on_press(move |_: &()| {
-                first_width.update(|width| {
-                    *width = clamp_split_width(*width - 24.0, available_width.get());
-                });
-            }),
-        )
-        .child(
-            width_button("split-pane-widen", "Widen list pane", true).on_press(move |_: &()| {
-                first_width.update(|width| {
-                    *width = clamp_split_width(*width + 24.0, available_width.get());
-                });
-            }),
-        )
+        .child(change("split-pane-narrow", "Narrow list pane", -24.0))
+        .child(change("split-pane-widen", "Widen list pane", 24.0))
 }
 
 /// Render the native resizable list and detail panels without width controls.
@@ -228,7 +226,7 @@ pub(crate) fn split_panes_body_with_second_max(
                         .size(move || {
                             px(clamp_split_width(first_width.get(), available_width.get()))
                         })
-                        .size_range(px(MIN_FIRST_PANE)..px(900.0))
+                        .size_range(px(MIN_FIRST_PANE)..px(MAX_FIRST_PANE))
                         .child(first),
                 )
                 .child(
