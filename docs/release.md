@@ -63,20 +63,25 @@ Cargo package version.
 
 ### Warm release caches
 
-After a toolchain, dependency or packaging image change, or after cache
-eviction, open **Actions → Warm release caches → Run workflow** and select
-`main`. This [manual workflow](../.github/workflows/warm-release-caches.yml)
-runs both platform builds and package checks so future release tags can
-reuse caches from `main`. It skips artifact uploads and creates no tag or
-release. Regular CI still runs only library tests.
+[Warm release caches](../.github/workflows/warm-release-caches.yml) runs
+automatically on pushes to `main` that change `Cargo.lock`, a workspace or
+member `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml` or
+`.github/ci/AppImage.Dockerfile`. Pull requests and source-only pushes to
+`main` run only the library tests.
+
+The workflow builds and checks both desktop packages so future release tags
+can reuse caches from `main`. It skips artifact uploads and creates no tag or
+release. After cache eviction, open **Actions → Warm release caches → Run
+workflow** and select `main` to repopulate the caches manually.
 
 Linux releases cache a [separate Ubuntu 24.04 Docker image](../.github/ci/AppImage.Dockerfile)
 for native build and packaging dependencies. The runner mounts Rust and
 the verified AppImage tools separately. Older source revisions without this
 Dockerfile build directly on the runner. macOS builds run natively on Apple
-silicon. Both platforms cache Cargo release output across commits
-using keys based on the build environment, Rust toolchain and `Cargo.lock`.
-Cargo checks source and version changes on each run.
+silicon. Both platforms key the release build cache by build environment,
+Rust toolchain, lockfile, Cargo manifests and Cargo configuration. This
+captures feature changes even when `Cargo.lock` stays the same. Cargo
+checks source and version changes on each run.
 
 ## Supported Linux artifact
 
