@@ -1,0 +1,22 @@
+name: Warm release caches
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    uses: ./.github/workflows/linux-appimage.yml
+    with:
+      source_sha: ${{ github.sha }}
+      version: '0.0.0-cache'
+      upload_artifacts: false
+
+  macos:
+    uses: ./.github/workflows/macos-dmg.yml
+    with:
+      source_sha: ${{ github.sha }}
+      version: '0.0.0-cache'
+      upload_artifacts: false

@@ -9,6 +9,9 @@ on:
       source_sha:
         required: true
         type: string
+      upload_artifacts:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -91,13 +94,14 @@ jobs:
           restore-keys: |
             cargo-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-
 
-      - name: Cache Cargo build output
+      # Cargo checks source changes and the embedded version on every test and build.
+      - name: Cache Cargo release build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
-          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-profile-${{ hashFiles('Cargo.lock') }}-${{ inputs.source_sha }}
+          key: cargo-release-v3-${{ runner.os }}-${{ runner.arch }}-min-${{ env.MACOSX_DEPLOYMENT_TARGET }}-rust-${{ steps.rust-toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-profile-${{ hashFiles('Cargo.lock') }}-
+            cargo-release-v3-${{ runner.os }}-${{ runner.arch }}-min-${{ env.MACOSX_DEPLOYMENT_TARGET }}-rust-${{ steps.rust-toolchain.outputs.version }}-
 
       - name: Verify Native Shell macOS backend
         if: steps.release.outputs.package == 'jira-nsh'
@@ -232,6 +236,7 @@ jobs:
           printf 'Validated native Mach-O architecture: %s\n' "$mach_arches"
 
       - name: Upload DMG artifacts
+        if: inputs.upload_artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: jira-desk-macos-arm64
