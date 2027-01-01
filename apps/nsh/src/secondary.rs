@@ -146,7 +146,7 @@ fn settings_group(
         .child(
             view()
                 .gap_1()
-                .child(text(title).text_size(px(17.0)).font_weight(FontWeight(600)))
+                .child(text(title).text_size(px(15.0)).font_weight(FontWeight(600)))
                 .child(
                     text(description)
                         .text_size(px(13.0))
@@ -384,13 +384,10 @@ fn team_preferences_editor(
             text(move || {
                 format!(
                     "{} configured · maximum {MAX_TEAM_MEMBERS}",
-                    members_input
-                        .get()
-                        .lines()
-                        .filter(|line| !line.trim().is_empty())
-                        .count()
+                    configured_member_count(&members_input)
                 )
             })
+            .tabular_nums()
             .text_size(px(12.0))
             .text_color(SECONDARY_TEXT),
         )
@@ -902,6 +899,30 @@ mod tests {
     mod fixture_ui {
         use super::*;
         use nsh_engine::{EngineConfig, Root};
+
+        #[test]
+        fn settings_group_heading_sits_between_page_title_and_body() -> Result<(), String> {
+            let mut config = EngineConfig::new(Root::of::<SettingsWorstFixtureRoot>());
+            config.viewport = Size::new(px(720.0), px(900.0));
+            config.environment.window = config.viewport;
+            let mut app = crate::ui_test::start(config).expect("local settings fixture");
+            app.wait_for("role:tab[Team tracker]")?;
+            app.press("role:tab[Team tracker]")?;
+            app.wait_for("id:settings-group >> text:Team tracker")?;
+            let screen = app.screen();
+            let page = screen.span_style("text:Settings")?;
+            let group = screen.span_style("id:settings-group >> text:Team tracker")?;
+            let body = screen.span_style("text:Find teammates by name")?;
+            assert!(page.font_size > group.font_size && group.font_size >= body.font_size);
+            assert!(group.font_weight > body.font_weight);
+            assert!(
+                screen
+                    .span_style("text:5 configured · maximum")?
+                    .font_variant
+                    .has(nsh_core::FontVariant::TABULAR_NUMS)
+            );
+            Ok(())
+        }
 
         #[test]
         fn theme_previews_fit_the_group_and_preserve_selection_at_narrow_widths()
