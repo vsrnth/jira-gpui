@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - name: Validate release inputs
         shell: bash
@@ -124,6 +125,7 @@ jobs:
           cargo --version
 
       - name: Cache Cargo registry and git dependencies
+        if: ${{ steps.app.outputs.package == 'jira-gpui' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -133,14 +135,16 @@ jobs:
           restore-keys: |
             cargo-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-
 
-      - name: Cache Cargo debug build output
+      - name: Restore Cargo test dependencies from CI
         if: ${{ steps.app.outputs.package == 'jira-nsh' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: target/debug
-          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-ci-debug-${{ hashFiles('Cargo.lock') }}-${{ inputs.source_sha }}
+          path: |
+            ~/.cargo/registry
+            target/debug
+          key: cargo-tests-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-ci-debug-${{ hashFiles('Cargo.lock') }}-
+            cargo-tests-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Cache Cargo release build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

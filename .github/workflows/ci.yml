@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,12 +31,15 @@ jobs:
           sudo apt-get install --no-install-recommends -y build-essential cmake libgtk-4-dev pkg-config
           rustup toolchain install --no-self-update
 
+      # The Linux AppImage workflow restores this cache for its workspace tests.
       - name: Cache Cargo test dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             target/debug
-          key: lib-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: cargo-tests-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-tests-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - run: cargo test --workspace --lib --locked
