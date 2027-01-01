@@ -12,7 +12,6 @@ use std::{
 
 use jira_application::{AttachmentDownloadRequest, CancellationToken};
 use jira_domain::{AttachmentMetadata, IssueId};
-use nsh_base::button;
 use nsh_core::{file_dialog::SaveDialog, prelude::*};
 
 use crate::live_workspace::LiveWorkspace;
@@ -132,14 +131,14 @@ pub(super) fn download_button(
 ) -> impl IntoElement {
     let filename = sanitized_filename(&attachment.filename);
     let too_large = attachment.size_bytes > MAX_ATTACHMENT_DOWNLOAD_BYTES as u64;
-    button()
-        .accessibility_label(format!("Download attachment {filename}"))
+    super::issue_action(format!("Download attachment {filename}"))
+        .test_id("issue-attachment-download")
         .on_press(move || {
             if busy.get() {
                 return;
             }
             if too_large {
-                message.set("Attachment exceeds the 64 MiB download limit.".to_owned());
+                message.set("This file exceeds 64 MiB. Download it from Jira in your browser.".to_owned());
                 return;
             }
             let Some(workspace) = workspace.get() else {
@@ -172,7 +171,7 @@ pub(super) fn download_button(
                         }
                         Err(_) => {
                             busy.set(false);
-                            message.set("The save dialog could not be opened.".to_owned());
+                            message.set("Couldn’t open the save dialog. Try Download again or save the file from Jira in your browser.".to_owned());
                             return;
                         }
                     };
@@ -187,14 +186,14 @@ pub(super) fn download_button(
                         Ok(_) => {
                             busy.set(false);
                             message.set(
-                                "Jira returned an attachment larger than the download limit."
+                                "This file exceeds 64 MiB. Download it from Jira in your browser."
                                     .to_owned(),
                             );
                             return;
                         }
                         Err(_) => {
                             busy.set(false);
-                            message.set("Jira could not download that attachment.".to_owned());
+                            message.set("Couldn’t download the file. Check your connection and Jira access, then try Download again.".to_owned());
                             return;
                         }
                     };
@@ -213,7 +212,7 @@ pub(super) fn download_button(
                     .await;
                     busy.set(false);
                     if !matches!(write, Ok(Ok(()))) {
-                        message.set("Could not write the attachment to disk.".to_owned());
+                        message.set("Couldn’t save the file. Choose a writable folder with enough space and try Download again.".to_owned());
                         return;
                     }
                     message.set(format!("Saved {filename}."));

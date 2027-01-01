@@ -110,11 +110,18 @@ pub(super) fn person(name: &str) -> AnyElement {
         .into_element()
 }
 
-pub(super) fn empty_reader() -> impl IntoElement {
+pub(super) fn empty_reader(cache: Signal<super::CachedWorkspace>) -> impl IntoElement {
+    let empty = computed(move || cache.with(|cache| cache.issues.is_empty()));
     view()
         .test_id("issue-reader-empty")
         .role(AccessibilityRole::Summary)
-        .label("Select an issue or find an exact Jira key.")
+        .label(move || {
+            if empty.get() {
+                "Refresh Jira or find an exact Jira key."
+            } else {
+                "Select an issue or find an exact Jira key."
+            }
+        })
         .flex_col()
         .flex_1()
         .items_center()
@@ -135,9 +142,25 @@ pub(super) fn empty_reader() -> impl IntoElement {
                     ACCENT_TEXT,
                 )),
         )
-        .child(text("Select an issue").test_id("issue-reader-prompt").text_size(px(19.0)).font_weight(FontWeight(600)))
-        .child(text("Choose one from the list or find an exact Jira key.").text_center().text_size(px(14.0)).text_color(SECONDARY_TEXT))
         .child(
+            text(move || if empty.get() { "Find an issue" } else { "Select an issue" })
+                .test_id("issue-reader-prompt")
+                .text_size(px(19.0))
+                .font_weight(FontWeight(600)),
+        )
+        .child(
+            text(move || {
+                if empty.get() {
+                    "Enter an issue key in search and choose Find key, or refresh Jira."
+                } else {
+                    "Search the list or find an exact Jira key."
+                }
+            })
+            .text_center()
+            .text_size(px(14.0))
+            .text_color(SECONDARY_TEXT),
+        )
+        .child(when(move || !empty.get(), move || {
             view()
                 .flex_row()
                 .items_center()
@@ -145,7 +168,15 @@ pub(super) fn empty_reader() -> impl IntoElement {
                 .mt_2()
                 .text_size(px(12.0))
                 .text_color(SECONDARY_TEXT)
-                .child(text(nsh_core::element::key_label("mod+k")).rounded_md().px_2().py_1().border_1().border_color(HAIRLINE).bg(SUBTLE))
-                .child(text("Search cached issues")),
-        )
+                .child(
+                    text(nsh_core::element::key_label("mod+k"))
+                        .rounded_md()
+                        .px_2()
+                        .py_1()
+                        .border_1()
+                        .border_color(HAIRLINE)
+                        .bg(SUBTLE),
+                )
+                .child(text("Search cached issues"))
+        }))
 }

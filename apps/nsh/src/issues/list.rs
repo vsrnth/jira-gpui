@@ -287,7 +287,10 @@ mod tests {
                     .child(text("Filter results"))
                     .on_press(move || query.set("list-7".to_owned())),
             )
-            .child(super::super::search_field(query))
+            .child(super::super::search_field(
+                query,
+                context.issue_state.lookup,
+            ))
     }
 
     #[component]

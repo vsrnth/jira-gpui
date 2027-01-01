@@ -64,7 +64,8 @@ fn viewer(source: ImageSrc, label: String, open: Signal<bool>) -> impl IntoEleme
                         }))
                         .child(
                             text(move || format!("{:.0}%", zoom.get() * 100.0))
-                                .test_id("issue-image-scale"),
+                                .test_id("issue-image-scale")
+                                .tabular_nums(),
                         )
                         .child(tool_button("Zoom in", "issue-zoom-in", move || {
                             change_zoom(1.25)

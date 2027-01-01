@@ -270,6 +270,13 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
     app.type_text("id:issue-find-input", "CAFÉ").expect("type");
     app.wait_for("text:1 of 97")
         .expect("description plus all comments");
+    assert!(
+        app.screen()
+            .span_style("text:1 of 97")
+            .expect("counter style")
+            .font_variant
+            .has(nsh_core::FontVariant::TABULAR_NUMS)
+    );
     app.press("id:issue-find-previous").expect("previous wraps");
     app.wait_for("text:97 of 97").expect("last match");
     let nodes = app.screen().layout_nodes();
@@ -376,6 +383,13 @@ fn inline_and_gallery_open_same_local_image_and_offer_native_zoom() {
             .find(|node| node.test_id.as_deref() == Some("issue-image-enlarged"))
             .expect("enlarged image");
         assert!(image.bounds.size.width.0 > 480.0 && image.bounds.size.width.0 <= 720.0);
+        assert!(
+            app.screen()
+                .span_style("text:100%")
+                .expect("counter style")
+                .font_variant
+                .has(nsh_core::FontVariant::TABULAR_NUMS)
+        );
         app.press("id:issue-zoom-in").expect("zoom in");
         assert!(app.screen().sent(&nsh_core::Command::ZoomTo {
             scale: 1.25,

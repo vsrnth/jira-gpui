@@ -7,11 +7,44 @@ fn body_valid(body: &str) -> bool {
     !body.is_empty() && body.len() <= MAX_COMMENT_BYTES && body.chars().count() <= MAX_COMMENT_CHARS
 }
 
+/// Only an explicit Write action should move focus. A draft restored by
+/// selecting an issue or by a refresh must leave keyboard navigation alone.
+#[derive(Clone, Copy)]
+pub(super) struct EditorFocus {
+    panel: ElementRef,
+    input: ElementRef,
+    pending: Stored<bool>,
+}
+
+impl EditorFocus {
+    pub(super) fn new() -> Self {
+        Self {
+            panel: element_ref(),
+            input: element_ref(),
+            pending: stored(false),
+        }
+    }
+
+    pub(super) fn request(self) {
+        if self.input.node().is_none() {
+            self.pending.replace(true);
+            return;
+        }
+        self.input.focus();
+        self.panel.reveal(
+            RevealOptions::default()
+                .vertical(ScrollAlignment::Nearest)
+                .animated(false),
+        );
+    }
+}
+
 pub(super) fn composer(
     context: WorkspaceContext,
     id: IssueId,
     key: String,
     complete: bool,
+    focus: EditorFocus,
 ) -> AnyElement {
     let state = context.issue_state;
     // A different issue finishing a post must not remount the active editor.
@@ -32,29 +65,27 @@ pub(super) fn composer(
                     .gap_2()
                     .child(text(message))
                     .child(if unknown {
-                        button()
+                        issue_action("Refresh issue before comment retry")
                             .test_id("issue-comment-refresh")
-                            .accessibility_label("Refresh issue before comment retry")
                             .disabled(move || state.detail.with(|detail| detail.loading))
                             .on_press(move || recover(context, id.clone()))
                             .child(text("Refresh issue"))
                             .into_element()
                     } else {
-                        button()
-                            .accessibility_label("Edit comment after failure")
+                        issue_action("Edit comment after failure")
                             .on_press(move || state.set_post(&id, CommentPostState::Idle))
                             .child(text("Edit comment"))
                             .into_element()
                     })
                     .into_element()
             }
-            CommentPostState::Idle => editor(context, id.clone(), &key),
+            CommentPostState::Idle => editor(context, id.clone(), &key, focus),
         }
     })
     .into_element()
 }
 
-fn editor(context: WorkspaceContext, id: IssueId, key: &str) -> AnyElement {
+fn editor(context: WorkspaceContext, id: IssueId, key: &str, focus: EditorFocus) -> AnyElement {
     let state = context.issue_state;
     let draft_id = id.clone();
     let draft = computed(move || {
@@ -66,12 +97,21 @@ fn editor(context: WorkspaceContext, id: IssueId, key: &str) -> AnyElement {
     let post_id = id.clone();
     view()
         .test_id("issue-comment-editor")
+        .element_ref(&focus.panel)
+        .on_layout(move |_: &Bounds<Points>| {
+            if focus.pending.replace(false) {
+                focus.request();
+            }
+        })
         .flex_col()
         .gap_2()
+        .pb_2()
         .child(text("Add comment").font_weight(FontWeight(700)))
         .child(
             input()
                 .test_id("issue-comment-text")
+                .element_ref(&focus.input)
+                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                 .label("Comment text")
                 .placeholder("Write a Jira comment")
                 .multiline(true)
@@ -94,11 +134,13 @@ fn editor(context: WorkspaceContext, id: IssueId, key: &str) -> AnyElement {
                 }
             })
             .test_id("issue-comment-count")
+            .tabular_nums()
             .text_size(px(12.))
             .text_color(move || nsh_base::theme().muted_foreground),
         )
         .child(
             view()
+                .test_id("issue-comment-actions")
                 .flex_row()
                 .flex_wrap()
                 .gap_2()
@@ -423,7 +465,7 @@ mod fixtures {
                     .child(text("End session"))
                     .on_press(move || context.clear_session()),
             )
-            .child(composer(context, id, key, true))
+            .child(composer(context, id, key, true, EditorFocus::new()))
     }
 
     fn fixture(root: Root, os: Os) -> nsh_testing::Headless {

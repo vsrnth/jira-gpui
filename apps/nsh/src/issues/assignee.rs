@@ -95,6 +95,7 @@ fn picker_view(
         .child(
             input()
                 .test_id("issue-assignee-search")
+                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                 .label("Search assignable Jira users")
                 .placeholder("Search assignees")
                 .border_1()
@@ -106,9 +107,8 @@ fn picker_view(
                 .on_change(move |value: &str| query.set(value.to_owned())),
         )
         .child(
-            button()
+            issue_action("Close assignee picker")
                 .on_press(move || context.issue_state.assignee.set(AssigneeState::Idle))
-                .accessibility_label("Close assignee picker")
                 .child(text("Cancel")),
         )
         .child(dynamic(move || match search.matches.get() {

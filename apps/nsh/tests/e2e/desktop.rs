@@ -149,3 +149,139 @@ fn open_cached_issue(app: &mut Headless) -> Result<(), String> {
     inside(app, "issue-detail-heading", WIDTH, HEIGHT);
     Ok(())
 }
+
+// Tab until the intended control gains its focus ring. Observing the mounted
+// style avoids relying on a fixed count of links or actions before the target.
+fn tab_to_ring(app: &mut Headless, target: &str) -> Result<(), String> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let id = app.screen().id(target)?;
+    let reached = Arc::new(AtomicBool::new(false));
+    let observed = reached.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let nsh_core::MountItem::ViewStyle { id: node, style } = item
+                && *node == id
+                && style.effects.as_ref().is_some_and(|effects| {
+                    effects
+                        .box_shadows
+                        .iter()
+                        .any(|shadow| shadow.spread.0 >= 2.0)
+                })
+            {
+                observed.store(true, Ordering::Relaxed);
+            }
+        }
+    });
+    for _ in 0..32 {
+        app.press_key("tab")?;
+        if reached.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+    }
+    Err(format!("Tab never revealed a focus ring on {target}"))
+}
+
+#[test]
+fn keyboard_comment_menu_restores_focus_then_reveals_the_draft() -> Result<(), String> {
+    both_desktop_profiles(|os| workspace(os, compose_from_keyboard))
+}
+
+fn compose_from_keyboard(app: &mut Headless) -> Result<(), String> {
+    app.set_viewport(Size::new(px(1366.0), px(768.0)))?;
+    app.press(FEED)?;
+    tab_to_ring(app, "label:Comment options")?;
+    app.press_key("enter")?;
+    app.wait_for("id:issue-comment-options-menu")?;
+    assert!(
+        app.screen()
+            .matches("role:menuitem >> text:Hide comments and attachments")?
+    );
+    let menu = bounds(app, "issue-comment-options-menu");
+    let view = bounds(app, "issue-comment-view");
+    let write = bounds(app, "issue-comment-write");
+    assert!(view.origin.y.0 >= menu.origin.y.0);
+    assert!(view.origin.y.0 + view.size.height.0 <= write.origin.y.0);
+    assert!(write.origin.y.0 + write.size.height.0 <= menu.origin.y.0 + menu.size.height.0);
+    app.press_key("down")?;
+    app.press_key("escape")?;
+    assert!(!app.screen().matches("id:issue-comment-options-menu")?);
+    app.press_key("enter")?;
+    app.wait_for("label:Write comment")?;
+    app.press_key("down")?;
+    app.press_key("enter")?;
+    app.press_key("x")?;
+    assert_eq!(app.screen().input_text("label:Comment text")?, Some("x"));
+    assert!(app.screen().enabled("label:Review comment")?);
+    assert!(
+        app.screen()
+            .span_style("id:issue-comment-count >> text:characters")?
+            .font_variant
+            .has(nsh_core::FontVariant::TABULAR_NUMS)
+    );
+    assert_comment_actions_visible(app);
+    app.set_viewport(Size::new(px(1360.0), px(700.0)))?;
+    app.press("id:issue-comment-options-toggle")?;
+    app.press("id:issue-comment-write")?;
+    app.press_key("y")?;
+    assert_eq!(app.screen().input_text("label:Comment text")?, Some("xy"));
+    assert_comment_actions_visible(app);
+    app.press(PACKAGE)?;
+    app.press(FEED)?;
+    app.press_key("down")?;
+    assert!(
+        app.screen().selected(PACKAGE)?,
+        "a restored draft must not take focus from the list"
+    );
+    Ok(())
+}
+
+fn assert_comment_actions_visible(app: &Headless) {
+    let editor = bounds(app, "issue-comment-editor");
+    let actions = bounds(app, "issue-comment-actions");
+    assert!(editor.origin.y.0 >= bounds(app, "shell-header").size.height.0);
+    assert!(
+        actions.origin.y.0 + actions.size.height.0 + 7.5
+            <= bounds(app, "workspace-status-region").origin.y.0
+    );
+}
+
+#[test]
+fn download_shows_focus_before_keyboard_activation() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        let mut app = start(Root::of::<StressRoot>(), WIDTH, HEIGHT, os);
+        app.wait_for("id:issue-row-STRESS-1284")?;
+        app.press("id:issue-row-STRESS-1284")?;
+        tab_to_ring(&mut app, "id:issue-attachment-download")?;
+        app.press_key("enter")?;
+        app.wait_for("text:Connect to Jira before downloading attachments.")?;
+        Ok(())
+    })
+}
+
+#[test]
+fn lookup_feedback_tracks_the_cache_and_query() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        let mut app = start(Root::of::<StressRoot>(), WIDTH, HEIGHT, os);
+        app.wait_for("id:fixture-data-empty")?;
+        app.press("id:fixture-data-empty")?;
+        app.wait_for("label:Refresh Jira or find an exact Jira key.")?;
+        assert!(!app.screen().matches("text:Search cached issues")?);
+        app.press("id:fixture-data-demo")?;
+        app.type_text("id:issues-search", "abc")?;
+        app.press("id:issue-find-key")?;
+        let invalid = "text:Enter a valid Jira issue key.";
+        app.wait_for(invalid)?;
+        assert!(
+            app.screen()
+                .matches("text:Search the list or find an exact Jira key.")?
+        );
+        app.clear("id:issues-search")?;
+        app.type_text("id:issues-search", "DESK-184")?;
+        assert!(!app.screen().matches(invalid)?);
+        assert!(app.screen().matches(FEED)?);
+        Ok(())
+    })
+}

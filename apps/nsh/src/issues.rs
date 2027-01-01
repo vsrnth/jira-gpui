@@ -186,8 +186,7 @@ fn issue_refresh_button(
     on_start: impl Fn() + Clone + 'static,
     on_finish: impl Fn(bool) + Clone + 'static,
 ) -> impl IntoElement {
-    button()
-        .accessibility_label(accessibility_label)
+    issue_action(accessibility_label)
         .on_press(move || {
             let Some(workspace) = context.workspace.get() else {
                 return;
@@ -422,7 +421,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
                             view()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .child(search_field(issues_query)),
+                                .child(search_field(issues_query, lookup_state)),
                         )
                         .child(exact_lookup_button(context)),
                 )
@@ -516,7 +515,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
                             state.detail.is_none() && !state.loading && state.error.is_none()
                         })
                     },
-                    visuals::empty_reader,
+                    move || visuals::empty_reader(context.cached),
                 )
                 .otherwise(detail_pane);
                 crate::layout::split_panes_body_with_second_max(
@@ -609,8 +608,8 @@ fn lookup_key(context: WorkspaceContext, key: jira_domain::IssueKey) {
                     complete: true,
                     ..DetailState::default()
                 },
-                Err(_) => DetailState {
-                    error: Some("Jira could not find that issue. Check the key and your access, then try again.".to_owned()),
+                Err(error) => DetailState {
+                    error: Some(lookup_error(error.kind()).to_owned()),
                     ..DetailState::default()
                 },
             };
@@ -633,6 +632,19 @@ fn lookup_key(context: WorkspaceContext, key: jira_domain::IssueKey) {
     });
 }
 
+fn lookup_error(kind: jira_application::ErrorKind) -> &'static str {
+    use jira_application::ErrorKind::*;
+    match kind {
+        Authentication => "Jira rejected your login. Sign in again, then use Find key.",
+        Authorization | NotFound | InvalidInput => {
+            "Jira couldn’t open this issue. Check the key and your access, then use Find key again."
+        }
+        Offline => "Jira is unreachable. Check your connection, then use Find key again.",
+        RateLimited => "Jira’s request limit was reached. Wait a moment, then use Find key again.",
+        _ => "Jira couldn’t load the issue. Try Find key again in a moment.",
+    }
+}
+
 fn publish_lookup(state: IssueState, detail: DetailState) {
     state.select(exact_lookup_selected_issue(&detail));
     state.compact_detail.set(true);
@@ -640,7 +652,7 @@ fn publish_lookup(state: IssueState, detail: DetailState) {
     state.lookup.set(String::new());
 }
 
-fn search_field(query: Signal<String>) -> impl IntoElement {
+fn search_field(query: Signal<String>, lookup: Signal<String>) -> impl IntoElement {
     view()
         .relative()
         .w_full()
@@ -657,10 +669,13 @@ fn search_field(query: Signal<String>) -> impl IntoElement {
                 .py_2()
                 .rounded_md()
                 .border_1()
-                .border_color(HAIRLINE)
+                .border_color(crate::layout::CONTROL_OUTLINE)
                 .bg(PANEL)
                 .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-                .on_change(move |value: &str| query.set(value.to_owned())),
+                .on_change(move |value: &str| {
+                    lookup.set(String::new());
+                    query.set(value.to_owned());
+                }),
         )
         .child(search_mark())
 }
@@ -731,6 +746,7 @@ fn can_refresh_issue_detail(
 }
 
 fn failed_detail_read_state(previous: DetailState, issue_id: IssueId, denied: bool) -> DetailState {
+    let has_snapshot = previous.detail.is_some();
     DetailState {
         issue_id: Some(issue_id),
         detail: if denied && previous.complete {
@@ -742,9 +758,11 @@ fn failed_detail_read_state(previous: DetailState, issue_id: IssueId, denied: bo
         loading: false,
         error: Some(
             if denied {
-                "Jira no longer allows access to this issue."
+                "This issue is unavailable. Check the key and your Jira access, then reopen it."
+            } else if has_snapshot {
+                "Showing saved issue details. Check your connection and refresh Jira to try again."
             } else {
-                "Could not refresh issue details. Showing the last available issue data."
+                "Couldn’t load issue details. Check your connection and reopen the issue."
             }
             .to_owned(),
         ),
@@ -1522,6 +1540,7 @@ fn issue_section_trigger(
                 .gap_1()
                 .child(
                     text(format!("{label}  {count}"))
+                        .tabular_nums()
                         .text_size(px(14.0))
                         .font_weight(FontWeight(600)),
                 )
@@ -1562,46 +1581,15 @@ fn issue_section_trigger(
     trigger.into_element()
 }
 
-fn issue_comment_options_toggle(open: Signal<bool>, progress: AnimatedValue) -> impl IntoElement {
-    view()
-        .test_id("issue-comment-options-toggle")
-        .role(AccessibilityRole::Button)
-        .label("Comment options")
-        .tooltip(crate::layout::hint("Comment options").disabled(move || open.get()))
-        .focusable(true)
-        .accessibility_state(move || nsh_core::AccessibilityState {
-            expanded: Some(open.get()),
-            ..nsh_core::AccessibilityState::default()
-        })
-        .w(px(32.0))
-        .h(px(32.0))
-        .mr_3()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-        .on_press(move |event: &PressEvent| {
-            let opening = !open.get();
-            open.set(opening);
-            if opening && event.clicks > 0 && !reduce_motion() {
-                progress.set(0.0);
-                progress.timing(1.0, 150.0, crate::layout::UI_EASE_OUT);
-            } else {
-                progress.set(1.0);
-            }
-        })
-        .child(text("···"))
-}
-
 fn comment_options_row(
-    label: &'static str,
+    label: impl Fn() -> &'static str + Copy + 'static,
     id: &'static str,
     enabled: bool,
     action: impl Fn() + 'static,
 ) -> AnyElement {
-    button()
+    nsh_base::menu_item()
         .test_id(id)
-        .accessibility_label(label)
+        .accessibility_label(move || Some(label().into()))
         .disabled(!enabled)
         .w_full()
         .min_h(px(36.0))
@@ -1621,50 +1609,68 @@ fn comment_options_row(
             "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60",
         )
         .child(text(label))
-        .on_press(move |_: &()| action())
+        .on_select(action)
         .into_element()
 }
 
 fn comment_options_menu(
-    opacity: &impl Animated,
-    scale: &impl Animated,
-    view_label: &'static str,
+    open: Signal<bool>,
+    comments_open: Signal<bool>,
     write_enabled: bool,
     view_action: impl Fn() + 'static,
     write_action: impl Fn() + 'static,
-) -> AnyElement {
-    view()
-        .test_id("issue-comment-options-menu")
-        .role(AccessibilityRole::Menu)
-        .flex_col()
-        .items_stretch()
-        .self_end()
-        .gap_1()
-        .w(px(208.0))
-        .max_w(relative(1.0))
-        .p_1()
-        .mr_3()
-        .rounded_md()
-        .border_1()
-        .border_color(move || nsh_base::theme().border)
-        .bg(move || nsh_base::theme().background)
-        .shadow_lg()
-        .origin_top_right()
-        .bind_opacity(opacity)
-        .bind_scale(scale)
-        .child(comment_options_row(
-            view_label,
-            "issue-comment-view",
-            true,
-            view_action,
-        ))
-        .child(comment_options_row(
-            "Write comment",
-            "issue-comment-write",
-            write_enabled,
-            write_action,
-        ))
-        .into_element()
+) -> impl IntoElement {
+    nsh_base::menu()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &nsh_base::MenuEvent| {
+            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                open.set(*next);
+            }
+        })
+        .align(Align::End)
+        .margin(px(8.0))
+        .offset(px(4.0))
+        .popup_class(Some("rounded-md border border-border bg-background shadow-lg".into()))
+        .trigger(
+            view()
+                .test_id("issue-comment-options-toggle")
+                .role(AccessibilityRole::Button)
+                .label("Comment options")
+                .tooltip(crate::layout::hint("Comment options").disabled(move || open.get()))
+                .focusable(true)
+                .w(px(32.0))
+                .h(px(32.0))
+                .mr_3()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .app_class("hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary")
+                .child(text("···")),
+        )
+        .child(
+            view()
+                .test_id("issue-comment-options-menu")
+                .flex_col()
+                .gap_1()
+                .w(px(208.0))
+                .p_1()
+                .child(comment_options_row(
+                    move || if comments_open.get() {
+                        "Hide comments and attachments"
+                    } else {
+                        "View comments"
+                    },
+                    "issue-comment-view",
+                    true,
+                    view_action,
+                ))
+                .child(comment_options_row(
+                    || "Write comment",
+                    "issue-comment-write",
+                    write_enabled,
+                    write_action,
+                )),
+        )
 }
 
 fn detail_panel(
@@ -1704,17 +1710,10 @@ fn detail_panel(
     } else {
         0.0
     });
-    let menu_progress = animated_value(1.0);
-    let menu_opacity = menu_progress.interpolate(&[0.0, 1.0], &[0.85, 1.0]);
-    let menu_scale = menu_progress.interpolate(&[0.0, 1.0], &[0.97, 1.0]);
     effect(move || {
-        let reduce = reduce_motion();
-        if reduce {
+        if reduce_motion() {
             comments_chevron_rotation.set(if comments_open.get() { 90.0 } else { 0.0 });
             attachments_chevron_rotation.set(if attachments_open.get() { 90.0 } else { 0.0 });
-        }
-        if reduce || !comment_options_open.get() {
-            menu_progress.set(1.0);
         }
     });
     view()
@@ -1768,7 +1767,7 @@ fn detail_panel(
                                 return view()
                                     .flex_col()
                                     .gap_2()
-                                    .child(text(error))
+                                    .child(text(error).role(AccessibilityRole::Alert))
                                     .child(issue_refresh_button(
                                         IssueRecoveryContext {
                                             detail,
@@ -1807,7 +1806,7 @@ fn detail_panel(
                                     ))
                                     .into_element();
                             }
-                            return text(error).into_element();
+                            return text(error).role(AccessibilityRole::Alert).into_element();
                         }
                         return text("Select an issue or find an exact Jira key.").into_element();
                     };
@@ -2031,6 +2030,7 @@ fn detail_panel(
                                 .child(properties.child(links))
                         }
                     });
+                    let editor_focus = comments::EditorFocus::new();
                     let content = view()
                         .selectable(true)
                         .flex_col()
@@ -2121,43 +2121,36 @@ fn detail_panel(
                                     false,
                                     comments_chevron_rotation,
                                 ))
-                                .child(issue_comment_options_toggle(
+                                .child(comment_options_menu(
                                     comment_options_open,
-                                    menu_progress,
+                                    comments_open,
+                                    workspace.get().is_some() || cfg!(feature = "ui-automation"),
+                                    move || {
+                                        let open = !comments_open.get();
+                                        comments_open.set(open);
+                                        attachments_open.set(open);
+                                        let angle = if open { 90.0 } else { 0.0 };
+                                        comments_chevron_rotation.set(angle);
+                                        attachments_chevron_rotation.set(angle);
+                                    },
+                                    move || {
+                                        comments_open.set(true);
+                                        comments_chevron_rotation.set(90.0);
+                                        comment_composer_open.set(true);
+                                        editor_focus.request();
+                                    },
                                 ))
                                 .into_element()
                         } else {
                             view().into_element()
                         })
-                        .child(dynamic(move || {
-                            if !comment_options_open.get() {
-                                return None;
-                            }
-                            Some(comment_options_menu(
-                                &menu_opacity,
-                                &menu_scale,
-                                if comments_open.get() {
-                                    "Hide comments and attachments"
-                                } else {
-                                    "View comments"
-                                },
-                                workspace.get().is_some() || cfg!(feature = "ui-automation"),
-                                move || {
-                                    let open = !comments_open.get();
-                                    comments_open.set(open);
-                                    attachments_open.set(open);
-                                    comments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
-                                    attachments_chevron_rotation.set(if open { 90.0 } else { 0.0 });
-                                    comment_options_open.set(false);
-                                },
-                                move || {
-                                    comments_open.set(true);
-                                    comments_chevron_rotation.set(90.0);
-                                    comment_composer_open.set(true);
-                                    comment_options_open.set(false);
-                                },
-                            ))
-                        }))
+                        .child(comments::composer(
+                            context,
+                            issue.id.clone(),
+                            issue.key.to_string(),
+                            state.complete,
+                            editor_focus,
+                        ))
                         .child(dynamic({
                             let comments = std::rc::Rc::new(detail_view.comments.clone());
                             move || {
@@ -2220,19 +2213,12 @@ fn detail_panel(
                         }))
                         .child(text(move || download_message.get()));
                     content
-                        .child(comments::composer(
-                            context,
-                            issue.id.clone(),
-                            issue.key.to_string(),
-                            state.complete,
-                        ))
                         .child(rich_content::render_gallery(preview_images, image_labels))
                         .child(
                             (!state.complete && state.error.is_some() && workspace.get().is_some())
                                 .then(|| {
                                     let id = issue.id.clone();
-                                    button()
-                                        .accessibility_label("Retry loading issue details")
+                                    issue_action("Retry loading issue details")
                                         .on_press(move || {
                                             open_issue_detail(id.clone(), context, owner)
                                         })
@@ -2251,6 +2237,7 @@ fn detail_panel(
                             .into_element()
                         } else if let Some(error) = state.error.as_ref() {
                             text(error.clone())
+                                .role(AccessibilityRole::Alert)
                                 .test_id("issue-detail-refresh-status")
                                 .text_size(px(12.0))
                                 .text_color(move || nsh_base::theme().muted_foreground)
@@ -2266,6 +2253,15 @@ fn detail_panel(
 #[cfg(test)]
 mod comment_recovery_tests {
     use super::*;
+
+    #[test]
+    fn lookup_failures_distinguish_connectivity_from_missing_issues() {
+        use jira_application::ErrorKind;
+        assert!(lookup_error(ErrorKind::Offline).contains("Check your connection"));
+        assert!(lookup_error(ErrorKind::NotFound).contains("Check the key"));
+        assert!(lookup_error(ErrorKind::Authentication).contains("Sign in again"));
+        assert!(lookup_error(ErrorKind::RateLimited).contains("Wait a moment"));
+    }
 
     #[test]
     fn failed_uncertain_comment_refresh_restores_detail_and_keeps_retry_locked() {
@@ -2768,18 +2764,7 @@ mod accessibility_fixture_tests {
 
     #[component]
     fn CommentOptionsFixture() -> impl IntoElement {
-        let open = signal(false);
-        let progress = animated_value(1.0);
-        let opacity = progress.interpolate(&[0.0, 1.0], &[0.85, 1.0]);
-        let scale = progress.interpolate(&[0.0, 1.0], &[0.97, 1.0]);
-        view()
-            .child(issue_comment_options_toggle(open, progress))
-            .child(dynamic(move || {
-                if !open.get() {
-                    return view().into_element();
-                }
-                comment_options_menu(&opacity, &scale, "View comments", false, || {}, || {})
-            }))
+        comment_options_menu(signal(false), signal(false), false, || {}, || {})
     }
 
     #[test]
@@ -3118,7 +3103,7 @@ mod accessibility_fixture_tests {
             Ok(Some(false))
         );
         app.press("id:issue-comment-options-toggle")
-            .expect("rapid pointer reopen retargets the menu entrance");
+            .expect("rapid pointer reopen still opens the menu");
         assert_eq!(
             app.screen()
                 .accessibility_state("id:issue-comment-options-toggle")
@@ -3293,7 +3278,7 @@ mod accessibility_fixture_tests {
         app.press("id:fixture-refresh-failure")
             .expect("fixture switches to the transient refresh failure state");
         app.wait_for(
-            "text:Could not refresh issue details. Showing the last available issue data.",
+            "text:Showing saved issue details. Check your connection and refresh Jira to try again.",
         )
         .expect("failure is shown inline while cached content remains visible");
         assert!(
@@ -3356,9 +3341,9 @@ mod accessibility_fixture_tests {
     }
 }
 
-fn issue_action(label: &'static str) -> nsh_base::ButtonElement {
+fn issue_action(label: impl Into<SharedString>) -> nsh_base::ButtonElement {
     button()
-        .accessibility_label(label)
+        .accessibility_label(Some(label.into()))
         .px_2()
         .min_h(px(30.0))
         .justify_center()
@@ -3453,8 +3438,7 @@ fn watch_control(context: WorkspaceContext) -> impl IntoElement {
                 message,
                 unknown,
             } if error_id == issue_id => {
-                let reload = button()
-                    .accessibility_label("Reload watch status")
+                let reload = issue_action("Reload watch status")
                     .on_press(move || {
                         let Some(workspace) = workspace.get() else {
                             return;
@@ -3705,8 +3689,7 @@ fn transition_control(
                     )
                     .into_element()
                 } else {
-                    button()
-                        .accessibility_label("Dismiss status error")
+                    issue_action("Dismiss status error")
                         .on_press(move || state.set(TransitionState::Idle))
                         .child(text("Dismiss"))
                         .into_element()
@@ -3868,8 +3851,7 @@ fn assignee_control(context: WorkspaceContext) -> impl IntoElement {
                     )
                     .into_element()
                 } else {
-                    button()
-                        .accessibility_label("Dismiss assignee error")
+                    issue_action("Dismiss assignee error")
                         .on_press(move || state.set(AssigneeState::Idle))
                         .child(text("Dismiss"))
                         .into_element()

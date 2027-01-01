@@ -219,6 +219,7 @@ pub(super) fn dialog(reader: &reader::Reader, open: Signal<bool>) -> impl IntoEl
                                         }
                                     })
                                     .test_id("issue-find-count")
+                                    .tabular_nums()
                                     .flex_1(),
                                 )
                                 .child(tool_button("Previous", "issue-find-previous", move || {
