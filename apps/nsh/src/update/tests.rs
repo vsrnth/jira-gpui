@@ -89,11 +89,28 @@ fn explicit_check_reports_progress_recovers_and_opens_only_the_project_releases(
         assert!(bounds.origin.y.0 >= 0. && bounds.origin.y.0 + bounds.size.height.0 <= 420.);
     }
     assert!(app.screen().opened_urls().is_empty());
+    let copy = "role:button[Copy release link]";
+    assert_eq!(app.screen().matches(copy), Ok(false));
     app.fail_open_urls(RELEASES)
         .expect("simulate missing browser");
     app.press(releases).expect("explicit browser action");
-    app.wait_for("text:Couldn’t open GitHub in your browser.")
-        .expect("browser failure");
+    app.wait_for(
+        "text:Couldn’t open GitHub. Copy the release link and paste it into your browser.",
+    )
+    .expect("browser failure");
+    app.wait_for(copy).expect("copy fallback available");
+    let bounds = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("app-update-copy-link") && !node.hidden)
+        .expect("visible copy action")
+        .bounds;
+    assert!(bounds.origin.x.0 >= 0. && bounds.origin.x.0 + bounds.size.width.0 <= 320.);
+    assert!(bounds.size.height.0 >= 32. && bounds.origin.y.0 + bounds.size.height.0 <= 420.);
+    app.press(copy)
+        .expect("copy without opening another browser");
+    assert_eq!(app.screen().clipboard(), Some(RELEASES));
     assert_eq!(
         app.screen().opened_urls(),
         ["https://github.com/vsrnth/jira-gpui/releases"]
