@@ -59,10 +59,9 @@ fn edit_cache_key(site_id: &JiraSiteId, locator: &IssueLocator) -> EditCacheKey 
 
 /// Thread-safe development adapter for the application persistence ports.
 ///
-/// It gives the GPUI shell and application services a real adapter contract
-/// before SQLite migrations are introduced. No presentation code depends on
-/// this concrete type, so replacing it does not affect GPUI or a future Tauri
-/// frontend.
+/// The shell and application services can use this adapter without running
+/// SQLite migrations. Presentation code depends only on the ports, so it
+/// can use either store without changes.
 #[derive(Clone, Default)]
 pub struct InMemoryStore {
     state: Arc<RwLock<State>>,

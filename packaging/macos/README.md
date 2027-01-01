@@ -24,8 +24,8 @@ VERSION=0.1.34-local packaging/macos/build-dmg.sh
 ```
 
 Use an existing `target/release/jira-nsh` only when it was built for the
-current native host. The packaging script stages that binary under the
-established `jira-gpui` bundle executable name:
+current native host. The packaging script stages that binary under the name
+specified by `CFBundleExecutable` in the app's `Info.plist`.
 
 ```sh
 VERSION=0.1.34-local packaging/macos/build-dmg.sh --skip-build
@@ -89,8 +89,10 @@ hdiutil imageinfo "$dmg" >/dev/null
 mount_point="$(mktemp -d "${TMPDIR:-/tmp}/jira-desk-dmg-check.XXXXXXXX")"
 attached=$(hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$dmg" \
   | awk 'END { print $NF }')
-test -d "$mount_point/Jira Desk.app/Contents/MacOS"
-test -x "$mount_point/Jira Desk.app/Contents/MacOS/jira-gpui"
+contents="$mount_point/Jira Desk.app/Contents"
+test -d "$contents/MacOS"
+executable=$(plutil -extract CFBundleExecutable raw -o - "$contents/Info.plist")
+test -n "$executable" && test -x "$contents/MacOS/$executable"
 test -L "$mount_point/Applications"
 hdiutil detach "$attached" >/dev/null
 rmdir "$mount_point"

@@ -50,7 +50,7 @@ impl std::fmt::Display for SqliteOpenError {
 impl std::error::Error for SqliteOpenError {}
 
 /// Durable local storage. A single worker owns the SQLite connection, so no
-/// SQL runs on the GPUI executor or behind a connection mutex.
+/// SQL runs on the UI thread or behind a connection mutex.
 #[derive(Clone)]
 pub struct SqliteStore {
     worker: Arc<worker::Worker>,

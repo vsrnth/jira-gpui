@@ -43,8 +43,8 @@ impl IssueEditService {
     }
 
     /// Creates an issue-edit service backed by the durable edit-options cache.
-    /// Keeping the cache and clock behind application ports lets GPUI wire
-    /// SQLite in later without bringing persistence into this crate's logic.
+    /// The cache and clock ports let the shell supply a SQLite cache without
+    /// introducing a database dependency in this crate.
     pub fn new_with_cache(
         editor: Arc<dyn JiraIssueEditPort>,
         cache: Arc<dyn IssueEditCachePort>,

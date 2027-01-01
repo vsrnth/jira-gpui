@@ -1,9 +1,9 @@
 //! Jira Cloud HTTP transport for remote reads and explicitly confirmed comment, assignment,
 //! workflow-status, and watcher writes. Writes are dispatched once without automatic retries.
 //!
-//! The adapter owns a small Tokio runtime on a worker thread. This is intentional: GPUI and a
-//! future Tauri shell can poll the application ports without having to install or drive a Tokio
-//! reactor of their own. Credentials are held only in memory and are never persisted here.
+//! The adapter owns a small Tokio runtime on a worker thread so the shell can poll the
+//! application ports without installing or driving its own Tokio reactor. Credentials
+//! are held only in memory and are never persisted here.
 
 use std::{fmt, sync::Arc, time::Duration};
 

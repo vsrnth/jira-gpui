@@ -1,8 +1,8 @@
 //! UI- and infrastructure-independent application use cases.
 //!
 //! The crate owns orchestration and the contracts implemented by Jira, SQLite,
-//! desktop-notification, GPUI, and (potentially) Tauri adapters. It deliberately
-//! contains no executor, database, HTTP, or UI dependencies.
+//! desktop-notification, and UI adapters. It deliberately contains no executor,
+//! database, HTTP, or UI dependencies.
 
 mod attachment_diagnostics;
 mod cancellation;

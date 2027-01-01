@@ -354,7 +354,7 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> Timestamp;
 }
 
-/// Bridges background use cases to a GPUI/Tauri foreground dispatcher.
+/// Bridges background use cases to the shell's foreground dispatcher.
 pub trait ApplicationEventSink: Send + Sync {
     fn publish(&self, event: ApplicationEvent);
 }

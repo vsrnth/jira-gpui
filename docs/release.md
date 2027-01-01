@@ -27,8 +27,8 @@ checks formatting, runs workspace tests and Clippy, and builds the x86_64
 Wayland AppImage. The [macOS jobs](../.github/workflows/macos-dmg.yml) run
 release-mode app tests and build native DMGs for arm64 (`macos-26`) and
 x86_64 (`macos-15-intel`) with a macOS 14.0 deployment target.
-Historical tags that predate `apps/nsh` build the original
-GPUI package. Both platforms retain the executable name `jira-gpui`.
+Tags that predate `apps/nsh` build the original desktop package. Both
+platforms retain the original executable name for compatibility.
 
 After all three packages pass validation, the workflow publishes them
 together with their SHA-256 checksum files and generated release notes on
@@ -63,10 +63,9 @@ VERSION=0.1.4-local \
 `APPIMAGE_RUNTIME` is optional for local experiments but should be a pinned,
 verified runtime for reproducible builds. The script refuses to overwrite an
 existing AppImage or checksum. It produces an AppImage and adjacent SHA-256
-checksum. The build stages the Native Shell binary using the established
-`jira-gpui` executable basename to preserve desktop registration and artifact
-compatibility; the current Cargo package remains `jira-nsh`. AppImage
-inspection works without FUSE; see the packaging README for exact commands.
+checksum. The build stages the `jira-nsh` binary under the name specified
+in the desktop entry to preserve existing registrations. See the packaging
+README for commands to inspect the AppImage without FUSE.
 The Linux release job provides a compatibility launcher for Ubuntu 24.04's
 ImageMagick 6.
 
@@ -99,7 +98,9 @@ hdiutil imageinfo "$dmg" >/dev/null
 mount_point="$(mktemp -d "${TMPDIR:-/tmp}/jira-desk-dmg-check.XXXXXXXX")"
 attached=$(hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$dmg" \
   | awk 'END { print $NF }')
-test -x "$mount_point/Jira Desk.app/Contents/MacOS/jira-gpui"
+contents="$mount_point/Jira Desk.app/Contents"
+executable=$(plutil -extract CFBundleExecutable raw -o - "$contents/Info.plist")
+test -n "$executable" && test -x "$contents/MacOS/$executable"
 test -L "$mount_point/Applications"
 hdiutil detach "$attached" >/dev/null
 rmdir "$mount_point"
@@ -210,9 +211,8 @@ involving remote Jira data or permissions require a test account.
   after image fallback cases. Confirm safe fixed-schema categories, no Jira
   IDs, URLs, file names, user text, payloads or raw errors, 256 KiB active plus
   one backup rotation, directory mode `0700`, and log mode `0600`. Missing or
-  unwritable logs must not prevent startup. The historical
-  `gpui_decode_fallback` category name remains for compatibility with existing
-  diagnostic records.
+  unwritable logs must not prevent startup. Confirm that image decode
+  fallbacks still use the same category name as earlier diagnostic records.
 - On native macOS, verify native window behavior, keyring save/load, selected
   destination file picking, and data/log locations under
   `~/Library/Application Support/dev.jiradesk.JiraDesk` and

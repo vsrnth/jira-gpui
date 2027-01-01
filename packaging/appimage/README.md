@@ -66,11 +66,10 @@ packaging/appimage/build-appimage.sh ${build_args:+$build_args}
 Keep this shell open while using `$tool_dir`; its cleanup trap removes only
 that exact temporary directory when the shell exits. Set `SKIP_BUILD=1` before
 running the block only to build the `jira-nsh` binary explicitly and select the
-optional `--skip-build` path. The packaging script copies that release binary
-to the established `jira-gpui` executable name used by AppRun, the desktop
-entry, and per-user desktop registration. Use a fresh version for each build.
-The script refuses to overwrite either an existing AppImage or its adjacent
-checksum.
+optional `--skip-build` path. The packaging script stages that release binary
+under the name used by AppRun and the desktop entry. Use a fresh version for
+each build. The script refuses to overwrite either an existing AppImage or
+its adjacent checksum.
 
 The output is `dist/Jira_Desk-${VERSION}-x86_64.AppImage` with an adjacent
 SHA-256 checksum. The [release and validation snapshot](../../docs/release.md)
@@ -105,16 +104,18 @@ cd "$extract_dir"
 "$appimage" --appimage-extract >/dev/null
 appdir="$extract_dir/squashfs-root"
 
-test -x "$appdir/usr/bin/jira-gpui"
-test -f "$appdir/usr/share/applications/dev.jiradesk.JiraDesk.desktop"
+desktop="$appdir/usr/share/applications/dev.jiradesk.JiraDesk.desktop"
+test -f "$desktop"
+desktop-file-validate "$desktop"
+executable=$(sed -n 's/^Exec=\([[:alnum:]_-]*\) %u$/\1/p' "$desktop")
+test -n "$executable"
+test -x "$appdir/usr/bin/$executable"
 test -f "$appdir/usr/share/metainfo/dev.jiradesk.JiraDesk.metainfo.xml"
-test -f "$appdir/usr/share/licenses/jira-gpui/LICENSE"
+test -f "$appdir/usr/share/licenses/$executable/LICENSE"
 test -f "$appdir/dev.jiradesk.JiraDesk.png"
 test -f "$appdir/usr/lib/libxkbcommon.so.0"
 test -e "$appdir/.DirIcon"
 
-desktop-file-validate \
-    "$appdir/usr/share/applications/dev.jiradesk.JiraDesk.desktop"
 xmllint --noout \
     "$appdir/usr/share/metainfo/dev.jiradesk.JiraDesk.metainfo.xml"
 file "$appdir/dev.jiradesk.JiraDesk.png"
@@ -124,7 +125,7 @@ test "$(magick identify -format '%wx%h' "$appdir/dev.jiradesk.JiraDesk.png")" = 
 ldd_status=0
 if ldd_output=$(
     LD_LIBRARY_PATH="$appdir/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-        ldd "$appdir/usr/bin/jira-gpui" 2>&1
+        ldd "$appdir/usr/bin/$executable" 2>&1
 ); then
     :
 else
@@ -181,9 +182,9 @@ content-addressed `dev.jiradesk.JiraDesk-<fingerprint>.png` path, so changing
 icon content also changes GNOME Shell's cache key. Older fingerprint variants
 are not deleted automatically. Jira Desk leaves the icon cache alone.
 
-The embedded template uses `Exec=jira-gpui %u`. The per-user copy keeps
-`%u` after the quoted AppImage path so the desktop can forward a
-`jiradesk://issue/ABC-123` link. Both advertise `x-scheme-handler/jiradesk`.
+The embedded template's `Exec` field passes `%u` to the packaged executable.
+The per-user copy keeps `%u` after the quoted AppImage path so the desktop can
+forward a `jiradesk://issue/ABC-123` link. Both advertise `x-scheme-handler/jiradesk`.
 When the desktop entry changes and the applications directory already
 contains `mimeinfo.cache`, Jira Desk tries to refresh that cache with
 `update-desktop-database`. It leaves the default handler unchanged.

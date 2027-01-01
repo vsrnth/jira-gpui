@@ -17,7 +17,7 @@
 ## Working agreement
 
 1. Inspect the relevant code and repository instructions before assigning work.
-2. Keep the domain and application crates independent of GPUI, Tauri, HTTP clients, and persistence frameworks.
+2. Keep the domain and application crates independent of UI frameworks (including Tauri), HTTP clients, and persistence frameworks.
 3. Delegate every implementation and code-writing task to subagents, whether or not parallel execution is useful. The root orchestrator may inspect code and request revisions.
 4. The root orchestrator must review all resulting diffs for architecture, correctness, security, and unintended changes.
 5. Run formatting, focused tests, workspace tests, and Clippy as appropriate before committing.
