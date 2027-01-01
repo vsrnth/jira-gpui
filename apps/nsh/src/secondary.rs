@@ -798,7 +798,7 @@ mod tests {
         context.cached.set(CachedWorkspace { issues, events });
         context.users.set(sample_users());
         context.configured.set(true);
-        context.window_width.set(390.0);
+        context.window_width.set(720.0);
         render_updates(context, signal(false))
     }
 
@@ -894,7 +894,7 @@ mod tests {
         #[test]
         fn theme_previews_fit_the_group_and_preserve_selection_at_narrow_widths()
         -> Result<(), String> {
-            for width in [320.0, 720.0, 1200.0] {
+            for width in [720.0, 1200.0] {
                 let mut config = EngineConfig::new(Root::of::<SettingsFixtureRoot>());
                 config.viewport = Size::new(px(width), px(760.0));
                 config.environment.window = config.viewport;
@@ -931,9 +931,11 @@ mod tests {
 
         #[test]
         fn activity_selection_opens_local_reader_and_back_restores_list() {
-            let mut app =
-                crate::ui_test::start(EngineConfig::new(Root::of::<ActivityFixtureRoot>()))
-                    .expect("fixture activity screen starts without Jira access");
+            let mut config = EngineConfig::new(Root::of::<ActivityFixtureRoot>());
+            config.viewport = Size::new(px(720.0), px(900.0));
+            config.environment.window = config.viewport;
+            let mut app = crate::ui_test::start(config)
+                .expect("fixture activity screen starts without Jira access");
             app.wait_for("id:updates-screen")
                 .expect("activity screen is visible");
             app.wait_for("id:update-group")
@@ -963,7 +965,7 @@ mod tests {
                 .into_iter()
                 .find(|node| node.test_id.as_deref() == Some("updates-screen"))
                 .expect("activity screen has a stable layout id");
-            assert!(screen.bounds.size.width.0 <= 390.0);
+            assert!(screen.bounds.size.width.0 <= 720.0);
             assert!(!screen.hidden);
         }
 
@@ -1113,6 +1115,8 @@ mod tests {
         #[test]
         fn settings_exposes_name_search_and_removable_team_preferences() {
             let mut config = EngineConfig::new(Root::of::<SettingsFixtureRoot>());
+            config.viewport = Size::new(px(720.0), px(900.0));
+            config.environment.window = config.viewport;
             config.environment.os = nsh_core::platform::Os::MacOs;
             config.environment.idiom = nsh_core::platform::Idiom::Desktop;
             let mut app =

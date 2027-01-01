@@ -5,7 +5,7 @@ use jira_domain::{EventId, IssueKey};
 use nsh_engine::{EngineConfig, Root};
 
 const COUNT: usize = 1000;
-const WIDTH: f32 = 390.0;
+const WIDTH: f32 = 720.0;
 const HEIGHT: f32 = 760.0;
 
 fn tickets() -> CachedWorkspace {

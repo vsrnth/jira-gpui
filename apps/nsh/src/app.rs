@@ -681,13 +681,12 @@ fn workspace_shell(
 ) -> impl IntoElement {
     let site_label = context.site_label;
     let user = context.authenticated_user;
-    let nav_button =
-        |label: &'static str,
-         selected_section: Section,
-         section: Signal<Section>,
-         id: &'static str| {
-            let selected = move || section.get() == selected_section;
-            button()
+    let nav_button = |label: &'static str,
+                      selected_section: Section,
+                      section: Signal<Section>,
+                      id: &'static str| {
+        let selected = move || section.get() == selected_section;
+        button()
             .test_id(id)
             .accessibility_label(label)
             .selected(selected)
@@ -695,7 +694,7 @@ fn workspace_shell(
             .min_w(px(44.0))
             .items_center()
             .justify_center()
-            .px(move || px(if nsh_core::element::window().width.0 < 360.0 { 4.0 } else { 8.0 }))
+            .px_2()
             .rounded_md()
             .bg(move || {
                 if selected() {
@@ -720,7 +719,7 @@ fn workspace_shell(
                     .font_weight(FontWeight(if selected() { 600 } else { 400 }))
             }))
             .on_press(move |_: &()| section.set(selected_section))
-        };
+    };
     let palette_open = signal(false);
     on_key("mod+k", move |_| palette_open.set(true));
     view()
@@ -2241,6 +2240,14 @@ mod ui_automation_tests {
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
 
+    fn compact_config(root: Root) -> EngineConfig {
+        let mut config = EngineConfig::new(root);
+        config.viewport = nsh_core::Size::new(px(720.0), px(900.0));
+        config.environment.window = config.viewport;
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        config
+    }
+
     #[test]
     fn onboarding_scroll_bounces_follow_reduce_motion_environment() {
         use std::sync::{Arc, Mutex};
@@ -2262,7 +2269,7 @@ mod ui_automation_tests {
             }
         }
 
-        let mut config = EngineConfig::new(Root::of::<FixtureOnboardingRoot>());
+        let mut config = compact_config(Root::of::<FixtureOnboardingRoot>());
         config.environment.os = Os::MacOs;
         config.environment.reduce_motion = false;
         let mut environment = config.environment;
@@ -2292,7 +2299,7 @@ mod ui_automation_tests {
 
     #[test]
     fn onboarding_has_semantic_identity_and_fits_a_narrow_window() {
-        let mut app = crate::ui_test::start(EngineConfig::new(Root::of::<FixtureOnboardingRoot>()))
+        let mut app = crate::ui_test::start(compact_config(Root::of::<FixtureOnboardingRoot>()))
             .expect("fixture app starts headlessly");
         app.wait_for("id:onboarding-screen")
             .expect("onboarding is visible");
@@ -2320,8 +2327,9 @@ mod ui_automation_tests {
             .find(|node| node.test_id.as_deref() == Some("onboarding-card"))
             .expect("onboarding card has a stable test id");
         assert!(
-            card.bounds.size.width.0 <= 390.0,
-            "card fits the headless phone width"
+            card.bounds.origin.x.0 >= 0.0
+                && card.bounds.origin.x.0 + card.bounds.size.width.0 <= 720.0,
+            "card fits the minimum desktop width"
         );
         assert!(!card.hidden);
     }
@@ -2362,7 +2370,7 @@ mod ui_automation_tests {
 
         let sink = InputSecuritySink::default();
         let recorded = sink.0.clone();
-        let config = EngineConfig::new(Root::of::<FixtureOnboardingRoot>());
+        let config = compact_config(Root::of::<FixtureOnboardingRoot>());
         let _engine = LocalEngine::start(config, ApproxTextEngine, sink)
             .expect("onboarding input fixture starts locally");
 
@@ -2387,7 +2395,7 @@ mod ui_automation_tests {
 
     #[test]
     fn fixture_workspace_navigation_preserves_screen_identity_and_width() {
-        let mut app = crate::ui_test::start(EngineConfig::new(Root::of::<FixtureWorkspaceRoot>()))
+        let mut app = crate::ui_test::start(compact_config(Root::of::<FixtureWorkspaceRoot>()))
             .expect("fixture app starts headlessly");
         app.wait_for("id:workspace-shell")
             .expect("workspace shell is visible");
@@ -2451,8 +2459,8 @@ mod ui_automation_tests {
             .find(|node| node.test_id.as_deref() == Some("workspace-shell"))
             .expect("workspace shell has a stable test id");
         assert!(
-            shell.bounds.size.width.0 <= 390.0,
-            "shell fits the headless phone width"
+            (shell.bounds.size.width.0 - 720.0).abs() <= 0.5,
+            "shell fills the minimum desktop width"
         );
         assert!(!shell.hidden);
     }
@@ -2461,7 +2469,7 @@ mod ui_automation_tests {
     fn compact_shell_keeps_navigation_targets_and_refresh_reachable() {
         use nsh_core::Size;
 
-        for width in [390.0, 720.0] {
+        for width in [720.0, 759.0] {
             let mut config = EngineConfig::new(Root::of::<FixtureCompactWorkspaceRoot>());
             config.viewport = Size::new(px(width), px(844.0));
             config.environment.window = config.viewport;
@@ -2567,7 +2575,7 @@ mod ui_automation_tests {
 
         for (width, height, root) in [
             (
-                390.0,
+                720.0,
                 844.0,
                 Root::of::<FixtureCompactWorkspaceStatusRoot>(),
             ),
@@ -2596,7 +2604,7 @@ mod ui_automation_tests {
                 app.screen().texts().contains(&"Connected. Could not save your Jira login securely (The local system keyring returned a detailed diagnostic explaining that the requested credential operation could not be completed); sign in again next time."),
                 "the complete connection warning remains available to assistive technology"
             );
-            if width < 500.0 {
+            if crate::layout::compact(width) {
                 app.scroll("id:workspace-status-region", px(24.0))
                     .expect("long status remains reachable by scrolling its reserved region");
             }
@@ -2616,7 +2624,7 @@ mod ui_automation_tests {
                 .bounds
         }
 
-        for (width, height) in [(390.0, 844.0), (1440.0, 900.0)] {
+        for (width, height) in [(720.0, 844.0), (1440.0, 900.0)] {
             let mut config = EngineConfig::new(Root::of::<FixtureOnboardingErrorRoot>());
             config.viewport = Size::new(px(width), px(height));
             config.environment.window = config.viewport;
@@ -2659,7 +2667,7 @@ mod ui_automation_tests {
                 app.screen().texts().contains(&expected_status.as_str()),
                 "the complete connection status remains available to assistive technology"
             );
-            if width < 500.0 {
+            if crate::layout::compact(width) {
                 app.scroll("id:onboarding-error", px(24.0)).expect(
                     "long connection feedback remains reachable through the onboarding scroll",
                 );

@@ -32,12 +32,12 @@ fn activity_empty_states_explain_how_to_recover_and_preserve_open_history() -> R
         assert!(!text(&app, "Choose an update"));
         inside(&app, "activity-list-empty", 1360.0, 800.0);
         inside(&app, "activity-reader-prompt", 1360.0, 800.0);
-        app.set_viewport(Size::new(px(320.0), px(780.0)))?;
+        app.set_viewport(Size::new(px(720.0), px(780.0)))?;
         assert!(
             app.screen()
                 .matches(&format!("id:update-list >> text:{guidance}"))?
         );
-        inside(&app, "activity-list-empty", 320.0, 780.0);
+        inside(&app, "activity-list-empty", 720.0, 780.0);
         app.press("id:updates-filter-all")?;
         app.wait_for("id:update-select-issue >> nth=0")?;
         app.set_viewport(Size::new(px(1360.0), px(800.0)))?;

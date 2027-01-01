@@ -27,6 +27,7 @@ use nsh_platform_macos as platform;
 use crate::workspace::WorkspaceContext;
 pub(crate) use preferences::{restore_appearance, save_appearance, settings};
 
+const MIN_WINDOW_WIDTH: i32 = 720;
 const APP_ID: &str = "dev.jiradesk.JiraDesk";
 const BACKGROUND: &str = "desktop.keepRunning";
 const SCHEME: &str = "jiradesk";
@@ -51,15 +52,14 @@ pub fn run() -> std::process::ExitCode {
 
 fn launch(fixture: bool) -> (Root, platform::AppOptions) {
     let mut root = Root::of::<crate::App>();
+    let mut window = MainWindowOptions::default();
+    // NSH rejects a zero minimum in either dimension. Leave height at one point.
+    window.attributes.min_size = Some(Some(Size::new(px(MIN_WINDOW_WIDTH as f32), px(1.0))));
     if !fixture {
-        let mut window = MainWindowOptions::default();
         window.restore_bounds = true;
         // Keep close and quit distinct, including when the tray is unavailable.
         window.attributes.close_on_press = Some(false);
-        root = root
-            .app_id(APP_ID)
-            .url_schemes([SCHEME])
-            .main_window(window);
+        root = root.app_id(APP_ID).url_schemes([SCHEME]);
     }
     let options = platform::AppOptions {
         app_id: APP_ID.to_owned(),
@@ -73,14 +73,14 @@ fn launch(fixture: bool) -> (Root, platform::AppOptions) {
         login_item: !fixture,
         ..Default::default()
     };
-    (root, options)
+    (root.main_window(window), options)
 }
 
 fn initial_window_size(fixture: bool) -> (i32, i32) {
     if fixture {
         for arg in std::env::args() {
             match arg.strip_prefix("--fixture=").unwrap_or(&arg) {
-                "workspace-compact" => return (720, 900),
+                "workspace-compact" => return (MIN_WINDOW_WIDTH, 900),
                 "workspace-wide" => return (2400, 1100),
                 _ => {}
             }

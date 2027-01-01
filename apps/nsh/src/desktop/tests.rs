@@ -13,7 +13,17 @@ fn live_launch_restores_the_application_window_and_fixtures_are_isolated() {
     assert!(options.single_instance);
     let (fixture, options) = launch(true);
     assert_eq!(options.size, (1360, 800));
-    assert!(fixture.main_window_ref().is_none());
+    let preview = fixture.main_window_ref().expect("fixture window");
+    assert!(!preview.restore_bounds);
+    assert_eq!(preview.attributes.close_on_press, None);
+    for window in [main, preview] {
+        let mut attributes = window.attributes.clone();
+        assert!(attributes.sanitize());
+        assert_eq!(
+            attributes.min_size,
+            Some(Some(Size::new(px(720.0), px(1.0))))
+        );
+    }
     assert!(fixture.app_id_ref().is_none());
     assert!(!options.login_item);
     #[cfg(target_os = "linux")]
@@ -62,7 +72,7 @@ mod headless {
 
     #[test]
     fn settings_controls_are_accessible_bounded_and_local_in_preview() {
-        for width in [480.0, 1040.0] {
+        for width in [720.0, 1040.0] {
             let mut config = EngineConfig::new(Root::of::<DesktopRoot>());
             config.viewport = Size::new(px(width), px(760.0));
             config.environment.window = config.viewport;

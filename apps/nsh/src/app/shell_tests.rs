@@ -27,10 +27,10 @@ fn bounds(app: &Headless, id: &str) -> Bounds<Points> {
 }
 
 #[test]
-fn setup_controls_wrap_within_the_card_on_a_narrow_window() -> Result<(), String> {
+fn setup_controls_fit_the_card_at_minimum_window_width() -> Result<(), String> {
     let mut app = crate::ui_test::start(config(Root::of::<FixtureOnboardingRoot>(), Os::MacOs))
         .expect("fixture");
-    app.set_viewport(Size::new(px(320.0), px(780.0)))?;
+    app.set_viewport(Size::new(px(720.0), px(780.0)))?;
     app.wait_for("label:Remember login in the system keyring")?;
     let card = bounds(&app, "onboarding-card");
     let site = bounds(&app, "onboarding-site");
@@ -56,11 +56,11 @@ fn setup_controls_wrap_within_the_card_on_a_narrow_window() -> Result<(), String
 }
 
 #[test]
-fn narrow_navigation_and_all_fixture_choices_remain_reachable() -> Result<(), String> {
+fn minimum_width_navigation_and_all_fixture_choices_remain_reachable() -> Result<(), String> {
     let mut app =
         crate::ui_test::start(config(Root::of::<crate::fixtures::StressRoot>(), Os::Linux))
             .expect("fixture");
-    app.set_viewport(Size::new(px(320.0), px(780.0)))?;
+    app.set_viewport(Size::new(px(720.0), px(780.0)))?;
     app.wait_for("id:shell-nav")?;
     assert!(app.screen().matches("label:Refresh Jira")?);
     let first = bounds(&app, "nav-issues");
@@ -70,11 +70,11 @@ fn narrow_navigation_and_all_fixture_choices_remain_reachable() -> Result<(), St
             (nav.origin.y.0 - first.origin.y.0).abs() <= 1.0,
             "{id} stays on the same row"
         );
-        assert!(nav.origin.x.0 + nav.size.width.0 <= 320.5);
+        assert!(nav.origin.x.0 + nav.size.width.0 <= 720.5);
     }
     for fixture in sample_data::FixtureData::ALL {
         let target = bounds(&app, fixture.control_id());
-        assert!(target.origin.x.0 + target.size.width.0 <= 320.5);
+        assert!(target.origin.x.0 + target.size.width.0 <= 720.5);
         assert!(target.origin.y.0 + target.size.height.0 <= 780.5);
     }
     app.press("id:fixture-data-one")?;

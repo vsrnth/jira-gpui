@@ -148,7 +148,7 @@ mod geometry_tests {
     }
 
     #[test]
-    fn unread_count_reservation_keeps_filters_stable_at_phone_and_desktop_widths() {
+    fn unread_count_reservation_keeps_filters_stable_at_narrow_and_wide_toolbar_widths() {
         for width in [390.0, 1440.0] {
             let mut config = EngineConfig::new(Root::of::<ActivityToolbarFixtureRoot>());
             config.viewport = Size::new(px(width), px(900.0));

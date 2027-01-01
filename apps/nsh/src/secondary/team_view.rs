@@ -158,7 +158,7 @@ mod compact_header_geometry_tests {
 
     #[test]
     fn compact_team_header_keeps_title_and_actions_inside_viewport() {
-        for width in [390.0, 320.0] {
+        for width in [720.0, 759.0] {
             let mut config = EngineConfig::new(Root::of::<TeamHeaderFixtureRoot>());
             config.viewport = Size::new(px(width), px(760.0));
             config.environment.window = config.viewport;
