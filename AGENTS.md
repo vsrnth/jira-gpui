@@ -43,8 +43,8 @@
    cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace --fixture-data demo
    ```
 
-2. Tune at the default 1360×800, a 1440×900 laptop and a 1920×1080 monitor. Add 1366×768 for limited vertical space. For native captures, compare before and after in light and dark mode with the same fixture, selection, window size and pane widths.
-3. Open **DESK-184**. Keep the sidebar, list and reader visible together. Check how many rows fit while keys, summaries and controls stay legible. Try keyboard and mouse navigation, then resize the list and window. Verify that Details reflows without clipping or losing the selection or draft. Treat narrow single-pane layouts, including 320px, as fallback regression checks only.
+2. Design primarily for windows at least 960 logical points wide. Tune at the default 1360×800, a 1440×900 laptop and a 1920×1080 monitor. Add 1366×768 for limited vertical space. For native captures, compare before and after in light and dark mode with the same fixture, selection, window size and pane widths.
+3. Open **DESK-184**. Keep the sidebar, list and reader visible together. Check how many rows fit while keys, summaries and controls stay legible. Try keyboard and mouse navigation, then resize the list and window. Verify that Details reflows without clipping or losing the selection or draft. Check the navigation rail at 1,020 points of window width and the single-pane fallback below 760 points of workspace content. Test the main window down to its 720-point minimum. Keep narrow component and pane checks, including 320-point detail panes.
 4. Run the focused headless journey below alongside tests for the changed view, even without a desktop. If a desktop is unavailable, report native rendering as unverified and continue. See the [UI testing guide](docs/ui-automation.md) for traces and benchmarks.
 
    ```bash

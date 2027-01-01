@@ -199,11 +199,14 @@ remotely and held in memory; comment bodies are not persisted across restart.
 
 ## Desktop integration
 
-Below 760 px of workspace content, Jira Desk shows one pane at a time with a
-Back action. At 760 px or wider, it shows a resizable list/detail split. At a
-full window width of 1,020 px or more, the shell adds its navigation rail and
-measures the content viewport separately from that rail. Resizing therefore
-can switch the pane layout independently of the outer shell navigation.
+The main window has a minimum width of 720 logical points in both live and
+preview modes. The primary design target is 960 points or wider. Individual
+panes have separate limits, including a 320-point minimum for the detail pane.
+
+At a window width of 1,020 points or more, Jira Desk adds a navigation rail.
+The workspace measures the remaining content width separately. Below 760
+points of content, it shows one pane at a time with a Back action. At 760
+points or more, it shows a resizable list/detail split.
 
 Choose a theme in **Settings → Appearance**. Jira Desk remembers the theme,
 sidebar state, pane widths and window size. macOS can restore window position.

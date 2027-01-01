@@ -119,15 +119,19 @@ For an extra-wide window, use `--fixture workspace-wide` with `--fixture-data wi
 
 ### Desktop smoke check
 
-Optimize the resizable desktop split first. Treat the narrow single-pane
-layout as a fallback.
+Design primarily for windows at least 960 logical points wide. The main
+window has a minimum width of 720 points. Use `--fixture workspace-compact`
+to check the single-pane flow at that minimum. The detail pane keeps its
+separate 320-point minimum.
 
 1. Open **DESK-184** in **Demo** at the default 1360×800. Check that the
    sidebar, issue list and reader are visible together. Compare 1440×900 and
-   1920×1080 in light and dark mode.
+   1920×1080 in light and dark mode. Check 1366×768 for limited height.
 2. Widen the list and resize the window. Check that Details moves below the
    description when space runs short and returns alongside it when space
-   allows. The selected issue should stay open throughout.
+   allows. The navigation rail appears at a window width of 1,020 points.
+   Below 760 points of available workspace content, check the single-pane
+   view and its Back action. The selected issue should survive resizing.
 3. Open commands with **⌘K** on macOS or **Ctrl+K** on Linux. Use the mouse
    to visit Activity, Team tracker and Settings. Check keyboard focus, text
    wrapping and scrolling with **Worst case** and **1,284 rows**.
