@@ -7,7 +7,7 @@ mod shell_tests;
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use jira_application::{
-    CancellationToken, DefaultPollingPolicy, JiraCommentWritePort, JiraIssueEditPort,
+    CancellationToken, DefaultPollingPolicy, ErrorKind, JiraCommentWritePort, JiraIssueEditPort,
     JiraIssueWatchPort, JiraReadPort,
 };
 use jira_domain::{AccountId, EventId, IssueId};
@@ -234,7 +234,9 @@ pub(crate) fn app_with_fixture(
                 start_session(context, owner, session);
             }
             StartupSelection::ConfigurationError(error) => {
-                onboarding_error.set(error.to_string());
+                onboarding_error.set(format!(
+                    "{error}. Check your configuration or sign in below."
+                ));
             }
             StartupSelection::Preview => {
                 check_saved_login(context, owner, onboarding_busy, onboarding_error);
@@ -253,10 +255,6 @@ pub(crate) fn app_with_fixture(
             let base = base_url.get().trim().to_owned();
             let account_email = email.get().trim().to_owned();
             let token = api_token.get();
-            if !valid_connection_fields(&base, &account_email, &token) {
-                onboarding_error.set("Enter a Jira site, valid Atlassian email, and a non-empty scoped API token without whitespace.".to_owned());
-                return;
-            }
             onboarding_busy.set(true);
             onboarding_error.set(String::new());
             api_token.set(String::new());
@@ -377,14 +375,39 @@ fn fixture_data_argument() -> Option<sample_data::FixtureData> {
     None
 }
 
-fn valid_connection_fields(site: &str, email: &str, token: &str) -> bool {
-    let email_ok = email.split_once('@').is_some_and(|(local, domain)| {
-        !local.trim().is_empty() && domain.contains('.') && !domain.chars().any(char::is_whitespace)
-    });
-    !site.trim().is_empty()
-        && email_ok
-        && !token.trim().is_empty()
-        && !token.chars().any(char::is_whitespace)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConnectionField {
+    Site,
+    Email,
+    Token,
+}
+
+impl ConnectionField {
+    fn valid(self, value: &str) -> bool {
+        match self {
+            Self::Site => {
+                jira_http::JiraBaseUrl::parse(crate::config::normalize_manual_base_url(value))
+                    .is_ok()
+            }
+            Self::Email => value.trim().split_once('@').is_some_and(|(local, domain)| {
+                !local.is_empty()
+                    && !local.chars().any(char::is_whitespace)
+                    && !domain.contains('@')
+                    && !domain.chars().any(char::is_whitespace)
+                    && domain.contains('.')
+                    && domain.split('.').all(|part| !part.is_empty())
+            }),
+            Self::Token => !value.is_empty() && !value.chars().any(char::is_whitespace),
+        }
+    }
+
+    fn guidance(self) -> &'static str {
+        match self {
+            Self::Site => "Enter your Jira site, such as your-team.atlassian.net.",
+            Self::Email => "Enter your Atlassian email, such as you@example.com.",
+            Self::Token => "Enter a scoped API token without spaces or line breaks.",
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -399,8 +422,30 @@ fn onboarding(
     connect: Rc<dyn Fn()>,
     connection_enabled: bool,
 ) -> impl IntoElement {
+    let site_field = element_ref();
     let email_field = element_ref();
     let token_field = element_ref();
+    let invalid = signal(None::<ConnectionField>);
+    let connect = Rc::new(move || {
+        if busy.get() || !connection_enabled {
+            return;
+        }
+        for (kind, value, field) in [
+            (ConnectionField::Site, base_url, site_field),
+            (ConnectionField::Email, email, email_field),
+            (ConnectionField::Token, api_token, token_field),
+        ] {
+            if !value.with(|value| kind.valid(value)) {
+                error.set(String::new());
+                context.status.set(String::new());
+                invalid.set(Some(kind));
+                field.focus();
+                return;
+            }
+        }
+        invalid.set(None);
+        connect();
+    });
     let submit_token = connect.clone();
     let busy_copy = move || {
         if busy.get() {
@@ -409,26 +454,56 @@ fn onboarding(
             "Connect to Jira"
         }
     };
-    let field = |label: &'static str, field: Input| {
-        view()
-            .flex_col()
-            .gap_1()
-            .child(text(label).text_size(px(13.0)).font_weight(FontWeight(600)))
-            .child(
-                field
-                    .label(label)
-                    .w_full()
-                    .min_h(px(38.0))
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(crate::layout::CONTROL_OUTLINE)
-                    .bg(SUBTLE)
-                    .text_color(move || nsh_base::theme().foreground)
-                    .app_class("focus-visible:ring-2 focus-visible:ring-primary"),
-            )
-    };
+    let field =
+        |kind: ConnectionField, label: &'static str, value: Signal<String>, field: Input| {
+            let rejected = move || invalid.get() == Some(kind);
+            let danger = AdaptiveColor::rgb(0x9f1d16, 0xff8a80);
+            view()
+                .flex_col()
+                .gap_1()
+                .child(text(label).text_size(px(13.0)).font_weight(FontWeight(600)))
+                .child(
+                    field
+                        .label(label)
+                        .value(move || value.get())
+                        .on_change(move |input: &str| {
+                            value.set(input.to_owned());
+                            if rejected() && kind.valid(input) {
+                                invalid.set(None);
+                            }
+                        })
+                        .accessibility_state(move || AccessibilityState {
+                            invalid: rejected(),
+                            ..Default::default()
+                        })
+                        .accessibility_description(
+                            move || if rejected() { kind.guidance() } else { "" },
+                        )
+                        .w_full()
+                        .min_h(px(38.0))
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(move || {
+                            if rejected() {
+                                danger
+                            } else {
+                                crate::layout::CONTROL_OUTLINE
+                            }
+                        })
+                        .bg(SUBTLE)
+                        .text_color(move || nsh_base::theme().foreground)
+                        .app_class("focus-visible:ring-2 focus-visible:ring-primary"),
+                )
+                .child(when(rejected, move || {
+                    text(kind.guidance())
+                        .test_id("onboarding-field-error")
+                        .role(AccessibilityRole::Alert)
+                        .text_color(danger)
+                        .text_size(px(13.0))
+                }))
+        };
     let form = view()
         .test_id("onboarding-card")
         .flex_col()
@@ -453,27 +528,22 @@ fn onboarding(
                 .text_color(SECONDARY_TEXT)
                 .text_size(px(14.0)),
         )
-        .child(field("Jira site", input()
+        .child(field(ConnectionField::Site, "Jira site", base_url, input()
+            .element_ref(&site_field)
             .test_id("onboarding-site")
             .placeholder("your-team.atlassian.net")
-            .value(move || base_url.get())
-            .on_change(move |value: &str| base_url.set(value.to_owned()))
             .on_submit(move |_: &str| { email_field.focus(); })))
-        .child(field("Atlassian email", input()
+        .child(field(ConnectionField::Email, "Atlassian email", email, input()
             .element_ref(&email_field)
             .test_id("onboarding-email")
             .placeholder("you@example.com")
-            .value(move || email.get())
-            .on_change(move |value: &str| email.set(value.to_owned()))
             .on_submit(move |_: &str| { token_field.focus(); })))
-        .child(field("Scoped API token", input()
+        .child(field(ConnectionField::Token, "Scoped API token", api_token, input()
             .element_ref(&token_field)
             .test_id("onboarding-token")
             .placeholder("Paste your API token")
             .masked(true)
-            .value(move || api_token.get())
-            .on_change(move |value: &str| api_token.set(value.to_owned()))
-            .on_submit(move |_: &str| { if connection_enabled { submit_token(); } }))
+            .on_submit(move |_: &str| submit_token()))
             .child(text("Include read:jira-user, read:jira-work and write:jira-work scopes.")
                 .text_size(px(12.0))
                 .text_color(SECONDARY_TEXT)))
@@ -1337,7 +1407,10 @@ async fn open_session(
         scope,
     )
     .await
-    .map_err(|_| "Local Jira workspace could not be opened.".to_owned())?;
+    .map_err(|_| {
+        "Couldn’t open the local workspace. Check disk space and write access, then sign in again."
+            .to_owned()
+    })?;
     let workspace = Arc::new(workspace.with_watch_writer(watcher));
     let team_accounts = saved_team
         .iter()
@@ -1346,15 +1419,19 @@ async fn open_session(
     workspace
         .configure_team_members(team_accounts)
         .await
-        .map_err(|_| "Saved team settings could not be loaded.".to_owned())?;
+        .map_err(|_| {
+            "Couldn’t load team settings. Check your saved team configuration and sign in again."
+                .to_owned()
+        })?;
     let cached = workspace
         .load_cached_for_authenticated_account()
         .await
-        .map_err(|_| "Cached Jira issues could not be loaded.".to_owned())?;
-    let team_cached = workspace
-        .load_cached_team()
-        .await
-        .map_err(|_| "Cached team issues could not be loaded.".to_owned())?;
+        .map_err(|_| {
+            "Couldn’t load cached issues. Check local storage access and sign in again.".to_owned()
+        })?;
+    let team_cached = workspace.load_cached_team().await.map_err(|_| {
+        "Couldn’t load cached team issues. Check local storage access and sign in again.".to_owned()
+    })?;
     if context.generation.get() != generation {
         return Ok(());
     }
@@ -1533,6 +1610,67 @@ fn mark_fixture_read_state(
     changed
 }
 
+fn refresh_guidance(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::Authentication => "Check your API token.",
+        ErrorKind::Authorization => "Check your Jira permissions and token scopes.",
+        ErrorKind::RateLimited => "Wait for Jira’s rate limit to reset.",
+        ErrorKind::Offline => "Check your connection.",
+        ErrorKind::InvalidInput => "Check your Jira filters in Settings.",
+        ErrorKind::NotFound => "Check your Jira site.",
+        ErrorKind::Storage => "Check disk space and write access.",
+        _ => "Wait a few minutes.",
+    }
+}
+
+fn finish_team_refresh(
+    context: WorkspaceContext,
+    generation: u64,
+    result: Result<CachedWorkspace, ErrorKind>,
+) {
+    if context.generation.get() != generation {
+        return;
+    }
+    match result {
+        Ok(cache) => {
+            context.team_cached.set(cache);
+            context.status.set("Jira refresh complete".to_owned());
+        }
+        Err(kind) => context.status.set(format!(
+            "Issues updated. Team refresh failed. {} Use Refresh in Team tracker.",
+            refresh_guidance(kind)
+        )),
+    }
+}
+
+async fn finish_primary_refresh(
+    context: WorkspaceContext,
+    generation: u64,
+    workspace: &LiveWorkspace,
+    cached: CachedWorkspace,
+    automatic: bool,
+) {
+    context.cached.set(cached);
+    context
+        .issue_detail_refresh_epoch
+        .update(|epoch| *epoch = epoch.saturating_add(1));
+    if workspace.team_members().is_empty() {
+        context.status.set("Jira refresh complete".to_owned());
+        return;
+    }
+    let cancellation = CancellationToken::new();
+    let result = if automatic {
+        workspace.refresh_team_automatically(&cancellation).await
+    } else {
+        workspace.refresh_team(&cancellation).await
+    };
+    finish_team_refresh(
+        context,
+        generation,
+        result.map(|team| team.cached).map_err(|error| error.kind()),
+    );
+}
+
 fn refresh_workspace(context: WorkspaceContext, owner: Owner, team: bool, automatic: bool) {
     let Some(workspace) = context.workspace.get() else {
         return;
@@ -1568,27 +1706,32 @@ fn refresh_workspace(context: WorkspaceContext, owner: Owner, team: bool, automa
             Ok(result) => {
                 if team {
                     context.team_cached.set(result.cached);
+                    context.status.set("Team refresh complete".to_owned());
                 } else {
-                    context.cached.set(result.cached);
-                    context
-                        .issue_detail_refresh_epoch
-                        .update(|epoch| *epoch = epoch.saturating_add(1));
-                    if !workspace.team_members().is_empty()
-                        && let Ok(team_result) =
-                            workspace.refresh_team(&CancellationToken::new()).await
-                        && context.generation.get() == generation
-                    {
-                        context.team_cached.set(team_result.cached);
-                    }
+                    finish_primary_refresh(
+                        context,
+                        generation,
+                        &workspace,
+                        result.cached,
+                        automatic,
+                    )
+                    .await;
                 }
                 if context.generation.get() != generation {
                     return;
                 }
-                context.status.set("Jira refresh complete".to_owned());
             }
-            Err(_) => context
-                .status
-                .set("Jira refresh failed; cached issues remain available".to_owned()),
+            Err(error) => {
+                let source = if team { "Team" } else { "Jira" };
+                let next = match error.kind() {
+                    ErrorKind::Authentication | ErrorKind::NotFound => "Sign in again.",
+                    _ => "Try refreshing again.",
+                };
+                context.status.set(format!(
+                    "{source} refresh failed. {} {next}",
+                    refresh_guidance(error.kind())
+                ));
+            }
         }
         context.is_syncing.set(false);
     });
@@ -1854,9 +1997,10 @@ fn update_read_state(
                     on_changed();
                 }
             }
-            Err(_) => context
-                .status
-                .set("Update read state could not be saved locally".to_owned()),
+            Err(error) => context.status.set(match error.kind() {
+                ErrorKind::Storage => "Couldn’t save read status. Check disk space and write access, then try again.",
+                _ => "Couldn’t save read status. Refresh Jira and try again.",
+            }.to_owned()),
         }
     });
 }
@@ -1928,7 +2072,8 @@ fn forget_saved_login(context: WorkspaceContext, owner: Owner) {
         let copy = match delete_saved_credentials().await {
             Ok(DeleteOutcome::Deleted) => "Saved Jira login removed".to_owned(),
             Ok(DeleteOutcome::Absent) => "No saved Jira login was present".to_owned(),
-            Err(_) => "Saved Jira login could not be removed".to_owned(),
+            Err(_) => "Couldn’t remove the saved login. Unlock the system keyring and try again."
+                .to_owned(),
         };
         context.status.set(copy);
     });
@@ -1972,39 +2117,26 @@ fn start_automatic_refresh(context: WorkspaceContext, owner: Owner) {
                 .refresh_automatically(&CancellationToken::new())
                 .await;
             if context.generation.get() != generation {
-                context.is_syncing.set(false);
-                continue;
-            }
-            if result.is_ok()
-                && !workspace.team_members().is_empty()
-                && let Ok(team) = workspace
-                    .refresh_team_automatically(&CancellationToken::new())
-                    .await
-                && context.generation.get() == generation
-            {
-                context.team_cached.set(team.cached);
-            }
-            if context.generation.get() != generation {
-                context.is_syncing.set(false);
                 continue;
             }
             match result {
                 Ok(result) => {
                     failures = 0;
-                    context.cached.set(result.cached);
-                    context
-                        .issue_detail_refresh_epoch
-                        .update(|epoch| *epoch = epoch.saturating_add(1));
-                    context.status.set("Jira refresh complete".to_owned());
+                    finish_primary_refresh(context, generation, &workspace, result.cached, true)
+                        .await;
+                    if context.generation.get() != generation {
+                        continue;
+                    }
                     delay = policy.next_delay_after_success();
                 }
                 Err(error) => {
                     let Some(next) =
                         policy.next_delay_after_failure(&error, failures.saturating_add(1))
                     else {
-                        context
-                            .status
-                            .set("Automatic refresh paused after a non-retryable error".to_owned());
+                        context.status.set(format!(
+                            "Automatic refresh paused. {} Log out and sign in to resume.",
+                            refresh_guidance(error.kind())
+                        ));
                         paused_generation = Some(generation);
                         delay = policy.next_delay_after_success();
                         context.is_syncing.set(false);
@@ -2012,9 +2144,10 @@ fn start_automatic_refresh(context: WorkspaceContext, owner: Owner) {
                     };
                     failures = failures.saturating_add(1);
                     delay = next;
-                    context.status.set(
-                        "Automatic refresh failed; retry will use the scheduled backoff".to_owned(),
-                    );
+                    context.status.set(format!(
+                        "Automatic refresh failed. Jira Desk will try again in {} seconds.",
+                        delay.as_secs()
+                    ));
                 }
             }
             context.is_syncing.set(false);

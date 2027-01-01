@@ -215,6 +215,126 @@ fn onboarding_enter_moves_to_email_then_secure_input() -> Result<(), String> {
     Ok(())
 }
 
+#[component]
+fn ValidationRoot() -> impl IntoElement {
+    let context = WorkspaceContext::new();
+    onboarding(
+        context,
+        signal(String::new()),
+        signal(String::new()),
+        signal(String::new()),
+        signal(false),
+        signal(false),
+        signal(String::new()),
+        Rc::new(move || context.status.set("Validated locally".to_owned())),
+        true,
+    )
+}
+
+#[test]
+fn onboarding_rejects_and_focuses_each_invalid_field_until_corrected() -> Result<(), String> {
+    for os in [Os::MacOs, Os::Linux] {
+        let (mut app, network, storage) =
+            crate::ui_test::start_isolated(config(Root::of::<ValidationRoot>(), os))
+                .expect("fixture");
+        app.set_viewport(Size::new(px(1366.0), px(768.0)))?;
+        app.wait_for("id:connect-to-jira")?;
+        for (id, kind) in [
+            ("onboarding-site", ConnectionField::Site),
+            ("onboarding-email", ConnectionField::Email),
+            ("onboarding-token", ConnectionField::Token),
+        ] {
+            let selector = format!("id:{id}");
+            app.press("id:connect-to-jira")?;
+            assert!(app.screen().accessibility_state(&selector)?.invalid);
+            assert_eq!(
+                app.screen()
+                    .accessibility_description(&selector)?
+                    .as_deref(),
+                Some(kind.guidance())
+            );
+            assert!(app.screen().matches("role:alert")?);
+            assert!(app.screen().texts().contains(&kind.guidance()));
+            let input = bounds(&app, id);
+            let error = bounds(&app, "onboarding-field-error");
+            assert!(input.origin.y.0 + input.size.height.0 <= error.origin.y.0);
+            assert!(error.origin.x.0 >= input.origin.x.0 - 0.5);
+            assert!(
+                error.origin.x.0 + error.size.width.0
+                    <= input.origin.x.0 + input.size.width.0 + 0.5
+            );
+            assert!(error.origin.y.0 + error.size.height.0 <= 768.5);
+            assert!(!app.screen().texts().contains(&"Validated locally"));
+            // Do not focus or select the field by selector before this keystroke.
+            app.press_key("a")?;
+            assert_eq!(app.screen().input_text(&selector)?, Some("a"));
+            if kind == ConnectionField::Email {
+                assert!(app.screen().accessibility_state(&selector)?.invalid);
+                app.type_text(&selector, "@example.test")?;
+            }
+            assert!(!app.screen().accessibility_state(&selector)?.invalid);
+            assert!(!app.screen().matches("id:onboarding-field-error")?);
+        }
+        app.press_key("enter")?;
+        app.wait_for("text:Validated locally")?;
+        assert!(network.requests().is_empty());
+        assert!(storage.entries().is_empty());
+    }
+    Ok(())
+}
+
+#[component]
+fn TeamRefreshFeedbackRoot() -> impl IntoElement {
+    let context = WorkspaceContext::new();
+    load_workspace_fixture(context, sample_data::FixtureData::Demo);
+    let generation = context.generation.get();
+    view()
+        .flex_1()
+        .child(
+            button()
+                .test_id("partial-refresh")
+                .child(text("Refresh"))
+                .on_press(move || {
+                    finish_team_refresh(context, generation, Err(ErrorKind::Offline));
+                }),
+        )
+        .child(
+            button()
+                .test_id("stale-refresh")
+                .child(text("Old response"))
+                .on_press(move || {
+                    finish_team_refresh(
+                        context,
+                        generation.wrapping_sub(1),
+                        Err(ErrorKind::Authentication),
+                    );
+                }),
+        )
+        .child(text(move || {
+            context
+                .team_cached
+                .with(|cache| format!("{} cached team issues", cache.issues.len()))
+        }))
+        .child(dynamic(move || {
+            workspace_status_region(context.status.get())
+        }))
+}
+
+#[test]
+fn failed_team_refresh_preserves_cache_and_reports_partial_success() -> Result<(), String> {
+    let mut app = crate::ui_test::start(config(Root::of::<TeamRefreshFeedbackRoot>(), Os::MacOs))
+        .expect("fixture");
+    app.wait_for("text:5 cached team issues")?;
+    app.press("id:partial-refresh")?;
+    let message =
+        "Issues updated. Team refresh failed. Check your connection. Use Refresh in Team tracker.";
+    app.wait_for(&format!("text:{message}"))?;
+    app.press("id:stale-refresh")?;
+    assert!(app.screen().texts().contains(&message));
+    assert!(app.screen().texts().contains(&"5 cached team issues"));
+    Ok(())
+}
+
 #[test]
 fn responsive_rail_preserves_activity_search_filter_detail_and_pane() -> Result<(), String> {
     let mut app = crate::ui_test::start(config(
