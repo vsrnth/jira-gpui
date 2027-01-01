@@ -36,7 +36,7 @@ pub use attachment_diagnostics::{
     AttachmentReadStage, AttachmentTransportClass,
 };
 pub use cancellation::CancellationToken;
-pub use comment::{CommentService, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS};
+pub use comment::{CommentService, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, parse_comment_parent_id};
 pub use error::{ApplicationError, ErrorKind};
 pub use feed::UpdateFeedService;
 pub use issue_detail::{IssueDetailConfig, IssueDetailService};

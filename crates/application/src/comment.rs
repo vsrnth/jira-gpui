@@ -7,6 +7,15 @@ use crate::{AddCommentRequest, ApplicationError, CancellationToken, JiraCommentW
 pub const MAX_COMMENT_CHARS: usize = 10_000;
 pub const MAX_COMMENT_BYTES: usize = 64 * 1024;
 
+/// Only canonical positive decimal IDs can be sent as Jira's numeric
+/// `parentId` without changing the identity of the selected comment.
+pub fn parse_comment_parent_id(id: &str) -> Option<u64> {
+    if !matches!(id.as_bytes().first(), Some(b'1'..=b'9')) {
+        return None;
+    }
+    id.parse().ok()
+}
+
 /// Application orchestration for explicitly confirmed Jira comment creation.
 #[derive(Clone)]
 pub struct CommentService {
