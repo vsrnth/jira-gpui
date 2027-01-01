@@ -9,7 +9,7 @@ const FEED: &str = "label:Open DESK-184: Surface Jira update notifications in th
 
 fn workspace(os: Os, journey: fn(&mut Headless) -> Result<(), String>) -> Result<(), String> {
     let (mut app, network, storage) = ui_test::start_isolated(desktop_config(
-        Root::of::<WorkspaceRoot>(),
+        windowed_root::<WorkspaceRoot>(),
         WIDTH,
         HEIGHT,
         os,
@@ -251,7 +251,7 @@ fn assert_comment_actions_visible(app: &Headless) {
 #[test]
 fn download_shows_focus_before_keyboard_activation() -> Result<(), String> {
     both_desktop_profiles(|os| {
-        let mut app = start(Root::of::<StressRoot>(), WIDTH, HEIGHT, os);
+        let mut app = start(windowed_root::<StressRoot>(), WIDTH, HEIGHT, os);
         app.wait_for("id:issue-row-STRESS-1284")?;
         app.press("id:issue-row-STRESS-1284")?;
         tab_to_ring(&mut app, "id:issue-attachment-download")?;
@@ -264,7 +264,7 @@ fn download_shows_focus_before_keyboard_activation() -> Result<(), String> {
 #[test]
 fn lookup_feedback_tracks_the_cache_and_query() -> Result<(), String> {
     both_desktop_profiles(|os| {
-        let mut app = start(Root::of::<StressRoot>(), WIDTH, HEIGHT, os);
+        let mut app = start(windowed_root::<StressRoot>(), WIDTH, HEIGHT, os);
         app.wait_for("id:fixture-data-empty")?;
         app.press("id:fixture-data-empty")?;
         app.wait_for("label:Refresh Jira or find an exact Jira key.")?;

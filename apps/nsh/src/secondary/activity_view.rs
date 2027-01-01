@@ -162,11 +162,15 @@ mod geometry_tests {
         app.wait_for("id:update-reading-pane >> text:Developer Experience  /  DESK-184")?;
         for scale in [1.0, 1.5] {
             app.set_environment("scale text", |env| env.font_scale = scale)?;
-            let body = app
-                .screen()
-                .layout_nodes()
-                .into_iter()
-                .filter_map(|node| node.text)
+            let nodes = app.screen().layout_nodes();
+            let timeline = nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("update-timeline"))
+                .expect("update timeline")
+                .bounds;
+            let body = nodes
+                .iter()
+                .filter_map(|node| node.text.as_ref())
                 .find(|body| {
                     body.text
                         .text
@@ -176,7 +180,8 @@ mod geometry_tests {
             let style = body.text.spans[0].style;
             assert_eq!(style.font_size, px(14.0 * scale));
             assert_eq!(style.line_height, px(21.0 * scale));
-            assert!((body.content.size.width.0 - 470.0 * scale).abs() <= 1.0);
+            assert!((body.content.left().0 - timeline.left().0).abs() <= 1.0);
+            assert!((body.content.right().0 - timeline.right().0).abs() <= 1.0);
             assert!(body.content.size.height.0 >= 3.0 * style.line_height.0);
             assert!(app.screen().selected(select)?);
         }
@@ -822,7 +827,7 @@ fn activity_list(
                     let key_feed = feed.clone();
                     let key_indices = visible.clone();
                     let read_success_cue = read_success_cue.clone();
-                    virtual_list(visible.len(), move |position| {
+                    list(visible.len(), move |position| {
                         let feed = feed.clone();
                         let visible = visible.clone();
                         let read_success_cue = read_success_cue.clone();
@@ -1233,7 +1238,8 @@ fn update_reading_pane(
                 .child(text("Description").font_weight(FontWeight(600)))
                 .child(
                     text(description)
-                        .max_w(crate::layout::prose_width)
+                        .w_full()
+                        .min_w(px(0.0))
                         .text_size(px(14.0))
                         .line_height(nsh_core::LineHeight::Multiple(1.5)),
                 )

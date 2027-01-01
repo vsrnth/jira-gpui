@@ -22,16 +22,6 @@ pub(crate) const MIN_FIRST_PANE: f32 = 280.0;
 pub(crate) const MAX_FIRST_PANE: f32 = 900.0;
 const MIN_SECOND_PANE: f32 = 320.0;
 
-/// Keep 14-point prose near 70 characters per line as text scales.
-pub(crate) fn prose_width() -> Points {
-    px(470.0 * nsh_core::element::font_scale())
-}
-
-/// Match the reading measure of 14-point prose for 15-point descriptions.
-pub(crate) fn description_width() -> Points {
-    px(500.0 * nsh_core::element::font_scale())
-}
-
 /// Compact identity for an avatar without a profile image.
 pub(crate) fn initials(name: &str) -> String {
     let letters = name
@@ -128,27 +118,6 @@ pub fn split_panes_body(
     available_width: Signal<f32>,
     divider_id: &'static str,
 ) -> AnyElement {
-    split_panes_body_with_second_max(
-        first,
-        second,
-        first_width,
-        available_width,
-        divider_id,
-        Some(1200.0),
-    )
-}
-
-/// Render split panes with a caller-specific maximum for the second pane.
-/// Most workspaces keep the shared 1200pt cap; issue details can use the
-/// remaining desktop width for long-form content.
-pub(crate) fn split_panes_body_with_second_max(
-    first: impl IntoElement,
-    second: impl IntoElement,
-    first_width: Signal<f32>,
-    available_width: Signal<f32>,
-    divider_id: &'static str,
-    second_max_width: Option<f32>,
-) -> AnyElement {
     view()
         .test_id(divider_id)
         .role(AccessibilityRole::Group)
@@ -177,7 +146,6 @@ pub(crate) fn split_panes_body_with_second_max(
                 .child(
                     resizable_panel()
                         .min_size(px(MIN_SECOND_PANE))
-                        .max_size(second_max_width.map(px))
                         .child(second),
                 )
                 .into_element(),

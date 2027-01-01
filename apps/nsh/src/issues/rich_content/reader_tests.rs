@@ -1,6 +1,7 @@
 use super::*;
 use jira_domain::{IssueComment, IssueDetail, IssueDetailCore};
 use nsh_engine::{EngineConfig, Root};
+use nsh_testing::windowed_root;
 use std::time::Instant;
 
 fn thread(count: usize) -> IssueDetail {
@@ -119,7 +120,7 @@ fn DocumentFixture() -> impl IntoElement {
 
 #[test]
 fn headings_descend_and_comment_metadata_stays_legible() -> Result<(), String> {
-    let mut app = crate::ui_test::start(config(Root::of::<DocumentFixture>(), 900.0))
+    let mut app = crate::ui_test::start(config(windowed_root::<DocumentFixture>(), 900.0))
         .expect("local document fixture");
     app.wait_for("role:button[Copy comment]")?;
     let screen = app.screen();
@@ -140,45 +141,61 @@ fn headings_descend_and_comment_metadata_stays_legible() -> Result<(), String> {
             px(12.0)
         );
     }
-    let comment = screen
-        .layout_nodes()
-        .into_iter()
-        .filter_map(|node| node.text)
-        .find(|t| t.text.text.starts_with("Confirm the deployment"))
-        .expect("plain comment");
-    assert!((469.0..=471.0).contains(&comment.content.size.width.0));
-    assert!(comment.content.size.height.0 >= 3.0 * 21.0);
+    let mut previous_height = px(21.0);
+    for width in [900.0, 320.0] {
+        app.set_viewport(Size::new(px(width), px(800.0)))?;
+        let comment = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .filter_map(|node| node.text)
+            .find(|t| t.text.text.starts_with("Confirm the deployment"))
+            .expect("plain comment");
+        assert!((comment.content.size.width.0 - (width - 16.0)).abs() <= 1.0);
+        assert_eq!(comment.text.spans[0].style.line_height, px(21.0));
+        assert!(
+            comment.content.size.height > previous_height,
+            "{:?}",
+            comment.content
+        );
+        previous_height = comment.content.size.height;
+    }
     Ok(())
 }
 
 #[test]
 fn parent_scroll_reaches_last_comment() {
-    let mut config = EngineConfig::new(Root::of::<LongThread>());
-    config.viewport = Size::new(px(720.0), px(900.0));
+    for width in [720.0, 1440.0, 320.0] {
+        check_last_comment(width);
+    }
+}
+
+fn check_last_comment(width: f32) {
+    let mut config = config(windowed_root::<LongThread>(), width);
+    config.viewport = Size::new(px(width), px(900.0));
     config.environment.window = config.viewport;
     let mut app = crate::ui_test::start(config).expect("start local reader");
     app.wait_for("id:rich-content-paragraph")
         .expect("first paragraph");
     assert!(app.screen().layout_nodes().len() < 1200);
-    app.scroll("id:thread-scroll", px(100_000.0))
-        .expect("scroll parent");
-    app.wait_for("text:build-499").expect("last body");
-    let last = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .find(|node| {
+    // Row heights change as the parent scrolls and the list measures wrapped text.
+    // Page through the thread so each scroll uses the updated content height.
+    // At 320pt, the 500 wrapped comments span more than 130,000 points.
+    for _ in 0..200 {
+        app.scroll("id:thread-scroll", px(800.0))
+            .expect("scroll parent");
+        if let Some(last) = app.screen().layout_nodes().into_iter().find(|node| {
             node.text
                 .as_ref()
                 .is_some_and(|t| t.text.text == "build-499")
-        })
-        .expect("last code block");
-    assert!(
-        last.bounds.origin.y.0 >= 0.0
-            && last.bounds.origin.y.0 + last.bounds.size.height.0 <= 901.0,
-        "{:?}",
-        last.bounds
-    );
+        }) && last.bounds.top().0 >= 0.0
+            && last.bounds.bottom().0 <= 901.0
+        {
+            assert!(app.screen().matches("text:build-499").expect("last body"));
+            return;
+        }
+    }
+    panic!("last comment did not scroll into view at {width}pt");
 }
 
 #[test]
@@ -188,9 +205,9 @@ fn measure_long_thread() {
         let mut runs = vec![];
         for _ in 0..3 {
             let root = if eager {
-                Root::of::<EagerThread>()
+                windowed_root::<EagerThread>()
             } else {
-                Root::of::<LongThread>()
+                windowed_root::<LongThread>()
             };
             let mut config = config(root, 720.0);
             config.viewport.height = px(900.0);
@@ -243,7 +260,7 @@ fn config(root: Root, width: f32) -> EngineConfig {
 #[test]
 fn issue_tools_have_named_targets_keyboard_copy_and_pointer_hints() -> Result<(), String> {
     for os in [nsh_core::platform::Os::MacOs, nsh_core::platform::Os::Linux] {
-        let mut options = config(Root::of::<ReaderFixture>(), 320.0);
+        let mut options = config(windowed_root::<ReaderFixture>(), 320.0);
         options.environment.os = os;
         options.environment.idiom = nsh_core::platform::Idiom::Desktop;
         let (mut app, network, storage) = crate::ui_test::start_isolated(options).expect("fixture");
@@ -283,7 +300,7 @@ fn issue_tools_have_named_targets_keyboard_copy_and_pointer_hints() -> Result<()
 fn copy_uses_displayed_identity_and_rejects_untrusted_site_and_key() {
     let issue = thread(32).core.issue;
     let (mut app, network, _) =
-        crate::ui_test::start_isolated(config(Root::of::<ReaderFixture>(), 340.0))
+        crate::ui_test::start_isolated(config(windowed_root::<ReaderFixture>(), 340.0))
             .expect("fixture");
     app.wait_for("label:Copy Jira URL").expect("copy command");
     for (selector, expected) in [
@@ -315,7 +332,7 @@ fn copy_uses_displayed_identity_and_rejects_untrusted_site_and_key() {
 #[test]
 fn find_selects_continuous_text_and_reveals_wrapped_matches() {
     let (mut app, network, _) =
-        crate::ui_test::start_isolated(config(Root::of::<ReaderFixture>(), 390.0))
+        crate::ui_test::start_isolated(config(windowed_root::<ReaderFixture>(), 390.0))
             .expect("fixture");
     app.wait_for("id:issue-find").expect("find action");
     app.press("id:issue-find").expect("start search");
@@ -330,7 +347,7 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
     assert_eq!(full.text.selectable, Some(true));
     assert!(full.text.text.contains("Fix the café menu"));
     assert!(full.text.text.contains("build-31"));
-    assert!(full.content.size.width.0 <= 390.0);
+    assert!((full.content.size.width.0 - (390.0 - 24.0)).abs() <= 1.0);
     app.set_viewport(Size::new(px(980.0), px(800.0)))
         .expect("wide dialog");
     let wide = app
@@ -340,10 +357,9 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
         .find(|node| node.test_id.as_deref() == Some("issue-select-thread"))
         .and_then(|node| node.text)
         .expect("wide searchable text");
-    assert!((469.0..=471.0).contains(&wide.content.size.width.0));
+    assert!((wide.content.size.width.0 - (980.0 - 24.0)).abs() <= 1.0);
+    assert!(wide.content.size.height.0 < full.content.size.height.0);
     assert_eq!(wide.text.spans[0].style.line_height, px(21.0));
-    app.set_viewport(Size::new(px(390.0), px(800.0)))
-        .expect("restore dialog");
     app.type_text("id:issue-find-input", "CAFÉ").expect("type");
     app.wait_for("text:1 of 97")
         .expect("description plus all comments");
@@ -354,6 +370,23 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
             .font_variant
             .has(nsh_core::FontVariant::TABULAR_NUMS)
     );
+    for width in [980.0, 390.0] {
+        app.set_viewport(Size::new(px(width), px(800.0)))
+            .expect("resize search results");
+        let nodes = app.screen().layout_nodes();
+        let current = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("issue-current-match"))
+            .expect("first match mounted");
+        let snippet = nodes
+            .iter()
+            .filter(|node| node.parent == current.id)
+            .filter_map(|node| node.text.as_ref())
+            .find(|text| text.text.text.contains("Fix the café menu"))
+            .expect("matching description");
+        assert!((current.bounds.size.width.0 - (width - 24.0)).abs() <= 1.0);
+        assert!((snippet.content.size.width.0 - (current.bounds.size.width.0 - 16.0)).abs() <= 1.0);
+    }
     app.press("id:issue-find-previous").expect("previous wraps");
     app.wait_for("text:97 of 97").expect("last match");
     let nodes = app.screen().layout_nodes();
@@ -393,7 +426,7 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
 #[test]
 fn separate_window_keeps_snapshot_until_session_changes() {
     for os in [nsh_core::platform::Os::MacOs, nsh_core::platform::Os::Linux] {
-        let mut options = config(Root::of::<ReaderFixture>(), 720.0);
+        let mut options = config(windowed_root::<ReaderFixture>(), 720.0);
         options.environment.os = os;
         let (mut app, network, _) = crate::ui_test::start_isolated(options).expect("fixture");
         app.wait_for("id:issue-open-window").expect("window action");
@@ -413,7 +446,16 @@ fn separate_window_keeps_snapshot_until_session_changes() {
             "monospace"
         );
         let nodes = app.screen().layout_nodes();
-        for (prefix, width) in [("Fix the café menu", 500.0), ("Comment 0.", 470.0)] {
+        let reader = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("issue-reader-window"))
+            .expect("reader window");
+        let content_width = reader.bounds.size.width.0 - 32.0; // p_4 on each side
+        assert!(content_width > 500.0);
+        for (prefix, width) in [
+            ("Fix the café menu", content_width),
+            ("Comment 0.", content_width - 16.0),
+        ] {
             let paragraph = nodes
                 .iter()
                 .filter_map(|node| node.text.as_ref())
@@ -466,7 +508,8 @@ fn ImageFixture() -> impl IntoElement {
 #[test]
 fn inline_and_gallery_open_same_local_image_and_offer_native_zoom() {
     let (mut app, network, _) =
-        crate::ui_test::start_isolated(config(Root::of::<ImageFixture>(), 720.0)).expect("fixture");
+        crate::ui_test::start_isolated(config(windowed_root::<ImageFixture>(), 720.0))
+            .expect("fixture");
     for trigger in ["id:issue-image-inline", "id:issue-image-gallery"] {
         app.wait_for(trigger).expect("image action");
         app.press(trigger).expect("open viewer");

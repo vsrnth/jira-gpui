@@ -15,17 +15,19 @@ pub(super) fn hide_or_quit(context: WorkspaceContext, desktop: Desktop) {
                 request_quit(context, desktop);
                 return;
             }
-            main_window().hide();
+            desktop.window.get().hide();
             loop {
                 timer(Duration::from_secs(5)).await;
-                if main_window()
+                if desktop
+                    .window
+                    .get()
                     .state()
                     .is_none_or(|state| state.visible || state.minimized)
                 {
                     break;
                 }
                 if background_task(registered).await != Some(true) {
-                    main_window().show();
+                    desktop.window.get().show();
                     break;
                 }
             }
@@ -57,7 +59,7 @@ fn registered() -> bool {
     let Some((properties,)) = reply.get::<(HashMap<String, glib::Variant>,)>() else {
         return false;
     };
-    // NSH 0.6.1 registers org.kde.StatusNotifierItem-<pid>-<generation>.
+    // Outside Flatpak, NSH registers org.kde.StatusNotifierItem-<pid>-<generation>.
     let prefix = format!("org.kde.StatusNotifierItem-{}-", std::process::id());
     properties
         .get("IsStatusNotifierHostRegistered")

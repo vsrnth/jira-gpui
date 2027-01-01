@@ -189,7 +189,7 @@ fn app_mark(size: f32) -> impl IntoElement {
 
 #[component]
 pub fn App() -> impl IntoElement {
-    app_with_fixture(fixture_argument(), fixture_data_argument())
+    crate::desktop::app_window(fixture_argument())
 }
 
 pub(crate) fn app_with_fixture(
@@ -212,8 +212,9 @@ pub(crate) fn app_with_fixture(
     let fixture_mode = cfg!(feature = "ui-automation") && fixture.is_some();
     let actions = make_actions(context, owner, section, fixture_mode);
     context.actions.set(actions);
+    let root = element_ref();
     if !fixture_mode {
-        crate::desktop::install(context);
+        crate::desktop::install(context, root);
         preferences::install(context, sidebar_collapsed);
         start_automatic_refresh(context, owner);
     }
@@ -326,6 +327,7 @@ pub(crate) fn app_with_fixture(
 
     view()
         .test_id("jira-desk-root")
+        .element_ref(&root)
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
@@ -340,7 +342,7 @@ pub(crate) fn app_with_fixture(
         .child(content)
 }
 
-fn fixture_argument() -> Option<String> {
+pub(crate) fn fixture_argument() -> Option<String> {
     if !cfg!(feature = "ui-automation") {
         return None;
     }
@@ -356,7 +358,7 @@ fn fixture_argument() -> Option<String> {
     None
 }
 
-fn fixture_data_argument() -> Option<sample_data::FixtureData> {
+pub(crate) fn fixture_data_argument() -> Option<sample_data::FixtureData> {
     if !cfg!(feature = "ui-automation") {
         return None;
     }
@@ -2282,7 +2284,7 @@ mod ui_automation_tests {
             }
         }
 
-        let mut config = compact_config(Root::of::<FixtureOnboardingRoot>());
+        let mut config = compact_config(nsh_testing::windowed_root::<FixtureOnboardingRoot>());
         config.environment.os = Os::MacOs;
         config.environment.reduce_motion = false;
         let mut environment = config.environment;

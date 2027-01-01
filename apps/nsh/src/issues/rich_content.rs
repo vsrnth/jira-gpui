@@ -12,7 +12,6 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use url::Url;
 
-use crate::layout::{description_width, prose_width};
 use crate::presentation::CommentViewModel;
 
 pub(super) fn reader_tools(
@@ -54,7 +53,7 @@ fn tool_button(label: &'static str, id: &'static str, action: impl Fn() + 'stati
 
 pub(super) fn copy_comment(body: String) -> AnyElement {
     tool_button("Copy comment", "issue-copy-comment", move || {
-        set_clipboard(body.clone())
+        drop(set_clipboard_text(body.clone()))
     })
 }
 
@@ -62,11 +61,12 @@ fn comment_row(comment: &CommentViewModel, images: Signal<Vec<(String, ImageSrc)
     let body = comment
         .rich_body
         .as_ref()
-        .map(|doc| render_with_measure(doc, images, prose_width).into_element())
+        .map(|doc| render_document(doc, images).into_element())
         .unwrap_or_else(|| {
             text(comment.body.clone())
                 .select_text()
-                .max_w(prose_width)
+                .w_full()
+                .min_w(px(0.0))
                 .line_height(nsh_core::LineHeight::Multiple(1.5))
                 .into_element()
         });
@@ -117,15 +117,14 @@ pub(super) fn render_comments(
             .into_element();
     }
     let count = comments.len();
-    virtual_list(count, move |position| {
+    list(count, move |position| {
         let comments = comments.clone();
         dynamic(move || comment_row(&comments[position.index()], images))
     })
     .test_id("issue-comment-thread")
     .keys(move || 0..count)
     .viewport(ListViewport::Parent)
-    // Reserve another line for wrapping at the narrower reading measure.
-    .estimated_item_size(px(136.0))
+    .estimated_item_size(px(120.0))
     .w_full()
     .into_element()
 }
@@ -341,7 +340,8 @@ pub(super) fn render_legacy_markdown(
 ) -> impl IntoElement {
     text_view()
         .markdown(source)
-        .max_w(description_width)
+        .w_full()
+        .min_w(px(0.0))
         .options(MarkdownOptions {
             html: false,
             math: false,
@@ -375,22 +375,13 @@ pub(super) fn render_document(
     document: &RichTextDocument,
     images: Signal<Vec<(String, ImageSrc)>>,
 ) -> impl IntoElement {
-    render_with_measure(document, images, description_width)
-}
-
-// Limit paragraph lines, leaving tables, code and images their own space.
-fn render_with_measure(
-    document: &RichTextDocument,
-    images: Signal<Vec<(String, ImageSrc)>>,
-    measure: fn() -> Points,
-) -> impl IntoElement {
     view()
         .flex_col()
         .w_full()
         .min_w(px(0.0))
         .gap_2()
         .line_height(nsh_core::LineHeight::Multiple(1.5))
-        .children(render_blocks(&document.blocks, 0, images, measure))
+        .children(render_blocks(&document.blocks, 0, images))
         .child(if document.truncated {
             Some(text(
                 "Some Jira content was omitted because it exceeded the display limit.",
@@ -404,7 +395,6 @@ fn render_blocks(
     blocks: &[RichBlock],
     depth: usize,
     images: Signal<Vec<(String, ImageSrc)>>,
-    measure: fn() -> Points,
 ) -> Vec<AnyElement> {
     if depth > 24 || blocks.len() > 512 {
         return vec![text("Some Jira content was omitted.").into_element()];
@@ -412,7 +402,7 @@ fn render_blocks(
     blocks
         .iter()
         .map(|block| match block {
-            RichBlock::Paragraph(inlines) => render_inlines(inlines, measure).into_element(),
+            RichBlock::Paragraph(inlines) => render_inlines(inlines).into_element(),
             RichBlock::Heading { level, content } => {
                 // Pair weights at each size to keep all six levels between the
                 // 18-point section title and the 15-point description body.
@@ -432,7 +422,6 @@ fn render_blocks(
                     .font_weight(FontWeight(weight))
                     .line_height(nsh_core::LineHeight::Multiple(1.4))
                     .w_full()
-                    .max_w(measure)
                     .min_w(px(0.0))
                     .into_element()
             }
@@ -452,7 +441,7 @@ fn render_blocks(
                                 .flex_col()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .children(render_blocks(&item.blocks, depth + 1, images, measure)),
+                                .children(render_blocks(&item.blocks, depth + 1, images)),
                         )
                 }))
                 .into_element(),
@@ -475,7 +464,7 @@ fn render_blocks(
                                 .flex_col()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .children(render_blocks(&item.blocks, depth + 1, images, measure)),
+                                .children(render_blocks(&item.blocks, depth + 1, images)),
                         )
                 }))
                 .into_element(),
@@ -502,7 +491,7 @@ fn render_blocks(
                                 .flex_col()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .children(render_blocks(&item.content, depth + 1, images, measure)),
+                                .children(render_blocks(&item.content, depth + 1, images)),
                         )
                 }))
                 .into_element(),
@@ -523,7 +512,7 @@ fn render_blocks(
                             view()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .child(render_inlines(&item.content, measure)),
+                                .child(render_inlines(&item.content)),
                         )
                 }))
                 .into_element(),
@@ -545,7 +534,7 @@ fn render_blocks(
                 .flex_col()
                 .min_w(px(0.0))
                 .pl_3()
-                .children(render_blocks(content, depth + 1, images, measure))
+                .children(render_blocks(content, depth + 1, images))
                 .into_element(),
             RichBlock::Table(table) => view()
                 .flex_col()
@@ -559,7 +548,6 @@ fn render_blocks(
                                 &cell.content,
                                 depth + 1,
                                 images,
-                                measure,
                             ))
                         }))
                 }))
@@ -640,12 +628,11 @@ fn image_accessible_name(alt_text: Option<&str>, filename: &str, id: &str) -> St
         })
 }
 
-fn render_inlines(inlines: &[RichInline], measure: fn() -> Points) -> impl IntoElement {
+fn render_inlines(inlines: &[RichInline]) -> impl IntoElement {
     text("")
         .select_text()
         .test_id("rich-content-paragraph")
         .w_full()
-        .max_w(measure)
         .min_w(px(0.0))
         .children(inlines.iter().take(4_096).map(render_inline_span))
 }

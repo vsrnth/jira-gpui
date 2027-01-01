@@ -381,6 +381,7 @@ mod fixtures {
     use super::*;
     use nsh_core::platform::{Idiom, Os};
     use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::windowed_root;
 
     #[component]
     fn PostFixture() -> impl IntoElement {
@@ -509,7 +510,7 @@ mod fixtures {
 
     #[test]
     fn successful_exact_lookup_finishes_post_even_after_reselection() -> Result<(), String> {
-        let mut app = fixture(Root::of::<PostFixture>(), Os::MacOs);
+        let mut app = fixture(windowed_root::<PostFixture>(), Os::MacOs);
         app.wait_for("text:Exact issue")?;
         app.press("id:begin")?;
         app.wait_for("text:Posting comment…")?;
@@ -524,7 +525,7 @@ mod fixtures {
 
     #[test]
     fn definite_failure_explains_recovery_and_keeps_the_draft() -> Result<(), String> {
-        let mut app = fixture(Root::of::<PostFixture>(), Os::MacOs);
+        let mut app = fixture(windowed_root::<PostFixture>(), Os::MacOs);
         app.wait_for("id:issue-comment-editor")?;
         app.press("id:begin")?;
         app.press("id:offline")?;
@@ -540,7 +541,7 @@ mod fixtures {
 
     #[test]
     fn uncertain_response_while_away_locks_reopened_fresh_cache() -> Result<(), String> {
-        let mut app = fixture(Root::of::<PostFixture>(), Os::Linux);
+        let mut app = fixture(windowed_root::<PostFixture>(), Os::Linux);
         app.wait_for("id:issue-comment-editor")?;
         app.press("id:begin")?;
         app.press("id:away")?;
@@ -582,7 +583,7 @@ mod fixtures {
     #[test]
     fn keyboard_focus_stays_in_review_and_returns_after_escape() -> Result<(), String> {
         for os in [Os::MacOs, Os::Linux] {
-            let mut app = fixture(Root::of::<DialogFixture>(), os);
+            let mut app = fixture(windowed_root::<DialogFixture>(), os);
             app.wait_for("label:Review comment")?;
             app.press_keys(&["tab", "return"])?;
             app.wait_for("id:issue-confirmation")?;
@@ -614,13 +615,19 @@ mod fixtures {
             app.wait_for_gone("id:issue-confirmation", std::time::Duration::from_secs(2))?;
             app.press_key("return")?;
             app.wait_for("id:issue-confirmation")?;
-            // Tab wraps to Cancel, leaving both the opener and the outside control untouched.
-            app.press_keys(&["tab", "tab", "tab", "return"])?;
+            // NSH focuses the first action on presentation. An immediate Return
+            // must cancel, even if the user repeats the opener's activation.
+            app.press_key("return")?;
             app.wait_for_gone("id:issue-confirmation", std::time::Duration::from_secs(2))?;
             assert!(app.screen().matches("text:Posted 0")?);
             app.press_key("return")?;
             app.wait_for("id:issue-confirmation")?;
-            app.press_key("tab")?;
+            // Tab wraps from Post back to Cancel without reaching the outside control.
+            app.press_keys(&["tab", "tab", "return"])?;
+            app.wait_for_gone("id:issue-confirmation", std::time::Duration::from_secs(2))?;
+            assert!(app.screen().matches("text:Posted 0")?);
+            app.press_key("return")?;
+            app.wait_for("id:issue-confirmation")?;
             app.press_key("tab")?;
             app.press_keys(&["return", "return"])?;
             app.wait_for("text:Posted 1")?;

@@ -12,7 +12,7 @@ use std::{
 
 use jira_application::{AttachmentDownloadRequest, CancellationToken};
 use jira_domain::{AttachmentMetadata, IssueId};
-use nsh_core::{file_dialog::SaveDialog, prelude::*};
+use nsh_core::prelude::*;
 
 use crate::live_workspace::LiveWorkspace;
 
@@ -145,12 +145,11 @@ pub(super) fn download_button(
                 message.set("Connect to Jira before downloading attachments.".to_owned());
                 return;
             };
-            let picker = pick_save_path(
-                SaveDialog::new()
-                    .file_name(filename.clone())
-                    .title("Save Jira attachment")
-                    .button_label("Save"),
-            );
+            let picker = file_dialog()
+                .file_name(filename.clone())
+                .title("Save Jira attachment")
+                .button_label("Save")
+                .save_file();
             busy.set(true);
             message.set(format!("Choose where to save {filename}."));
             let request = AttachmentDownloadRequest {

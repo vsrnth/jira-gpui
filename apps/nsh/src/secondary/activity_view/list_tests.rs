@@ -3,6 +3,7 @@ use super::*;
 use crate::{live_workspace::CachedWorkspace, sample_data, secondary::render_team};
 use jira_domain::{EventId, IssueKey};
 use nsh_engine::{EngineConfig, Root};
+use nsh_testing::windowed_root;
 
 const COUNT: usize = 1000;
 const WIDTH: f32 = 720.0;
@@ -231,7 +232,7 @@ fn KeyboardReadAction() -> impl IntoElement {
 
 #[test]
 fn activity_read_action_is_keyboard_reachable_and_fires_once() -> Result<(), String> {
-    let mut app = desktop(Root::of::<KeyboardReadAction>(), 320.0);
+    let mut app = desktop(windowed_root::<KeyboardReadAction>(), 320.0);
     app.wait_for("role:button[Mark read]")?;
     let action = app
         .screen()
@@ -252,7 +253,7 @@ fn activity_read_action_is_keyboard_reachable_and_fires_once() -> Result<(), Str
 
 #[test]
 fn empty_activity_reader_prompt_stays_centered_until_selection() -> Result<(), String> {
-    let mut app = desktop(Root::of::<LargeActivity>(), 1280.0);
+    let mut app = desktop(windowed_root::<LargeActivity>(), 1280.0);
     app.wait_for("label:Select an activity to read its local issue details")?;
     let nodes = app.screen().layout_nodes();
     let bounds = |id| {
@@ -283,7 +284,10 @@ fn empty_activity_reader_prompt_stays_centered_until_selection() -> Result<(), S
 
 #[test]
 fn compact_ticket_hints_follow_the_hovered_summary() -> Result<(), String> {
-    for root in [Root::of::<LargeActivity>(), Root::of::<LargeTeam>()] {
+    for root in [
+        windowed_root::<LargeActivity>(),
+        windowed_root::<LargeTeam>(),
+    ] {
         let mut app = desktop(root, WIDTH);
         let summary = "text:Review changes for ticket 1";
         let tooltip = "text:LIST-1: Review changes for ticket 1";
@@ -300,7 +304,7 @@ fn compact_ticket_hints_follow_the_hovered_summary() -> Result<(), String> {
 
 #[test]
 fn team_table_hover_discloses_single_line_summary() -> Result<(), String> {
-    let mut app = desktop(Root::of::<LargeTeam>(), 1280.0);
+    let mut app = desktop(windowed_root::<LargeTeam>(), 1280.0);
     let summary = "text:Review changes for ticket 2";
     app.wait_for(summary)?;
     assert_eq!(app.screen().count(summary)?, 1);

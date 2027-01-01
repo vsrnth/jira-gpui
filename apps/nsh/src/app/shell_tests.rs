@@ -6,7 +6,7 @@ use nsh_core::{
     storage::Storage,
 };
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_testing::{DragOptions, Headless, windowed_root};
 
 const SIDEBAR_HANDLE: &str = "label:Resize sidebar";
 const LIST_HANDLE: &str = "label:Resize list and detail panes";
@@ -44,7 +44,7 @@ fn bounds(app: &Headless, id: &str) -> Bounds<Points> {
 #[test]
 fn app_mark_stays_with_the_workspace_title_when_navigation_reflows() -> Result<(), String> {
     let mut app = crate::ui_test::start(config(
-        Root::of::<crate::fixtures::WorkspaceRoot>(),
+        windowed_root::<crate::fixtures::WorkspaceRoot>(),
         Os::MacOs,
     ))
     .expect("fixture");
@@ -103,8 +103,9 @@ fn small_app_and_tray_marks_keep_the_eye_and_pupil_distinct() {
 
 #[test]
 fn setup_controls_fit_the_card_at_minimum_window_width() -> Result<(), String> {
-    let mut app = crate::ui_test::start(config(Root::of::<FixtureOnboardingRoot>(), Os::MacOs))
-        .expect("fixture");
+    let mut app =
+        crate::ui_test::start(config(windowed_root::<FixtureOnboardingRoot>(), Os::MacOs))
+            .expect("fixture");
     app.set_viewport(Size::new(px(720.0), px(780.0)))?;
     app.wait_for("label:Remember login in the system keyring")?;
     let card = bounds(&app, "onboarding-card");
@@ -132,9 +133,12 @@ fn setup_controls_fit_the_card_at_minimum_window_width() -> Result<(), String> {
 
 #[test]
 fn minimum_width_navigation_and_all_fixture_choices_remain_reachable() -> Result<(), String> {
-    let mut app =
-        crate::ui_test::start(config(Root::of::<crate::fixtures::StressRoot>(), Os::Linux))
-            .expect("fixture");
+    let mut app = crate::ui_test::start(config(
+        windowed_root::<crate::fixtures::StressRoot>(),
+        Os::Linux,
+    ))
+    .expect("fixture");
+    app.wait_for("id:shell-sidebar")?;
     app.set_viewport(Size::new(px(720.0), px(780.0)))?;
     app.wait_for("id:shell-nav")?;
     assert!(app.screen().matches("label:Refresh Jira")?);
@@ -159,7 +163,7 @@ fn minimum_width_navigation_and_all_fixture_choices_remain_reachable() -> Result
 
 #[test]
 fn enlarged_names_keep_initials_inside_avatars_and_team_labels_whole() -> Result<(), String> {
-    let mut options = config(Root::of::<crate::fixtures::WorkspaceRoot>(), Os::MacOs);
+    let mut options = config(windowed_root::<crate::fixtures::WorkspaceRoot>(), Os::MacOs);
     options.environment.font_scale = 2.0;
     let mut app = crate::ui_test::start(options).expect("local workspace fixture");
     app.wait_for("label:Account · Amina Yusuf")?;
@@ -238,7 +242,7 @@ fn enlarged_header_and_settings_labels_fit_in_both_directions() -> Result<(), St
             .bounds
     };
     for rtl in [false, true] {
-        let mut options = config(Root::of::<crate::fixtures::WorkspaceRoot>(), Os::MacOs);
+        let mut options = config(windowed_root::<crate::fixtures::WorkspaceRoot>(), Os::MacOs);
         options.environment.font_scale = 2.0;
         options.environment.rtl = rtl;
         let mut app = crate::ui_test::start(options).expect("workspace fixture");
@@ -262,6 +266,7 @@ fn enlarged_header_and_settings_labels_fit_in_both_directions() -> Result<(), St
                 app.drag(
                     SIDEBAR_HANDLE,
                     point(px(if left { -40.0 } else { 40.0 }), px(0.0)),
+                    DragOptions::default(),
                 )?;
                 assert_eq!(bounds(&app, "shell-sidebar").size.width, px(200.0));
             }
@@ -321,9 +326,11 @@ fn enlarged_header_and_settings_labels_fit_in_both_directions() -> Result<(), St
 
 #[test]
 fn desktop_issue_tools_and_fixture_notice_share_the_existing_chrome() -> Result<(), String> {
-    let mut app =
-        crate::ui_test::start(config(Root::of::<crate::fixtures::StressRoot>(), Os::Linux))
-            .expect("fixture");
+    let mut app = crate::ui_test::start(config(
+        windowed_root::<crate::fixtures::StressRoot>(),
+        Os::Linux,
+    ))
+    .expect("fixture");
     app.wait_for("id:shell-sidebar")?;
     app.press("id:fixture-data-one")?;
     for width in [1366.0, 1019.0, 1020.0] {
@@ -363,7 +370,11 @@ fn desktop_issue_tools_and_fixture_notice_share_the_existing_chrome() -> Result<
         }
     }
     // A wide sidebar can leave room for only one content pane on a desktop.
-    app.drag(SIDEBAR_HANDLE, point(px(120.0), px(0.0)))?;
+    app.drag(
+        SIDEBAR_HANDLE,
+        point(px(120.0), px(0.0)),
+        DragOptions::default(),
+    )?;
     assert_eq!(bounds(&app, "shell-sidebar").size.width, px(320.0));
     assert!(!app.screen().matches(LIST_HANDLE)?);
     assert!(!app.screen().matches("id:issues-list-detail-divider")?);
@@ -373,14 +384,18 @@ fn desktop_issue_tools_and_fixture_notice_share_the_existing_chrome() -> Result<
 #[test]
 fn section_tools_move_between_headers_and_account_survives_collapse() -> Result<(), String> {
     let mut app = crate::ui_test::start(config(
-        Root::of::<crate::fixtures::WorkspaceRoot>(),
+        windowed_root::<crate::fixtures::WorkspaceRoot>(),
         Os::MacOs,
     ))
     .expect("fixture");
     app.wait_for("id:shell-sidebar")?;
     assert!(app.screen().texts().contains(&"Local preview"));
     assert!(app.screen().matches("id:command-shortcut")?);
-    app.drag(SIDEBAR_HANDLE, point(px(100.0), px(0.0)))?;
+    app.drag(
+        SIDEBAR_HANDLE,
+        point(px(100.0), px(0.0)),
+        DragOptions::default(),
+    )?;
     for (tab, title, action) in [
         ("nav-team", "Team tracker", "team-refresh"),
         ("nav-updates", "Activity", "updates-mark-all-read"),
@@ -441,7 +456,7 @@ fn section_tools_move_between_headers_and_account_survives_collapse() -> Result<
 #[test]
 fn onboarding_enter_moves_to_email_then_secure_input() -> Result<(), String> {
     for os in [Os::MacOs, Os::Linux] {
-        let mut app = crate::ui_test::start(config(Root::of::<FixtureOnboardingRoot>(), os))
+        let mut app = crate::ui_test::start(config(windowed_root::<FixtureOnboardingRoot>(), os))
             .expect("fixture");
         app.wait_for("label:Jira site")?;
         app.type_text("id:onboarding-site", "example")?;
@@ -476,7 +491,7 @@ fn ValidationRoot() -> impl IntoElement {
 fn onboarding_rejects_and_focuses_each_invalid_field_until_corrected() -> Result<(), String> {
     for os in [Os::MacOs, Os::Linux] {
         let (mut app, network, storage) =
-            crate::ui_test::start_isolated(config(Root::of::<ValidationRoot>(), os))
+            crate::ui_test::start_isolated(config(windowed_root::<ValidationRoot>(), os))
                 .expect("fixture");
         app.set_viewport(Size::new(px(1366.0), px(768.0)))?;
         app.wait_for("id:connect-to-jira")?;
@@ -563,8 +578,11 @@ fn TeamRefreshFeedbackRoot() -> impl IntoElement {
 
 #[test]
 fn failed_team_refresh_preserves_cache_and_reports_partial_success() -> Result<(), String> {
-    let mut app = crate::ui_test::start(config(Root::of::<TeamRefreshFeedbackRoot>(), Os::MacOs))
-        .expect("fixture");
+    let mut app = crate::ui_test::start(config(
+        windowed_root::<TeamRefreshFeedbackRoot>(),
+        Os::MacOs,
+    ))
+    .expect("fixture");
     app.wait_for("text:5 cached team issues")?;
     app.press("id:partial-refresh")?;
     let message =
@@ -579,12 +597,16 @@ fn failed_team_refresh_preserves_cache_and_reports_partial_success() -> Result<(
 #[test]
 fn responsive_rail_preserves_activity_search_filter_detail_and_pane() -> Result<(), String> {
     let mut app = crate::ui_test::start(config(
-        Root::of::<crate::fixtures::WorkspaceRoot>(),
+        windowed_root::<crate::fixtures::WorkspaceRoot>(),
         Os::Linux,
     ))
     .expect("fixture");
     app.wait_for("id:shell-sidebar")?;
-    app.drag(SIDEBAR_HANDLE, point(px(20.0), px(0.0)))?;
+    app.drag(
+        SIDEBAR_HANDLE,
+        point(px(20.0), px(0.0)),
+        DragOptions::default(),
+    )?;
     app.press("id:nav-updates")?;
     app.type_text("id:updates-search", "DESK-184")?;
     app.press("id:updates-filter-all")?;
@@ -608,9 +630,11 @@ fn responsive_rail_preserves_activity_search_filter_detail_and_pane() -> Result<
 #[test]
 fn keyboard_palette_navigates_commands_and_cached_issues() -> Result<(), String> {
     for os in [Os::MacOs, Os::Linux] {
-        let mut app =
-            crate::ui_test::start(config(Root::of::<crate::fixtures::WorkspaceRoot>(), os))
-                .expect("fixture");
+        let mut app = crate::ui_test::start(config(
+            windowed_root::<crate::fixtures::WorkspaceRoot>(),
+            os,
+        ))
+        .expect("fixture");
         app.wait_for("label:Open command palette")?;
         app.press_key("mod+k")?;
         app.wait_for("role:dialog[Command palette]")?;
@@ -685,8 +709,8 @@ fn TeamSearchRoot() -> impl IntoElement {
 
 #[test]
 fn team_search_preserves_email_matches_and_rejects_out_of_order_completion() -> Result<(), String> {
-    let mut app =
-        crate::ui_test::start(config(Root::of::<TeamSearchRoot>(), Os::MacOs)).expect("fixture");
+    let mut app = crate::ui_test::start(config(windowed_root::<TeamSearchRoot>(), Os::MacOs))
+        .expect("fixture");
     app.wait_for("label:Search Jira users by name or email")?;
     app.type_text("id:settings-team-search", "private@example.test")?;
     app.submit("id:settings-team-search")?;
@@ -722,7 +746,7 @@ fn FullPreferencesRoot() -> impl IntoElement {
 
 #[test]
 fn full_preferences_explain_why_layout_changes_are_temporary() -> Result<(), String> {
-    let mut app = crate::ui_test::start(config(Root::of::<FullPreferencesRoot>(), Os::MacOs))
+    let mut app = crate::ui_test::start(config(windowed_root::<FullPreferencesRoot>(), Os::MacOs))
         .expect("fixture");
     app.wait_for("text:Layout applies to this session only. Settings storage is full. Report this at github.com/vsrnth/jira-gpui/issues")?;
     Ok(())
@@ -754,7 +778,7 @@ fn PreferenceRoot() -> impl IntoElement {
 #[test]
 fn preferences_restore_bounded_widths_and_save_edits_to_memory() -> Result<(), String> {
     let (mut app, _, storage) =
-        crate::ui_test::start_isolated(config(Root::of::<PreferenceRoot>(), Os::MacOs))
+        crate::ui_test::start_isolated(config(windowed_root::<PreferenceRoot>(), Os::MacOs))
             .expect("fixture");
     app.wait_for("label:Show navigation")?;
     assert!((bounds(&app, "shell-sidebar").size.width.0 - 64.).abs() <= 1.);
@@ -762,16 +786,25 @@ fn preferences_restore_bounded_widths_and_save_edits_to_memory() -> Result<(), S
     app.hover("id:nav-team")?;
     app.run_for(std::time::Duration::from_millis(550))?;
     assert!(app.screen().texts().contains(&"Team tracker"));
-    app.press_key("escape")?;
+    // macOS tooltips follow the pointer until it leaves their trigger.
+    app.hover("id:issues-list-toolbar")?;
     assert!(!app.screen().texts().contains(&"Team tracker"));
     app.press("id:toggle-sidebar")?;
     assert!((bounds(&app, "shell-sidebar").size.width.0 - 260.).abs() <= 1.);
     assert!((bounds(&app, "issues-list-toolbar").size.width.0 - 416.).abs() <= 2.);
-    app.drag_and_hold(SIDEBAR_HANDLE, point(px(20.0), px(0.0)))?;
+    app.drag_and_hold(
+        SIDEBAR_HANDLE,
+        point(px(20.0), px(0.0)),
+        DragOptions::default(),
+    )?;
     assert_eq!(bounds(&app, "shell-sidebar").size.width, px(280.0));
     assert_eq!(storage.entries()["navigation.width"], "260");
     app.drop_held()?;
-    app.drag(LIST_HANDLE, point(px(-24.0), px(0.0)))?;
+    app.drag(
+        LIST_HANDLE,
+        point(px(-24.0), px(0.0)),
+        DragOptions::default(),
+    )?;
     app.press("id:nav-settings")?;
     assert!(app.screen().selected("id:appearance-dark")?);
     let entries = storage.entries();
@@ -786,7 +819,7 @@ fn preferences_restore_bounded_widths_and_save_edits_to_memory() -> Result<(), S
 #[test]
 fn logout_requires_explicit_draft_discard() -> Result<(), String> {
     use nsh_testing::DialogAnswer;
-    let mut config = config(Root::of::<crate::fixtures::WorkspaceRoot>(), Os::MacOs);
+    let mut config = config(windowed_root::<crate::fixtures::WorkspaceRoot>(), Os::MacOs);
     config.viewport = Size::new(px(1440.), px(1200.));
     config.environment.window = config.viewport;
     let mut app = crate::ui_test::start(config).expect("fixture");

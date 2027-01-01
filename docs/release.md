@@ -164,13 +164,17 @@ JIRA_NSH_TRACE=1 cargo test-e2e activity_read_opens_linked_issue -- --nocapture 
 cargo test-all
 ```
 
-The e2e target uses `nsh-engine` and `nsh-testing` 0.6.1 with synthetic
+The e2e target uses `nsh-engine` and `nsh-testing` 0.12.0 with synthetic
 fixtures, isolated storage, and a stub network. It exercises both macOS and
 Linux desktop environment profiles and makes no Jira requests or writes. See
 the [UI testing guide](ui-automation.md) for listing tests, filters, manual
 fixture previews, tracing, and offline mode. The [official NSH testing and
-trace guide](https://nsh.dev/versions/v0.6.1/docs/testing-and-trace/) documents
-the Rust headless APIs used here.
+trace guide](https://nsh.dev/docs/testing-and-trace/) documents the Rust
+headless APIs used here.
+
+For UI changes, compare [native screenshots](ui-automation.md#native-screenshots)
+with the original local references on the same desktop. Use the CLI version
+pinned in the guide and review any rendering differences after framework upgrades.
 
 A manual fixture preview can inspect a native window on the current platform:
 

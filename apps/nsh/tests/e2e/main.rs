@@ -13,12 +13,13 @@ use nsh_core::{
     prelude::*,
 };
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_testing::{DragOptions, Headless, windowed_root};
 
 fn drag_list_divider(app: &mut Headless, offset: f32) -> Result<(), String> {
     app.drag(
         "label:Resize list and detail panes",
         point(px(offset), px(0.0)),
+        DragOptions::default(),
     )
 }
 
@@ -124,7 +125,7 @@ fn onboarding_fill_submit_stays_inert_and_bounded() -> Result<(), String> {
 }
 
 fn onboarding_fill_submit_stays_inert_and_bounded_on(os: Os) -> Result<(), String> {
-    let mut app = start(Root::of::<OnboardingRoot>(), 1100.0, 820.0, os);
+    let mut app = start(windowed_root::<OnboardingRoot>(), 1100.0, 820.0, os);
     app.wait_for("id:onboarding-screen")?;
     for (id, label) in [
         ("onboarding-site", "Jira site"),
@@ -171,7 +172,7 @@ fn desktop_search_filter_split_sidebar_and_appearance() -> Result<(), String> {
 }
 
 fn desktop_search_filter_split_sidebar_and_appearance_on(os: Os) -> Result<(), String> {
-    let mut app = start(Root::of::<WorkspaceRoot>(), 1440.0, 900.0, os);
+    let mut app = start(windowed_root::<WorkspaceRoot>(), 1440.0, 900.0, os);
     app.wait_for("id:workspace-shell")?;
     assert!(app.screen().selected("id:nav-issues")?);
     inside(&app, "shell-sidebar", 1440.0, 900.0);
@@ -243,12 +244,12 @@ fn desktop_reader_tools_copy_the_selected_fixture_url() -> Result<(), String> {
     both_desktop_profiles(|os| {
         for (root, site, keys) in [
             (
-                Root::of::<WorkspaceRoot>(),
+                windowed_root::<WorkspaceRoot>(),
                 "jira-desk-demo.atlassian.net",
                 ["DESK-184", "DESK-179"],
             ),
             (
-                Root::of::<StressRoot>(),
+                windowed_root::<StressRoot>(),
                 "jira-enterprise-north-america-and-europe.atlassian.net",
                 ["STRESS-1284", "STRESS-2"],
             ),
@@ -303,7 +304,7 @@ fn desktop_reader_reflows_without_losing_the_selected_issue() -> Result<(), Stri
         const ISSUE: &str =
             "label:Open DESK-184: Surface Jira update notifications in the desktop feed";
         let (mut app, network, storage) = ui_test::start_isolated(desktop_config(
-            Root::of::<WorkspaceRoot>(),
+            windowed_root::<WorkspaceRoot>(),
             1366.0,
             768.0,
             os,
@@ -373,7 +374,7 @@ fn desktop_reader_reflows_without_losing_the_selected_issue() -> Result<(), Stri
 #[test]
 fn list_width_limits_keep_the_divider_and_reader_in_sync() -> Result<(), String> {
     both_desktop_profiles(|os| {
-        let mut app = start(Root::of::<WorkspaceRoot>(), 1920.0, 1080.0, os);
+        let mut app = start(windowed_root::<WorkspaceRoot>(), 1920.0, 1080.0, os);
         let width = |app: &Headless| bounds(app, "issues-list-toolbar").size.width.0;
         app.wait_for("id:issue-row-DESK-184")?;
         app.press("id:issue-row-DESK-184")?;
@@ -385,6 +386,9 @@ fn list_width_limits_keep_the_divider_and_reader_in_sync() -> Result<(), String>
 
         app.set_viewport(Size::new(px(1020.0), px(768.0)))?;
         let before = width(&app);
+        // At the 320-point reader minimum, the divider takes one point from the list.
+        let limit = bounds(&app, "issues-list-detail-divider").size.width.0 - 320.0;
+        assert_eq!(before, limit - 1.0);
         drag_list_divider(&mut app, 24.0)?;
         assert_eq!(width(&app), before);
         drag_list_divider(&mut app, -24.0)?;
@@ -400,7 +404,7 @@ fn list_width_limits_keep_the_divider_and_reader_in_sync() -> Result<(), String>
 fn reader_wraps_long_names_and_scaled_breadcrumbs() -> Result<(), String> {
     both_desktop_profiles(|os| {
         for (width, scale) in [(1360.0, 1.0), (320.0, 1.0), (320.0, 2.0), (1020.0, 2.0)] {
-            let mut config = desktop_config(Root::of::<StressRoot>(), width, 800.0, os);
+            let mut config = desktop_config(windowed_root::<StressRoot>(), width, 800.0, os);
             config.environment.font_scale = scale;
             let mut app = ui_test::start(config).expect("local stress fixture");
             app.wait_for("id:issue-row-STRESS-1284")?;
@@ -446,15 +450,19 @@ fn wide_issue_detail_uses_distinct_columns() -> Result<(), String> {
 }
 
 fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
-    let mut app = start(Root::of::<WideRoot>(), 2000.0, 1000.0, os);
+    let mut app = start(windowed_root::<WideRoot>(), 2000.0, 1000.0, os);
     app.wait_for("id:workspace-shell")?;
     app.press("label:Open DESK-184: Surface Jira update notifications in the desktop feed")?;
     app.wait_for("id:issue-detail-description")?;
     let description = bounds(&app, "issue-detail-description");
     let metadata = bounds(&app, "issue-detail-properties");
-    assert!(metadata.origin.x.0 > description.origin.x.0 + description.size.width.0 * 0.55);
-    assert!((500.0..=681.0).contains(&description.size.width.0));
-    assert!(text(&app, "DESK-184"));
+    let gutter = metadata.left().0 - description.right().0;
+    assert!(
+        (23.0..=25.0).contains(&gutter),
+        "Description leaves {gutter}pt before Details"
+    );
+    assert!(app.screen().selected("id:issue-row-DESK-184")?);
+    assert!(app.screen().matches("label:Description")?);
     assert!(text(&app, "canonical Jira description"));
     let paragraphs = app
         .screen()
@@ -466,12 +474,20 @@ fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
         paragraphs.len() >= 4,
         "paragraph and list content remain accessible"
     );
-    assert!(paragraphs.iter().all(|node| {
-        !node.hidden
-            && (499.0..=501.0).contains(&node.bounds.size.width.0)
-            && node.bounds.origin.x.0 + node.bounds.size.width.0
-                <= description.origin.x.0 + description.size.width.0 + 1.0
-    }));
+    for (index, node) in paragraphs.iter().enumerate() {
+        let rect = node
+            .text
+            .as_ref()
+            .expect("rendered description text")
+            .content;
+        assert!(!node.hidden && rect.is_contained_within(&description));
+        assert!((rect.right().0 - description.right().0).abs() <= 1.0);
+        if index == 0 {
+            assert!((rect.left().0 - description.left().0).abs() <= 1.0);
+        } else {
+            assert!(rect.left() > description.left(), "list text stays indented");
+        }
+    }
     app.set_viewport(Size::new(px(720.0), px(900.0)))?;
     assert!(app.screen().matches("label:Back to issue list")?);
     assert!(
@@ -482,17 +498,22 @@ fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
     let compact_description = bounds(&app, "issue-detail-description");
     let compact_metadata = bounds(&app, "issue-detail-properties");
     assert!(
-        compact_metadata.origin.y.0 > compact_description.origin.y.0,
+        compact_metadata.top() >= compact_description.bottom(),
         "compact detail stacks metadata below description"
     );
     inside_width(&app, "issue-detail-description", 720.0);
+    assert!(compact_description.size.height > description.size.height);
+    app.set_viewport(Size::new(px(2000.0), px(1000.0)))?;
+    assert!(app.screen().selected("id:issue-row-DESK-184")?);
+    let restored = bounds(&app, "issue-detail-description");
+    assert!((restored.size.height.0 - description.size.height.0).abs() <= 1.0);
     Ok(())
 }
 
 #[test]
 fn scaled_reader_disclosures_fit_a_narrow_pane() -> Result<(), String> {
     both_desktop_profiles(|os| {
-        let mut config = desktop_config(Root::of::<CompactRoot>(), 320.0, 900.0, os);
+        let mut config = desktop_config(windowed_root::<CompactRoot>(), 320.0, 900.0, os);
         config.environment.font_scale = 2.0;
         let mut app = ui_test::start(config).expect("large text fixture");
         app.wait_for("id:issue-row-DESK-184")?;
@@ -539,7 +560,7 @@ fn compact_shell_and_issue_comment_options_keep_safe_navigation() -> Result<(), 
 }
 
 fn compact_shell_and_issue_comment_options_keep_safe_navigation_on(os: Os) -> Result<(), String> {
-    let mut app = start(Root::of::<CompactRoot>(), 720.0, 900.0, os);
+    let mut app = start(windowed_root::<CompactRoot>(), 720.0, 900.0, os);
     app.wait_for("id:workspace-shell")?;
     assert!(app.screen().matches("label:Refresh Jira")?);
     assert_eq!(bounds(&app, "shell-header").size.height.0, 52.0);
@@ -587,7 +608,7 @@ fn stress_dataset_switching_keeps_shell_and_bounds() -> Result<(), String> {
 }
 
 fn stress_dataset_switching_keeps_shell_and_bounds_on(os: Os) -> Result<(), String> {
-    let mut app = start(Root::of::<StressRoot>(), 720.0, 900.0, os);
+    let mut app = start(windowed_root::<StressRoot>(), 720.0, 900.0, os);
     app.wait_for("id:workspace-shell")?;
     assert!(app.screen().selected("id:fixture-data-worst")?);
     for id in ["nav-issues", "nav-updates", "nav-team", "nav-settings"] {

@@ -101,7 +101,8 @@ mod tests {
         platform::{Idiom, Os},
         prelude::*,
     };
-    use nsh_engine::{EngineConfig, Root};
+    use nsh_engine::EngineConfig;
+    use nsh_testing::windowed_root;
     use std::rc::Rc;
 
     fn saved_member() -> PersistedTeamMember {
@@ -180,7 +181,7 @@ mod tests {
     fn failed_preference_writes_keep_edits_and_retry_together_without_refresh() -> Result<(), String>
     {
         for os in [Os::MacOs, Os::Linux] {
-            let mut config = EngineConfig::new(Root::of::<SettingsRoot>());
+            let mut config = EngineConfig::new(windowed_root::<SettingsRoot>());
             config.viewport = Size::new(px(1366.), px(768.));
             config.environment.window = config.viewport;
             config.environment.os = os;
