@@ -211,6 +211,65 @@ fn desktop_search_filter_split_sidebar_and_appearance_on(os: Os) -> Result<(), S
 }
 
 #[test]
+fn desktop_reader_tools_copy_the_selected_fixture_url() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        for (root, site, keys) in [
+            (
+                Root::of::<WorkspaceRoot>(),
+                "jira-desk-demo.atlassian.net",
+                ["DESK-184", "DESK-179"],
+            ),
+            (
+                Root::of::<StressRoot>(),
+                "jira-enterprise-north-america-and-europe.atlassian.net",
+                ["STRESS-1284", "STRESS-2"],
+            ),
+        ] {
+            let (mut app, network, storage) =
+                ui_test::start_isolated(desktop_config(root, 1366.0, 768.0, os))
+                    .map_err(|error| error.to_string())?;
+            app.wait_for("text:Local preview")?;
+            assert!(app.screen().matches(&format!("label:{site}"))?);
+            for key in keys {
+                let row = format!("id:issue-row-{key}");
+                app.press(&row)?;
+                app.wait_for("role:group[Issue tools]")?;
+                assert!(app.screen().selected(&row)?);
+                let breadcrumb = bounds(&app, "issue-detail-breadcrumb");
+                let mut right = breadcrumb.origin.x.0 + breadcrumb.size.width.0;
+                for (id, label) in [
+                    ("issue-find", "Find / Select"),
+                    ("issue-copy-key", "Copy key"),
+                    ("issue-copy-summary", "Copy summary"),
+                    ("issue-copy-url", "Copy Jira URL"),
+                    ("issue-open-window", "Open in window"),
+                ] {
+                    assert!(
+                        app.screen()
+                            .matches(&format!("id:issue-reader-tools >> role:button[{label}]"))?
+                    );
+                    inside(&app, id, 1366.0, 768.0);
+                    let tool = bounds(&app, id);
+                    assert!(tool.origin.x.0 >= right);
+                    assert!(
+                        tool.origin.y.0 <= breadcrumb.origin.y.0
+                            && tool.origin.y.0 + tool.size.height.0
+                                >= breadcrumb.origin.y.0 + breadcrumb.size.height.0
+                    );
+                    right = tool.origin.x.0 + tool.size.width.0;
+                }
+                app.press("id:issue-copy-url")?;
+                let expected = format!("https://{site}/browse/{key}");
+                assert_eq!(app.screen().clipboard(), Some(expected.as_str()));
+            }
+            drop(app);
+            assert!(network.requests().is_empty() && storage.entries().is_empty());
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn desktop_reader_reflows_without_losing_the_selected_issue() -> Result<(), String> {
     both_desktop_profiles(|os| {
         const ISSUE: &str =

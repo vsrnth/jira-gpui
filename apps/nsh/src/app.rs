@@ -1188,9 +1188,12 @@ fn load_workspace_fixture(context: WorkspaceContext, data: sample_data::FixtureD
     context.issue_state.clear();
     context.selected_issue.set(None);
     context.team_selected_issue.set(None);
-    context
-        .site_label
-        .set("jira.example.atlassian.net · fixture".to_owned());
+    // The reader builds copyable URLs from this host. Keep fixture notices in the shell.
+    let site = match data {
+        sample_data::FixtureData::Worst => "jira-enterprise-north-america-and-europe.atlassian.net",
+        _ => "jira-desk-demo.atlassian.net",
+    };
+    context.site_label.set(site.to_owned());
     let users = sample_data::fixture_users(data);
     let issues = sample_data::fixture_issues(data);
     let events = sample_data::fixture_updates(data);
@@ -2093,9 +2096,6 @@ fn FixtureCompactWorkspaceRoot() -> impl IntoElement {
         .actions
         .set(make_actions(context, owner, section, true));
     load_workspace_fixture(context, sample_data::FixtureData::Worst);
-    context.site_label.set(
-        "jira-enterprise-north-america-and-europe.atlassian.net · local stress fixture".to_owned(),
-    );
     context.authenticated_user.update(|user| {
         if let Some(user) = user.as_mut() {
             user.display_name =
@@ -2389,9 +2389,11 @@ mod ui_automation_tests {
                     .expect("Refresh retains its explicit accessible name"),
                 "Refresh remains an accessible action at {width}pt"
             );
-            assert!(app.screen().texts().contains(
-                &"jira-enterprise-north-america-and-europe.atlassian.net · local stress fixture"
-            ));
+            assert!(
+                app.screen()
+                    .texts()
+                    .contains(&"jira-enterprise-north-america-and-europe.atlassian.net")
+            );
             assert!(
                 app.screen()
                     .texts()
