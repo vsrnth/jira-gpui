@@ -99,6 +99,6 @@ rmdir "$mount_point"
 ```
 
 Remove the output DMG and checksum before rebuilding the same version. Keep
-both files out of source control. The manual
+both files out of source control. The
 [Release workflow](../../docs/release.md#publish-a-github-release) publishes
 separate DMGs and checksums for arm64 and x86_64.
