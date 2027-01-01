@@ -160,8 +160,7 @@ The desktop issue workspace uses the `gpui-component` primitives that match
 the interaction rather than duplicating them in the shell:
 
 - Compact, standard, and wide layouts use a horizontal resizable split between
-  the issue list and selected-issue detail. The mobile layout shows one pane at
-  a time and provides an explicit back action.
+  the issue list and selected-issue detail.
 - The issue list uses the component scrollbar. The refresh button uses the
   component button's loading state, which displays its spinner and disables
   duplicate activation while a refresh is running.
@@ -185,17 +184,14 @@ canvas:
 
 | Width | Layout |
 | --- | --- |
-| below 720 px | Mobile navigation with one visible pane; selecting an issue opens its detail view and a back action returns to the list |
-| 720–959 px | Compact desktop layout with a 64 px navigation rail, issue list, and detail pane |
-| 960–1,095 px | Standard layout progressively allocates the sidebar while keeping its rail contents centered and preserving workspace width |
-| 1,096–1,199 px | Standard desktop layout with full navigation, issue list, and detail pane |
+| 720–959 px | Compact desktop layout with a 48 px navigation rail, issue list, and detail pane |
+| 960–1,199 px | Standard desktop layout with full navigation, issue list, and detail pane |
 | 1,200 px and wider | Wide desktop layout with full navigation, issue list, and detail pane |
 
-The four mobile destinations fit the supported 320 px minimum without horizontal
-scrolling; issue, update, and team counts remain available in accessible labels.
-List rows, detail fields, comments, and rich text use constrained flex children
-and wrapping/truncation so long Jira content does not determine the window
-width.
+Native windows enforce a 720 logical pixel minimum width. The primary design
+target is 960 pixels and wider. List rows, detail fields, comments, and rich
+text use constrained flex children and wrapping/truncation so long Jira content
+does not determine the window width.
 
 ## Identity and rich content
 

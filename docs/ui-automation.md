@@ -21,8 +21,8 @@ cargo run -p jira-gpui --features ui-lab --bin jira-ui-capture -- \
   --size 1280x900 --theme light
 
 cargo run -p jira-gpui --features ui-lab --bin jira-ui-capture -- \
-  --scenario issue-detail --output target/ui-lab/issue-detail-narrow.png \
-  --size 390x800 --theme dark
+  --scenario issue-detail --output target/ui-lab/issue-detail-compact.png \
+  --size 720x800 --theme dark
 
 cargo run -p jira-gpui --features ui-lab --bin jira-ui-capture -- \
   --scenario settings --output target/ui-lab/settings-dark.png \
@@ -33,8 +33,8 @@ cargo run -p jira-gpui --features ui-lab --bin jira-ui-capture -- \
   --size 960x700 --theme light
 
 cargo run -p jira-gpui --features ui-lab --bin jira-ui-capture -- \
-  --scenario updates-reading --output target/ui-lab/updates-reading-mobile.png \
-  --size 390x800 --theme light
+  --scenario updates-reading --output target/ui-lab/updates-reading-desktop.png \
+  --size 720x800 --theme light
 ```
 
 Use `--help` for all options and `--list` for the UI capture scenarios:
@@ -42,9 +42,9 @@ Use `--help` for all options and `--list` for the UI capture scenarios:
 `updates-reading`, `team`, and `settings`. `issue-detail` opens the first
 sample issue in its shared detail surface with the Details group collapsed. It
 is a single-capture scenario and does not add a case to the five-case matrix.
-Use a desktop size to inspect the shared page or a narrow size to inspect its
-mobile layout. `updates-reading` opens the first fixture ticket's
-mobile reading pane and, like `onboarding-dialog`, is single-capture only; it
+Use 720 logical pixels to inspect the compact desktop layout and 960 pixels or
+wider for the primary design target. `updates-reading` opens the first fixture
+ticket's desktop reading pane and, like `onboarding-dialog`, is single-capture only; it
 does not add a case to the built-in matrix. The reading pane reuses the shared
 read-only issue overview, keeps the synced activity timeline beneath it, and
 routes full Jira actions to the Issues workspace. The default `updates`
@@ -312,6 +312,9 @@ The XCUITest target performs bounded semantic waits and read-only actions:
   action. Exact local keys open the matching fixture detail; `Clear filters`
   restores the input, `All statuses`, and the fixture's full five-issue count.
   The status dropdown retains its semantic selection and filters locally.
+- `minimum-desktop` opens the fixture at exactly 720 logical pixels and checks
+  the compact navigation identity, selected Issues semantics, and bounded sidebar,
+  search, and issue-list geometry.
 - `issues` also navigates between Issues and Local updates through the sidebar,
   then verifies concise post-refresh status copy, the single
   icon-only `Refresh Jira` Sidebar action beside the username/profile when
@@ -323,7 +326,7 @@ The XCUITest target performs bounded semantic waits and read-only actions:
   remains inside its semantic composer/action-row surfaces without spanning
   the detail pane. It does not click the write control.
 - `comment-confirmation` uses a separate inert fixture with a staged comment
-  confirmation and a narrow host window. It verifies the semantic `Post now`
+  confirmation at the 720 logical pixel minimum desktop width. It verifies the semantic `Post now`
   and `Cancel` buttons retain intrinsic widths in a trailing horizontal row,
   remain inside the action surface, and do not overlap; it never activates
   either control or writes to Jira. The focused GPUI regression passes locally.
@@ -345,9 +348,8 @@ The XCUITest target performs bounded semantic waits and read-only actions:
   `Open Jira issue ENG-43`), and no Link role for a rejected hostile
   scheme. It never clicks links or opens a browser.
 - `settings` starts on the fixture's Settings/Appearance screen and verifies
-  that Settings is selected and accessible in the desktop primary sidebar. The
-  GPUI mobile navigation coverage also keeps the Settings destination available.
-  It opens the named profile's accessible account-menu button, checks that the native dropdown exposes
+  that Settings is selected and accessible in the desktop primary sidebar. It
+  opens the named profile's accessible account-menu button, checks that the native dropdown exposes
   Appearance, Issue scope, Team tracker, Desktop notifications, and Saved Jira
   login as semantic menu items, selects each item using bounded center-coordinate
   activation, and checks the distinct category controls (appearance, JQL scope,
@@ -382,7 +384,7 @@ The authoritative compact comment-action regression passed on 2026-08-31 at
 `target/ui-automation/comment-action-final-20260831/rich-content/TestResults.xcresult`;
 the saved result reported `Passed, 1 passed, 0 failed`.
 
-The authoritative narrow/mobile comment-confirmation regression passed on
+The historical narrow-window comment-confirmation regression passed on
 2026-09-01 at
 `target/ui-automation/comment-confirmation-final2-20260901/comment-confirmation/TestResults.xcresult`;
 the saved result reported `Passed, 1 passed, 0 failed`.

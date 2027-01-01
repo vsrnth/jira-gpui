@@ -183,9 +183,10 @@ Issue snapshots, including display metadata and rich descriptions, are retained
 in the local SQLite cache. Selected issue details and comments are fetched
 remotely and held in memory; comment bodies are not persisted across restart.
 
-The dashboard is responsive: below 720 px it shows one mobile pane at a time;
-720–959 px uses a compact navigation rail; 960–1,199 px uses the standard
-desktop columns; and 1,200 px or wider uses the expanded desktop layout.
+Native windows enforce a 720 logical pixel minimum width. The dashboard uses a
+compact navigation rail from 720–959 px, standard desktop columns from
+960–1,199 px, and the expanded desktop layout from 1,200 px onward. The primary
+design target is 960 pixels and wider.
 
 The application registers the GPUI component asset bundle at startup, keeping
 title-bar and semantic icons rendered at rest. Client-side minimize, maximize,
@@ -216,9 +217,8 @@ Jira data. Extracted AppDir runs without `APPIMAGE` do not register. On GNOME,
 the registered `Name=Jira Desk` and installed icon are then used for Alt-Tab
 and taskbar presentation instead of the raw `dev.jiradesk.JiraDesk` app ID.
 
-On desktop, the issue list and selected-issue detail are separated by a
-resizable split. On mobile, the shell presents one pane at a time with an
-explicit back action. Status filtering accepts multiple categories; no
+The issue list and selected-issue detail are separated by a resizable split.
+Status filtering accepts multiple categories; no
 selected categories means All statuses. The issue list has its own component
 scrollbar so long result sets do not expand the surrounding layout.
 

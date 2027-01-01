@@ -17,7 +17,7 @@ The shell already uses or intentionally composes on both supported platforms:
 - the registered `gpui-kit-assets` bundle for TitleBar and semantic icon
   assets, keeping idle minimize/maximize/close controls discoverable while
   retaining hover emphasis;
-- custom ADF rendering, responsive mobile navigation, and the existing detail
+- custom ADF rendering, responsive desktop navigation, and the existing detail
   presentation where domain-specific semantics matter.
 
 The current batch adds the low-risk primitives that remove duplicated state or
@@ -37,7 +37,7 @@ bounded list/detail ownership model.
   confirmed comment creation, only where focus trapping and keyboard dismissal
   are correct.
 - `SidebarMenu`: use if the current responsive navigation rail gains more
-  destinations; retain the current mobile back-navigation semantics.
+  destinations; keep the issue list and selected detail in the desktop split.
 
 ### P2
 

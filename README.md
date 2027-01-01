@@ -16,7 +16,8 @@ Windows are unsupported.
   assigned to or watched by the authenticated user.
 - Infers the project label from returned issues; onboarding does not contain
   project-specific choices.
-- Adapts from a mobile single-pane view to compact and full desktop layouts.
+- Supports native desktop windows from 720 logical pixels wide, with compact,
+  standard, and wide layouts. The primary design target is 960 pixels and wider.
 - Filters one or more status categories, searches issue keys/summaries locally,
   and can perform a cancellable exact-key Jira lookup for an issue outside the
   local cache.
