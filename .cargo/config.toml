@@ -2,3 +2,5 @@
 test-ui = ["test", "--locked", "-p", "jira-nsh", "--features", "ui-automation"]
 test-e2e = ["test", "--locked", "-p", "jira-nsh", "--features", "ui-automation", "--test", "e2e"]
 test-all = ["test", "--locked", "--workspace", "--all-targets", "--features", "jira-nsh/ui-automation"]
+test-visual = ["run", "--locked", "--manifest-path", "ui/visual/Cargo.toml", "--target-dir", "target/visual", "--", "capture"]
+test-visual-diff = ["run", "--locked", "--manifest-path", "ui/visual/Cargo.toml", "--target-dir", "target/visual", "--", "diff"]

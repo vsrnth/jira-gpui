@@ -18,6 +18,15 @@ use super::{action_button, compact_header, detail_pair};
 const TEAM_ROW_HEIGHT: f32 = 44.0;
 const CELL_INSET: f32 = 6.0;
 
+fn team_now() -> Timestamp {
+    if nsh_core::time::manual() {
+        let millis = nsh_core::time::unix_ms() as i128;
+        return Timestamp::from_unix_timestamp_nanos(millis * 1_000_000)
+            .expect("NSH test clock is in the supported date range");
+    }
+    Timestamp::now_utc()
+}
+
 /// Sortable in-progress issues with a read-only local detail pane.
 pub(crate) fn render_team(context: WorkspaceContext, desktop_rail: Signal<bool>) -> AnyElement {
     let sort = signal(TeamSort::default());
@@ -36,13 +45,7 @@ pub(crate) fn render_team(context: WorkspaceContext, desktop_rail: Signal<bool>)
         .child(dynamic(move || {
             let rows = cached.with(|cache| {
                 context.users.with(|users| {
-                    team_ticket_rows(
-                        &cache.issues,
-                        &cache.events,
-                        users,
-                        Timestamp::now_utc(),
-                        sort.get(),
-                    )
+                    team_ticket_rows(&cache.issues, &cache.events, users, team_now(), sort.get())
                 })
             });
             let configured = !context.team_members.get().is_empty()
@@ -140,6 +143,25 @@ mod compact_header_geometry_tests {
     use super::*;
     use crate::{live_workspace::CachedWorkspace, sample_data::sample_users};
     use nsh_engine::{EngineConfig, Root};
+
+    #[test]
+    fn team_ages_follow_the_active_clock() {
+        use nsh_core::time::Clock;
+        use time::macros::datetime;
+
+        let _system = Clock::system().enter();
+        let start = datetime!(2026-08-17 12:00 UTC);
+        let clock = Clock::manual(start.into());
+        {
+            let _manual = clock.enter();
+            assert_eq!(team_now(), start);
+            clock.advance_to(clock.now() + std::time::Duration::from_secs(86_400));
+            assert_eq!(team_now(), datetime!(2026-08-18 12:00 UTC));
+        }
+        let before = Timestamp::now_utc();
+        let now = team_now();
+        assert!((before..=Timestamp::now_utc()).contains(&now));
+    }
 
     #[component]
     fn TeamHeaderFixtureRoot() -> impl IntoElement {

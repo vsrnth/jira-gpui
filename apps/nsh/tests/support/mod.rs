@@ -1,10 +1,11 @@
 //! Shared isolated NSH setup for local fixture tests.
 
-use std::{sync::Arc, time::SystemTime};
+use std::sync::Arc;
 
 use nsh_core::element::JsError;
 use nsh_engine::{Clock, EngineConfig};
 use nsh_testing::{Headless, MemoryStorage, StubNetwork};
+use time::macros::datetime;
 
 pub fn start(config: EngineConfig) -> std::io::Result<Headless> {
     start_isolated(config).map(|(app, _, _)| app)
@@ -13,7 +14,8 @@ pub fn start(config: EngineConfig) -> std::io::Result<Headless> {
 pub fn start_isolated(
     mut config: EngineConfig,
 ) -> std::io::Result<(Headless, Arc<StubNetwork>, Arc<MemoryStorage>)> {
-    config.clock = Clock::manual(SystemTime::UNIX_EPOCH);
+    // Match the native screenshot clock so fixture ages and age sorting agree.
+    config.clock = Clock::manual(datetime!(2026-08-17 12:00 UTC).into());
     let network = Arc::new(StubNetwork::default().with_clock(config.clock.clone()));
     let storage = MemoryStorage::new([]);
     config.network = Some(network.clone());
