@@ -470,25 +470,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
                 )
                 .child(when(
                     move || !desktop_rail.get(),
-                    move || {
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(crate::app::cached_issue_count(issues_context, false))
-                            .child(dynamic(move || {
-                                if compact_mode.get() {
-                                    view().into_element()
-                                } else {
-                                    crate::layout::split_pane_controls(
-                                        list_pane_width,
-                                        context.window_width,
-                                    )
-                                    .into_element()
-                                }
-                            }))
-                    },
+                    move || crate::app::cached_issue_count(issues_context, false),
                 ))
                 .child(when(
                     move || lookup_state.with(|message| !message.is_empty()),

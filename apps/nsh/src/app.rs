@@ -643,7 +643,6 @@ pub(crate) fn cached_issue_count(context: WorkspaceContext, desktop: bool) -> im
 }
 
 fn desktop_issue_header(context: WorkspaceContext) -> AnyElement {
-    let split = computed(move || !crate::layout::compact(context.window_width.get()));
     view()
         .flex_row()
         .items_center()
@@ -656,19 +655,6 @@ fn desktop_issue_header(context: WorkspaceContext) -> AnyElement {
                 .font_weight(FontWeight(600)),
         )
         .child(cached_issue_count(context, true))
-        .child(dynamic(move || {
-            split.get().then(|| {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(view().w(px(1.0)).h(px(14.0)).bg(HAIRLINE))
-                    .child(crate::layout::split_pane_controls(
-                        context.issue_width,
-                        context.window_width,
-                    ))
-            })
-        }))
         .into_element()
 }
 
@@ -1084,6 +1070,7 @@ fn navigation_rail(
                 .to_string()
         })
     });
+    let preview_width = signal(None);
     view()
         .test_id("shell-sidebar")
         .role(AccessibilityRole::Navigation)
@@ -1093,7 +1080,7 @@ fn navigation_rail(
             px(if collapsed.get() {
                 64.0
             } else {
-                context.sidebar_width.get()
+                preview_width.get().unwrap_or_else(|| context.sidebar_width.get())
             })
         })
         .flex_shrink_0()
@@ -1101,7 +1088,7 @@ fn navigation_rail(
         .px_2()
         .py_2()
         .gap(px(2.0))
-        .border_r_1()
+        .border_e(px(1.0))
         .border_color(HAIRLINE)
         .bg(SIDEBAR)
         .text_color(move || nsh_base::theme().sidebar_foreground)
@@ -1183,22 +1170,12 @@ fn navigation_rail(
             "nav-team",
         ))
         .child(view().flex_1())
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .child(
-                    view().flex_1().min_w(px(0.0)).child(nav_item(
-                        "Settings",
-                        Rc::new(String::new),
-                        Section::Settings,
-                        "nav-settings",
-                    )),
-                )
-                .child(dynamic(move || {
-                    (!collapsed.get()).then(|| preferences::sidebar_controls(context.sidebar_width))
-                })),
-        )
+        .child(nav_item(
+            "Settings",
+            Rc::new(String::new),
+            Section::Settings,
+            "nav-settings",
+        ))
         .child(view().h(px(1.0)).bg(HAIRLINE).my_1())
         .child(dynamic(move || {
             let name = context.authenticated_user.with(|user| {
@@ -1263,6 +1240,11 @@ fn navigation_rail(
                     .child(shell_icon(ShellIcon::Account));
             }
             account
+        }))
+        .child(dynamic(move || {
+            (!collapsed.get()).then(|| {
+                preferences::sidebar_resize_handle(context.sidebar_width, preview_width)
+            })
         }))
 }
 

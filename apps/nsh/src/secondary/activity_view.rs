@@ -784,10 +784,6 @@ fn activity_list(
                 .min_h(px(0.0))
                 .child(
                     view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
                         .px_4()
                         .py_1()
                         .border_b_1()
@@ -798,20 +794,9 @@ fn activity_list(
                                 unread_event_count(&feed.groups),
                             ))
                             .tabular_nums()
-                            .flex_1()
-                            .min_w(px(0.0))
                             .text_size(px(12.0))
                             .text_color(SECONDARY_TEXT),
-                        )
-                        .child(if compact {
-                            view().into_element()
-                        } else {
-                            crate::layout::split_pane_controls(
-                                context.activity_width,
-                                context.window_width,
-                            )
-                            .into_element()
-                        }),
+                        ),
                 )
                 .child(if let Some(copy) = empty.get() {
                     view()

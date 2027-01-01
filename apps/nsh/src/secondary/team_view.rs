@@ -78,16 +78,7 @@ pub(crate) fn render_team(context: WorkspaceContext, desktop_rail: Signal<bool>)
                 }
             } else {
                 let detail = detail.unwrap_or_else(|| empty_team_detail(configured));
-                let ticket_count = rows.len();
-                let table = team_table_pane(
-                    &rows,
-                    selected,
-                    sort,
-                    table_width,
-                    context.window_width,
-                    ticket_count,
-                    member_count,
-                );
+                let table = team_table_pane(&rows, selected, sort, member_count);
                 crate::layout::split_panes_body(
                     table,
                     detail,
@@ -243,11 +234,9 @@ fn team_table_pane(
     rows: &[TeamTicketRow],
     selected: Signal<Option<IssueId>>,
     sort: Signal<TeamSort>,
-    table_width: Signal<f32>,
-    window_width: Signal<f32>,
-    ticket_count: usize,
     member_count: usize,
 ) -> AnyElement {
+    let ticket_count = rows.len();
     let table = team_table(rows, selected, sort);
     view()
         .test_id("team-list-pane")
@@ -261,32 +250,19 @@ fn team_table_pane(
         .pt_3()
         .child(
             view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
+                .flex_col()
+                .gap_1()
                 .child(
-                    view()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap_1()
-                        .child(
-                            text(format!("In-progress issues: {ticket_count}"))
-                                .tabular_nums()
-                                .font_weight(FontWeight(600)),
-                        )
-                        .child(
-                            text(format!("Configured members: {member_count}"))
-                                .tabular_nums()
-                                .text_size(px(13.0))
-                                .text_color(SECONDARY_TEXT),
-                        ),
+                    text(format!("In-progress issues: {ticket_count}"))
+                        .tabular_nums()
+                        .font_weight(FontWeight(600)),
                 )
-                .child(crate::layout::split_pane_controls(
-                    table_width,
-                    window_width,
-                )),
+                .child(
+                    text(format!("Configured members: {member_count}"))
+                        .tabular_nums()
+                        .text_size(px(13.0))
+                        .text_color(SECONDARY_TEXT),
+                ),
         )
         .child(table)
         .into_element()

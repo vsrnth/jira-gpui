@@ -120,72 +120,7 @@ pub fn clamp_split_width(requested: f32, available: f32) -> f32 {
     requested.clamp(MIN_FIRST_PANE, max)
 }
 
-/// Paired width controls share the same size, hover and keyboard affordances.
-pub(crate) fn width_button(id: &'static str, label: &'static str, widen: bool) -> View {
-    let (tail, tip, wing) = if widen {
-        (5.5, 13.0, 10.0)
-    } else {
-        (13.0, 5.5, 8.5)
-    };
-    let arrow = Painter::new()
-        .line_width(1.4)
-        .line_cap(nsh_core::canvas::LineCap::Round)
-        .line_join(nsh_core::canvas::LineJoin::Round)
-        .stroke_style_from_view(nsh_core::SvgPaint::CurrentColor)
-        .begin_path()
-        .move_to(2.0, 2.5)
-        .line_to(2.0, 13.5)
-        .move_to(tail, 8.0)
-        .line_to(tip, 8.0)
-        .move_to(wing, 5.0)
-        .line_to(tip, 8.0)
-        .line_to(wing, 11.0)
-        .stroke();
-    view()
-        .role(AccessibilityRole::Button)
-        .focusable(true)
-        .test_id(id)
-        .label(label)
-        .tooltip(hint(label))
-        .w(px(26.0))
-        .h(px(26.0))
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .text_color(SECONDARY_TEXT)
-        .app_class(
-            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60",
-        )
-        .child(
-            canvas(arrow)
-                .w(px(16.0))
-                .h(px(16.0))
-                .accessibility_elements_hidden(true),
-        )
-}
-
-/// Render keyboard-accessible controls for adjusting the list pane width.
-pub fn split_pane_controls(
-    first_width: Signal<f32>,
-    available_width: Signal<f32>,
-) -> impl IntoElement {
-    // Resizing the window can temporarily hide part of the preferred width.
-    // Step from the visible divider so the first click always moves it.
-    let visible = move || clamp_split_width(first_width.get(), available_width.get());
-    let change = |id, label, delta: f32| {
-        let next = move || clamp_split_width(visible() + delta, available_width.get());
-        width_button(id, label, delta > 0.0)
-            .disabled(move || next() == visible())
-            .on_press(move |_: &()| first_width.set(next()))
-    };
-    view()
-        .flex_row()
-        .justify_end()
-        .child(change("split-pane-narrow", "Narrow list pane", -24.0))
-        .child(change("split-pane-widen", "Widen list pane", 24.0))
-}
-
-/// Render the native resizable list and detail panels without width controls.
+/// Render the native resizable list and detail panels.
 pub fn split_panes_body(
     first: impl IntoElement,
     second: impl IntoElement,
