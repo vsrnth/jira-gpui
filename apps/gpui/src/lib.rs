@@ -16,6 +16,7 @@ mod live_workspace;
 mod local_data;
 mod presentation;
 mod responsive;
+pub use responsive::MIN_DESKTOP_WINDOW_WIDTH;
 mod rich_text_view;
 #[cfg(any(test, feature = "ui-lab", feature = "ui-automation"))]
 mod sample_data;

@@ -38,7 +38,7 @@ pub enum UiLabScenario {
     IssueDetail,
     /// The local update ledger surface.
     Updates,
-    /// The local update ledger with the first ticket's mobile reading pane open.
+    /// The local update ledger with the first ticket's reading pane open.
     UpdatesReading,
     /// The team tracker surface.
     Team,
@@ -116,7 +116,7 @@ impl UiLabTheme {
 }
 
 /// Minimum accepted logical capture width.
-pub const MIN_UI_LAB_WIDTH: u32 = 320;
+pub const MIN_UI_LAB_WIDTH: u32 = crate::MIN_DESKTOP_WINDOW_WIDTH;
 /// Minimum accepted logical capture height.
 pub const MIN_UI_LAB_HEIGHT: u32 = 240;
 /// Maximum accepted logical capture width.
@@ -241,7 +241,7 @@ pub fn capture(request: &UiLabCapture) -> Result<UiLabCaptureReport> {
                 UiLabScenario::UpdatesReading => {
                     let mut dashboard =
                         Dashboard::from_sample_data_for_section(SampleSection::Updates);
-                    dashboard.prepare_mobile_update_reading_for_ui_lab();
+                    dashboard.prepare_update_reading_for_ui_lab();
                     dashboard.initialize_appearance_preference(fixture_preference);
                     Some(cx.new(|_| dashboard))
                 }

@@ -1,6 +1,4 @@
-use super::issues_view::{
-    compact_issue_workspace_summary, issue_count_label, issue_workspace_summary,
-};
+use super::issues_view::issue_count_label;
 use super::settings::{persisted_direct_team_member, team_identifier_lines};
 use super::shell_view::{refresh_action_label, should_render_sidebar_sync_message};
 use super::updates_view::update_filter_is_selected;
@@ -28,83 +26,10 @@ fn issue_count_label_distinguishes_filtered_and_loaded_counts() {
     assert_eq!(issue_count_label(9, 9, false), "9 Jira issues");
 }
 
-#[test]
-fn issue_workspace_summary_pluralizes_honest_local_counts() {
-    assert_eq!(
-        issue_workspace_summary(3, 2),
-        "3 tickets with unread updates · 2 issues in progress"
-    );
-    assert_eq!(
-        issue_workspace_summary(1, 1),
-        "1 ticket with unread updates · 1 issue in progress"
-    );
-    assert_eq!(
-        issue_workspace_summary(0, 0),
-        "0 tickets with unread updates · 0 issues in progress"
-    );
-    assert_eq!(compact_issue_workspace_summary(3, 2), "3 unread · 2 active");
-}
-
 #[gpui_kit::test]
-fn mobile_issue_workspace_uses_compact_counts_and_non_overlapping_actions(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn long_issue_summary_keeps_compact_issue_row_bounded(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::component::init);
-    let window = cx.open_window(gpui_kit::size(px(390.), px(800.)), |_, _| {
-        Dashboard::from_sample_data()
-    });
-    let mut visual = VisualTestContext::from_window(window.into(), cx);
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-
-    assert_eq!(compact_issue_workspace_summary(3, 3), "3 unread · 3 active");
-    let overview = visual
-        .debug_bounds("issues-workspace-summary")
-        .expect("mobile issue workspace overview should be laid out");
-    let counts = visual
-        .debug_bounds("issues-workspace-summary-counts")
-        .expect("mobile compact counts should be laid out");
-    let updates = visual
-        .debug_bounds("issues-review-updates")
-        .expect("mobile Updates action should be laid out");
-    let active = visual
-        .debug_bounds("issues-show-active")
-        .expect("mobile Active action should be laid out");
-
-    assert!(overview.size.height < px(90.));
-    assert!(counts.size.width > px(0.) && counts.size.height > px(0.));
-    assert!(updates.size.width > px(0.) && updates.size.height > px(0.));
-    assert!(active.size.width > px(0.) && active.size.height > px(0.));
-    assert!(updates.origin.x + updates.size.width <= active.origin.x);
-    for bounds in [counts, updates, active] {
-        assert!(bounds.origin.x >= overview.origin.x);
-        assert!(bounds.origin.y >= overview.origin.y);
-        assert!(bounds.origin.x + bounds.size.width <= overview.origin.x + overview.size.width);
-        assert!(bounds.origin.y + bounds.size.height <= overview.origin.y + overview.size.height);
-    }
-}
-
-#[gpui_kit::test]
-fn issue_search_help_wraps_inside_narrow_issue_list(cx: &mut gpui_kit::TestAppContext) {
-    cx.update(gpui_kit::component::init);
-    let window = cx.open_window(gpui_kit::size(px(350.), px(700.)), |_, _| {
-        Dashboard::from_sample_data()
-    });
-    let mut visual = VisualTestContext::from_window(window.into(), cx);
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-    let help = visual
-        .debug_bounds("issue-search-help")
-        .expect("search guidance should be visible");
-    assert!(help.size.height > px(16.));
-    assert!(help.origin.x >= px(0.));
-    assert!(help.origin.x + help.size.width <= px(350.));
-}
-
-#[gpui_kit::test]
-fn long_issue_summary_keeps_narrow_issue_row_bounded(cx: &mut gpui_kit::TestAppContext) {
-    cx.update(gpui_kit::component::init);
-    let window = cx.open_window(gpui_kit::size(px(350.), px(700.)), |_, _| {
+    let window = cx.open_window(gpui_kit::size(px(720.), px(700.)), |_, _| {
         Dashboard::from_sample_data()
     });
     let dashboard_entity = window.root(cx).expect("dashboard root");
@@ -260,7 +185,7 @@ fn search_input_enter_ignores_summary_and_selects_local_issue_key(
         dashboard_entity.update(cx, |dashboard, _| {
             // The Enter event is emitted only after Change has been drained, matching typing.
             assert_eq!(dashboard.selected_issue.as_ref(), Some(&issue_id));
-            assert!(dashboard.mobile_detail_open);
+            assert!(dashboard.detail_open);
         });
     });
 }
@@ -527,7 +452,7 @@ fn native_status_popover_list_is_bounded_and_selection_only_confirms(
     );
 
     let mut dashboard = Dashboard::from_sample_data();
-    dashboard.mobile_detail_open = true;
+    dashboard.detail_open = true;
     let issue_id = dashboard.selected_issue.clone().expect("selected issue");
     dashboard.workspace = Some(workspace);
     dashboard.status_transition_items = transitions.clone();
@@ -695,7 +620,7 @@ fn appearance_defaults_to_system_and_fixture_initialization_is_side_effect_free(
 #[gpui_kit::test]
 fn selecting_appearance_updates_state_and_emits_event(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::component::init);
-    let window = cx.open_window(gpui_kit::size(px(640.), px(480.)), |_, _| {
+    let window = cx.open_window(gpui_kit::size(px(720.), px(480.)), |_, _| {
         Dashboard::from_sample_data()
     });
     let dashboard_entity = window.root(cx).expect("dashboard root");
@@ -1086,64 +1011,6 @@ fn sidebar_sync_message_visibility_only_hides_redundant_preview_copy() {
     }
 }
 
-#[gpui_kit::test]
-fn long_sync_status_stays_above_mobile_content_at_short_height(cx: &mut gpui_kit::TestAppContext) {
-    cx.update(gpui_kit::component::init);
-    let mut dashboard = Dashboard::from_sample_data();
-    dashboard.sync_message = "Updated · 192 issues · 3 new updates".to_owned();
-    let window = cx.open_window(gpui_kit::size(px(320.), px(160.)), |_, _| dashboard);
-    let mut visual = VisualTestContext::from_window(window.into(), cx);
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-
-    let navigation = visual
-        .debug_bounds("mobile-navigation")
-        .expect("mobile navigation should be laid out");
-    let status = visual
-        .debug_bounds("mobile-sync-status")
-        .expect("mobile sync status should be laid out");
-    let status_text = visual
-        .debug_bounds("mobile-sync-status-text")
-        .expect("mobile sync status text should be laid out");
-    let main = visual
-        .debug_bounds("dashboard-main")
-        .expect("main content should be laid out");
-    assert!(status.origin.y >= navigation.origin.y + navigation.size.height);
-    assert!(status.origin.y + status.size.height <= main.origin.y);
-    assert!(status_text.origin.y + status_text.size.height <= status.origin.y + status.size.height);
-}
-
-#[gpui_kit::test]
-fn mobile_navigation_fits_all_destinations_at_supported_minimum(cx: &mut gpui_kit::TestAppContext) {
-    cx.update(gpui_kit::component::init);
-    let window = cx.open_window(gpui_kit::size(px(320.), px(700.)), |_, _| {
-        Dashboard::from_sample_data()
-    });
-    let mut visual = VisualTestContext::from_window(window.into(), cx);
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-
-    let navigation = visual
-        .debug_bounds("mobile-navigation")
-        .expect("mobile navigation should be laid out");
-    for id in [
-        "mobile-issues",
-        "mobile-updates",
-        "mobile-team",
-        "mobile-settings",
-    ] {
-        let bounds = visual
-            .debug_bounds(id)
-            .unwrap_or_else(|| panic!("{id} should be laid out"));
-        assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
-        assert!(bounds.origin.x >= navigation.origin.x);
-        assert!(
-            bounds.origin.x + bounds.size.width
-                <= navigation.origin.x + navigation.size.width + px(1.)
-        );
-    }
-}
-
 #[test]
 fn update_filter_and_expansion_state_start_in_safe_defaults() {
     let dashboard = Dashboard::from_sample_data();
@@ -1466,7 +1333,7 @@ fn cached_detail_renders_without_spinner_and_survives_background_failure(
     let issue = sample_issues().into_iter().next().expect("issue");
     let issue_id = issue.id.clone();
     let mut dashboard = Dashboard::from_sample_data();
-    dashboard.mobile_detail_open = true;
+    dashboard.detail_open = true;
     // This test isolates cached detail rendering; the native status lookup is
     // covered by the dedicated status-popover fixture below.
     dashboard.status_transition_reads_suppressed = true;
@@ -1590,7 +1457,7 @@ fn empty_cached_detail_renders_without_spinner_and_survives_background_failure(
     let issue = sample_issues().into_iter().next().expect("issue");
     let issue_id = issue.id.clone();
     let mut dashboard = Dashboard::from_sample_data();
-    dashboard.mobile_detail_open = true;
+    dashboard.detail_open = true;
     dashboard.status_transition_reads_suppressed = true;
     dashboard.workspace = Some(Arc::new(workspace));
     let cached_issue = dashboard
@@ -1795,20 +1662,19 @@ fn open_update_selects_issue_and_opens_desktop_detail(cx: &mut gpui_kit::TestApp
     let dashboard = cx.new(|_| Dashboard::from_sample_data());
 
     cx.update_entity(&dashboard, |dashboard, cx| {
-        dashboard.open_update_issue(issue.id.clone(), false, cx);
+        dashboard.open_update_issue(issue.id.clone(), cx);
     });
-    let (selected_issue, section, mobile_detail_open) =
-        cx.read_entity(&dashboard, |dashboard, _| {
-            (
-                dashboard.selected_issue.clone(),
-                dashboard.section,
-                dashboard.mobile_detail_open,
-            )
-        });
+    let (selected_issue, section, detail_open) = cx.read_entity(&dashboard, |dashboard, _| {
+        (
+            dashboard.selected_issue.clone(),
+            dashboard.section,
+            dashboard.detail_open,
+        )
+    });
 
     assert_eq!(selected_issue, Some(issue.id));
     assert_eq!(section, Section::Issues);
-    assert!(mobile_detail_open);
+    assert!(detail_open);
 }
 
 #[gpui_kit::test]
@@ -1925,7 +1791,7 @@ fn desktop_issue_overview_opens_and_closes_the_detail_panes(cx: &mut gpui_kit::T
     assert!(visual.debug_bounds("issue-detail").is_some());
     assert!(visual.debug_bounds("issue-detail-back").is_some());
     assert!(visual.debug_bounds("issues-table").is_some());
-    assert!(dashboard_entity.read_with(&visual, |dashboard, _| dashboard.mobile_detail_open));
+    assert!(dashboard_entity.read_with(&visual, |dashboard, _| dashboard.detail_open));
 
     let next_row = visual
         .debug_bounds("issue-row-10184")
@@ -1961,7 +1827,7 @@ fn desktop_issue_overview_opens_and_closes_the_detail_panes(cx: &mut gpui_kit::T
     assert!(visual.debug_bounds("issues-toolbar").is_some());
     assert!(visual.debug_bounds("issues-table").is_some());
     assert!(visual.debug_bounds("issue-detail").is_none());
-    assert!(!dashboard_entity.read_with(&visual, |dashboard, _| dashboard.mobile_detail_open));
+    assert!(!dashboard_entity.read_with(&visual, |dashboard, _| dashboard.detail_open));
 }
 
 #[gpui_kit::test]
@@ -2311,17 +2177,6 @@ fn team_tracker_table_and_detail_are_bounded_on_desktop(cx: &mut gpui_kit::TestA
         detail_bounds.origin.x + detail_bounds.size.width <= px(1370.) + px(1.),
         "team detail escapes the desktop width: {detail_bounds:?}"
     );
-
-    visual.simulate_resize(gpui_kit::size(px(390.), px(800.)));
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-    let mobile_table_bounds = visual
-        .debug_bounds("team-table")
-        .expect("team table should remain visible on mobile");
-    assert!(
-        mobile_table_bounds.size.height > px(300.),
-        "mobile team table body collapsed: {mobile_table_bounds:?}"
-    );
 }
 
 #[gpui_kit::test]
@@ -2364,62 +2219,6 @@ fn native_settings_root_and_general_controls_are_bounded(cx: &mut gpui_kit::Test
             "General control {control} collapsed: {bounds:?}"
         );
     }
-}
-
-#[gpui_kit::test]
-fn mobile_settings_direct_navigation_selects_bounded_category_content(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    cx.update(gpui_kit::component::init);
-
-    let mut dashboard = Dashboard::from_sample_data();
-    dashboard.section = Section::Settings;
-    let window = cx.open_window(gpui_kit::size(px(390.), px(800.)), |_, _| dashboard);
-    let dashboard_entity = window.root(cx).expect("dashboard root");
-    let mut visual = VisualTestContext::from_window(window.into(), cx);
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-
-    let root = visual
-        .debug_bounds("settings-root")
-        .expect("mobile settings root should be laid out");
-    let navigation = visual
-        .debug_bounds("settings-category-navigation")
-        .expect("mobile settings should expose category navigation");
-    let team = visual
-        .debug_bounds("settings-category-team-tracker")
-        .expect("Team tracker category should be directly visible");
-    assert!(navigation.origin.x >= root.origin.x && navigation.origin.y >= root.origin.y);
-    assert!(navigation.origin.x + navigation.size.width <= root.origin.x + root.size.width);
-    assert!(team.origin.x >= navigation.origin.x && team.origin.y >= navigation.origin.y);
-    assert!(team.origin.x + team.size.width <= navigation.origin.x + navigation.size.width);
-
-    visual.simulate_click(
-        gpui_kit::point(
-            team.origin.x + team.size.width / 2.,
-            team.origin.y + team.size.height / 2.,
-        ),
-        Default::default(),
-    );
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-
-    assert_eq!(
-        dashboard_entity.read_with(&visual, |dashboard, _| dashboard.settings_category),
-        SettingsCategory::TeamTracker
-    );
-    let content = visual
-        .debug_bounds("settings-content-team-tracker")
-        .expect("selected Team tracker content should have stable identity");
-    assert!(visual.debug_bounds("settings-content-appearance").is_none());
-    assert!(content.size.width > px(0.) && content.size.height > px(0.));
-    assert!(content.origin.x >= root.origin.x && content.origin.y >= root.origin.y);
-    assert!(content.origin.x + content.size.width <= root.origin.x + root.size.width + px(1.));
-    assert!(content.origin.y + content.size.height <= root.origin.y + root.size.height + px(1.));
-    assert!(
-        visual.debug_bounds("team-settings-feedback").is_none(),
-        "navigation must not manufacture settings feedback"
-    );
 }
 
 #[gpui_kit::test]
@@ -2884,7 +2683,7 @@ fn idle_comment_action_is_intrinsic_and_bounded_inside_composer(cx: &mut gpui_ki
     cx.update(gpui_kit::component::init);
     let issue = sample_issues().into_iter().next().expect("sample issue");
     let mut dashboard = Dashboard::from_sample_data();
-    dashboard.mobile_detail_open = true;
+    dashboard.detail_open = true;
     dashboard.detail_state = DetailState::Loaded(detail_view_from_issue(&issue));
     let window = cx.open_window(gpui_kit::size(px(1_200.), px(1_200.)), |_, _| dashboard);
     let dashboard_entity = window.root(cx).expect("dashboard root");
@@ -2980,7 +2779,7 @@ fn issue_comment_split_button_and_menu_are_compact_and_operable(cx: &mut gpui_ki
     cx.update(gpui_kit::component::init);
     let issue = sample_issues().into_iter().next().expect("sample issue");
     let mut dashboard = Dashboard::from_sample_data();
-    dashboard.mobile_detail_open = true;
+    dashboard.detail_open = true;
     dashboard.selected_issue = Some(issue.id.clone());
     dashboard.detail_state = DetailState::Loaded(detail_view_from_issue(&issue));
     let window = cx.open_window(gpui_kit::size(px(1_200.), px(900.)), |_, _| dashboard);
@@ -3069,14 +2868,14 @@ fn issue_comment_split_button_and_menu_are_compact_and_operable(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
-fn mobile_comment_confirmation_actions_are_intrinsic_and_non_overlapping(
+fn minimum_desktop_comment_confirmation_actions_are_intrinsic_and_non_overlapping(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     cx.update(gpui_kit::component::init);
     let issue = sample_issues().into_iter().next().expect("sample issue");
     let mut dashboard = Dashboard::from_sample_data();
     dashboard.detail_state = DetailState::Loaded(detail_view_from_issue(&issue));
-    dashboard.mobile_detail_open = true;
+    dashboard.detail_open = true;
     dashboard
         .comment_flow
         .begin_confirmation(
@@ -3087,7 +2886,7 @@ fn mobile_comment_confirmation_actions_are_intrinsic_and_non_overlapping(
             "A fixture comment requiring confirmation",
         )
         .expect("fixture comment should enter confirmation");
-    let window = cx.open_window(gpui_kit::size(px(640.), px(900.)), |_, _| dashboard);
+    let window = cx.open_window(gpui_kit::size(px(720.), px(900.)), |_, _| dashboard);
     let dashboard_entity = window.root(cx).expect("dashboard root");
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.update(|window, cx| {
@@ -3117,11 +2916,11 @@ fn mobile_comment_confirmation_actions_are_intrinsic_and_non_overlapping(
     assert!(cancel.size.height > px(0.));
     assert!(
         post_now.size.width < actions.size.width * 0.6,
-        "Post now should retain intrinsic width on mobile: button={post_now:?}, actions={actions:?}"
+        "Post now should retain intrinsic width: button={post_now:?}, actions={actions:?}"
     );
     assert!(
         cancel.size.width < actions.size.width * 0.6,
-        "Cancel should retain intrinsic width on mobile: button={cancel:?}, actions={actions:?}"
+        "Cancel should retain intrinsic width: button={cancel:?}, actions={actions:?}"
     );
     assert!(
         actions.origin.x >= composer.origin.x
@@ -3130,7 +2929,7 @@ fn mobile_comment_confirmation_actions_are_intrinsic_and_non_overlapping(
                 <= composer.origin.x + composer.size.width + px(1.)
             && actions.origin.y + actions.size.height
                 <= composer.origin.y + composer.size.height + px(1.),
-        "mobile comment action row should remain inside composer: actions={actions:?}, composer={composer:?}"
+        "comment action row should remain inside composer: actions={actions:?}, composer={composer:?}"
     );
     for (name, button) in [("Post now", post_now), ("Cancel", cancel)] {
         assert!(
@@ -3140,7 +2939,7 @@ fn mobile_comment_confirmation_actions_are_intrinsic_and_non_overlapping(
                     <= actions.origin.x + actions.size.width + px(1.)
                 && button.origin.y + button.size.height
                     <= actions.origin.y + actions.size.height + px(1.),
-            "{name} should remain inside mobile action row: button={button:?}, actions={actions:?}"
+            "{name} should remain inside action row: button={button:?}, actions={actions:?}"
         );
     }
     assert!(
@@ -3161,24 +2960,29 @@ fn mobile_comment_confirmation_actions_are_intrinsic_and_non_overlapping(
 }
 
 #[gpui_kit::test]
-fn mobile_remote_lookup_loading_and_error_states_stay_visible_in_the_list(
+fn remote_lookup_loading_and_error_states_stay_visible_in_the_desktop_detail(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     cx.update(gpui_kit::component::init);
     let mut dashboard = Dashboard::from_sample_data();
+    dashboard.detail_open = true;
     dashboard.remote_lookup = RemoteLookupState::Loading {
         query: " ix-404 ".to_owned(),
     };
-    let window = cx.open_window(gpui_kit::size(px(320.), px(700.)), |_, _| dashboard);
+    let window = cx.open_window(gpui_kit::size(px(720.), px(700.)), |_, _| dashboard);
     let dashboard_entity = window.root(cx).expect("dashboard root");
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
     visual.update(|window, cx| window.draw(cx).clear(cx));
 
     let loading = visual
-        .debug_bounds("remote-lookup-loading")
-        .expect("mobile lookup loading state should be visible in the list");
+        .debug_bounds("issue-detail-status")
+        .expect("lookup loading state should be visible in the selected detail pane");
     assert!(loading.size.width > px(0.) && loading.size.height > px(0.));
+    assert!(dashboard_entity.read_with(&visual, |dashboard, _| matches!(
+        dashboard.remote_lookup,
+        RemoteLookupState::Loading { .. }
+    )));
 
     visual.update(|_, cx| {
         dashboard_entity.update(cx, |dashboard, cx| {
@@ -3198,10 +3002,13 @@ fn mobile_remote_lookup_loading_and_error_states_stay_visible_in_the_list(
     visual.update(|window, cx| window.draw(cx).clear(cx));
 
     let error = visual
-        .debug_bounds("remote-lookup-error")
-        .expect("mobile lookup error state should be visible in the list");
+        .debug_bounds("issue-detail-status")
+        .expect("lookup error state should be visible in the selected detail pane");
     assert!(error.size.width > px(0.) && error.size.height > px(0.));
-    assert!(visual.debug_bounds("remote-lookup-loading").is_none());
+    assert!(dashboard_entity.read_with(&visual, |dashboard, _| matches!(
+        dashboard.remote_lookup,
+        RemoteLookupState::Error { .. }
+    )));
 }
 
 #[gpui_kit::test]
@@ -3212,11 +3019,11 @@ fn selected_detail_feedback_is_early_and_has_stable_state_identity(
     let issue = sample_issues().into_iter().next().expect("sample issue");
     let mut dashboard = Dashboard::from_sample_data();
     dashboard.selected_issue = Some(issue.id.clone());
-    dashboard.mobile_detail_open = true;
+    dashboard.detail_open = true;
     dashboard.detail_state = DetailState::Loading {
         issue_id: issue.id.clone(),
     };
-    let window = cx.open_window(gpui_kit::size(px(320.), px(700.)), |_, _| dashboard);
+    let window = cx.open_window(gpui_kit::size(px(720.), px(700.)), |_, _| dashboard);
     let dashboard_entity = window.root(cx).expect("dashboard root");
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
@@ -3255,7 +3062,7 @@ fn selected_detail_feedback_is_early_and_has_stable_state_identity(
 }
 
 #[gpui_kit::test]
-fn mobile_updates_preview_explains_missing_cached_issue_details(cx: &mut gpui_kit::TestAppContext) {
+fn updates_reading_pane_explains_missing_cached_issue_details(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::component::init);
 
     let mut dashboard = Dashboard::from_sample_data();
@@ -3276,9 +3083,8 @@ fn mobile_updates_preview_explains_missing_cached_issue_details(cx: &mut gpui_ki
     issue.rich_description = None;
     issue.detail_loaded = false;
     dashboard.selected_update_issue = Some(issue_id);
-    dashboard.mobile_update_detail_open = true;
 
-    let window = cx.open_window(gpui_kit::size(px(390.), px(800.)), |_, _| dashboard);
+    let window = cx.open_window(gpui_kit::size(px(960.), px(800.)), |_, _| dashboard);
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
     visual.update(|window, cx| window.draw(cx).clear(cx));
@@ -3287,25 +3093,26 @@ fn mobile_updates_preview_explains_missing_cached_issue_details(cx: &mut gpui_ki
     assert!(visual.debug_bounds("issue-detail-description").is_some());
     assert!(visual.debug_bounds("update-issue-unavailable").is_some());
     assert!(visual.debug_bounds("update-reading-activity").is_some());
-    assert!(visual.debug_bounds("update-open-full-details").is_some());
 }
 
 #[gpui_kit::test]
-fn mobile_updates_preview_uses_bounded_read_only_issue_overview(cx: &mut gpui_kit::TestAppContext) {
+fn updates_reading_pane_uses_bounded_read_only_issue_overview(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::component::init);
 
     let mut dashboard = Dashboard::from_sample_data();
     dashboard.section = Section::Updates;
-    dashboard.mobile_update_detail_open = true;
-    let window = cx.open_window(gpui_kit::size(px(390.), px(800.)), |_, _| dashboard);
+    dashboard.selected_update_issue = dashboard
+        .update_groups
+        .first()
+        .map(|group| group.issue_id.clone());
+    let window = cx.open_window(gpui_kit::size(px(1_240.), px(900.)), |_, _| dashboard);
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.update(|window, cx| window.draw(cx).clear(cx));
 
     let pane = visual
         .debug_bounds("update-reading-pane")
-        .expect("selected mobile update should show its reading pane");
+        .expect("selected update should show its reading pane");
     let overview = visual
         .debug_bounds("issue-detail")
         .expect("reading pane should use the shared issue overview");
@@ -3335,7 +3142,7 @@ fn mobile_updates_preview_uses_bounded_read_only_issue_overview(cx: &mut gpui_ki
         .expect("local activity timeline should follow the issue overview");
     let open_full_details = visual
         .debug_bounds("update-open-full-details")
-        .expect("full details navigation should remain available");
+        .expect("full issue details navigation should remain available");
 
     assert!(overview.size.width > px(0.) && overview.size.height > px(0.));
     assert!(overview.origin.x >= pane.origin.x && overview.origin.y >= pane.origin.y);
@@ -3354,7 +3161,7 @@ fn mobile_updates_preview_uses_bounded_read_only_issue_overview(cx: &mut gpui_ki
             bounds.origin.x >= overview.origin.x
                 && bounds.origin.x + bounds.size.width
                     <= overview.origin.x + overview.size.width + px(1.),
-            "{name} should stay inside the mobile issue overview: overview={overview:?}, bounds={bounds:?}"
+            "{name} should stay inside the read-only issue overview: overview={overview:?}, bounds={bounds:?}"
         );
     }
     assert!(activity.origin.y >= overview.origin.y + overview.size.height - px(1.));
@@ -3366,7 +3173,6 @@ fn mobile_updates_preview_uses_bounded_read_only_issue_overview(cx: &mut gpui_ki
     assert!(visual.debug_bounds("issue-status-trigger").is_none());
     assert!(visual.debug_bounds("comment-composer").is_none());
     assert!(visual.debug_bounds("update-issue-unavailable").is_none());
-    assert!(visual.debug_bounds("updates-reading-back").is_some());
 }
 
 #[cfg(feature = "ui-automation")]
@@ -3599,133 +3405,6 @@ fn update_card_keeps_issue_key_visible_at_compact_desktop_width(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
-fn updates_mobile_header_and_card_fit_the_supported_minimum(cx: &mut gpui_kit::TestAppContext) {
-    cx.update(gpui_kit::component::init);
-
-    let issue_id = IssueId::new("100").expect("issue");
-    let event_id = jira_domain::EventId::new("event-mobile").expect("event");
-    let mut dashboard = Dashboard::from_sample_data();
-    dashboard.section = Section::Updates;
-    dashboard.update_groups = vec![UpdateGroupViewModel {
-        issue_id: issue_id.clone(),
-        issue_key: "PLATFORM-12345".to_owned(),
-        issue_summary: "A deliberately long summary that must remain readable without escaping the narrow mobile card".to_owned(),
-        latest_occurred_at: "2026-08-23 14:35:27 Asia/Kolkata".to_owned(),
-        unread_count: 1,
-        unread: true,
-        events: vec![UpdateViewModel {
-            event_id,
-            issue_id,
-            issue_key: "PLATFORM-12345".to_owned(),
-            issue_summary: "A deliberately long summary".to_owned(),
-            change: "Status changed to In Progress with a long activity description".to_owned(),
-            occurred_at: "2026-08-23 14:35:27 Asia/Kolkata".to_owned(),
-            unread: true,
-        }],
-    }];
-
-    let window = cx.open_window(gpui_kit::size(px(320.), px(700.)), |_, _| dashboard);
-    let mut visual = VisualTestContext::from_window(window.into(), cx);
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-
-    for id in [
-        "updates-header",
-        "updates-heading",
-        "updates-filters",
-        "updates-description",
-        "update-list",
-        "update-card-0",
-        "update-actions-0",
-    ] {
-        let bounds = visual
-            .debug_bounds(id)
-            .unwrap_or_else(|| panic!("{id} should be laid out"));
-        assert!(
-            bounds.origin.x >= px(0.),
-            "{id} escapes left edge: {bounds:?}"
-        );
-        assert!(
-            bounds.origin.x + bounds.size.width <= px(320.) + px(1.),
-            "{id} escapes right edge: {bounds:?}"
-        );
-    }
-
-    let header = visual
-        .debug_bounds("updates-header")
-        .expect("updates header should be laid out");
-    let filters = visual
-        .debug_bounds("updates-filters")
-        .expect("updates filters should be laid out");
-    let description = visual
-        .debug_bounds("updates-description")
-        .expect("updates description should be laid out");
-    let card = visual
-        .debug_bounds("update-card-0")
-        .expect("collapsed update card should be laid out");
-    let actions = visual
-        .debug_bounds("update-actions-0")
-        .expect("collapsed update actions should be laid out");
-    let expand = visual
-        .debug_bounds("update-group-expand-0")
-        .expect("collapsed activity group should expose its expand control");
-    assert!(
-        visual.debug_bounds("update-row-0-0").is_none(),
-        "event rows should be collapsed until the group is expanded"
-    );
-    assert!(filters.origin.y > header.origin.y);
-    assert!(description.origin.y > filters.origin.y);
-    assert!(
-        description.origin.y + description.size.height
-            <= header.origin.y + header.size.height + px(1.),
-        "updates description collides with or escapes its header: header={header:?}, description={description:?}"
-    );
-
-    assert!(
-        expand.origin.x >= actions.origin.x
-            && expand.origin.y >= actions.origin.y
-            && expand.origin.x + expand.size.width
-                <= actions.origin.x + actions.size.width + px(1.)
-            && expand.origin.y + expand.size.height
-                <= actions.origin.y + actions.size.height + px(1.),
-        "expand control escapes its action row: actions={actions:?}, expand={expand:?}"
-    );
-    // Expand through the visible control so the event geometry below covers
-    // the actual mobile interaction path after actions move beneath the summary.
-    visual.simulate_click(
-        gpui_kit::point(
-            expand.origin.x + expand.size.width / 2.,
-            expand.origin.y + expand.size.height / 2.,
-        ),
-        Default::default(),
-    );
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-
-    let event = visual
-        .debug_bounds("update-row-0-0")
-        .expect("expanded activity event should be laid out");
-    let expanded_card = visual
-        .debug_bounds("update-card-0")
-        .expect("expanded update card should be laid out");
-    assert!(
-        event.size.width > px(0.)
-            && event.size.height > px(0.)
-            && event.origin.x >= expanded_card.origin.x
-            && event.origin.y >= expanded_card.origin.y
-            && event.origin.x + event.size.width
-                <= expanded_card.origin.x + expanded_card.size.width + px(1.)
-            && event.origin.y + event.size.height
-                <= expanded_card.origin.y + expanded_card.size.height + px(1.),
-        "expanded mobile activity event escapes its card: card={expanded_card:?}, event={event:?}"
-    );
-    assert!(
-        actions.origin.x >= card.origin.x,
-        "group actions should remain within the collapsed card: card={card:?}, actions={actions:?}"
-    );
-}
-
-#[gpui_kit::test]
 fn updates_desktop_header_rows_stay_separated_and_bounded(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::component::init);
 
@@ -3747,7 +3426,7 @@ fn updates_desktop_header_rows_stay_separated_and_bounded(cx: &mut gpui_kit::Tes
         .expect("updates filters should be laid out");
     assert!(
         visual.debug_bounds("updates-description").is_none(),
-        "the ticket and unread summary is reserved for the mobile header"
+        "desktop updates do not show a redundant ticket summary in the toolbar"
     );
 
     let heading_center = heading.origin.y + heading.size.height / 2.;
@@ -3800,7 +3479,7 @@ fn updates_empty_filters_have_distinct_stable_state_surfaces(cx: &mut gpui_kit::
     let mut dashboard = Dashboard::from_sample_data();
     dashboard.section = Section::Updates;
     dashboard.update_groups.clear();
-    let window = cx.open_window(gpui_kit::size(px(320.), px(700.)), |_, _| dashboard);
+    let window = cx.open_window(gpui_kit::size(px(720.), px(700.)), |_, _| dashboard);
     let dashboard_entity = window.root(cx).expect("dashboard root");
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
@@ -4442,24 +4121,6 @@ fn team_error_state_is_distinct_from_empty_state_in_dense_and_card_views(
 
     assert!(visual.debug_bounds("team-empty").is_some());
     assert!(visual.debug_bounds("team-error").is_none());
-
-    visual.simulate_resize(gpui_kit::size(px(390.), px(800.)));
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-    visual.update(|_, cx| {
-        dashboard_entity.update(cx, |dashboard, cx| {
-            dashboard.team_feedback = TeamFeedback::Error {
-                source: TeamFeedbackErrorSource::Refresh,
-                message: "Jira is unavailable".to_owned(),
-            };
-            cx.notify();
-        });
-    });
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-
-    assert!(visual.debug_bounds("team-error").is_some());
-    assert!(visual.debug_bounds("team-empty").is_none());
 }
 
 #[test]

@@ -5,16 +5,6 @@ use super::virtual_rows::{
 };
 use super::*;
 
-fn issue_row_height(layout: LayoutMode) -> f32 {
-    // These are initial virtualization estimates only. Measured rows can grow
-    // naturally when a title or metadata wraps.
-    if layout.is_mobile() { 140. } else { 116. }
-}
-
-fn issue_row_height_with_label(layout: LayoutMode, labelled: bool) -> f32 {
-    issue_row_height(layout) + if labelled { 24. } else { 0. }
-}
-
 fn issue_row_accessible_label(
     key: &str,
     issue_type: &str,
@@ -30,31 +20,6 @@ pub(super) fn issue_count_label(visible: usize, total: usize, filtered: bool) ->
     } else {
         format!("{visible} Jira issues")
     }
-}
-
-pub(super) fn issue_workspace_summary(unread_groups: usize, active_issues: usize) -> String {
-    format!(
-        "{} {} with unread updates · {} {} in progress",
-        unread_groups,
-        if unread_groups == 1 {
-            "ticket"
-        } else {
-            "tickets"
-        },
-        active_issues,
-        if active_issues == 1 {
-            "issue"
-        } else {
-            "issues"
-        },
-    )
-}
-
-pub(super) fn compact_issue_workspace_summary(
-    unread_groups: usize,
-    active_issues: usize,
-) -> String {
-    format!("{unread_groups} unread · {active_issues} active")
 }
 
 fn issue_short_date(updated: &str) -> &str {
@@ -206,518 +171,6 @@ impl Dashboard {
     }
 
     pub(super) fn render_issues(&self, layout: LayoutMode, cx: &mut Context<Self>) -> AnyElement {
-        if !layout.is_mobile() {
-            return self.render_issues_desktop(layout, cx).into_any_element();
-        }
-        let mobile = layout.is_mobile();
-        let active_query = !self.search_query.trim().is_empty();
-        let active_status = self.status_filter != IssueStatusFilter::All;
-        let has_active_filters = active_query || active_status;
-        let lookup_enabled =
-            crate::presentation::normalized_issue_key(&self.search_query).is_some();
-        let remote_issue = self.remote_lookup_view();
-        let has_remote_issue = remote_issue.is_some();
-        let retained_issue_ids = self
-            .issues
-            .iter()
-            .map(|issue| issue.key.clone())
-            .chain(std::iter::once("remote-lookup".to_owned()).filter(|_| has_remote_issue))
-            .collect();
-        retain_identities(&self.issues_row_measurements, &retained_issue_ids);
-        let issue_count = issue_count_label(
-            self.issues.len(),
-            self.domain_issues.len(),
-            has_active_filters,
-        );
-        let unread_groups = self
-            .update_groups
-            .iter()
-            .filter(|group| group.unread)
-            .count();
-        let active_issues = self
-            .domain_issues
-            .iter()
-            .filter(|issue| {
-                issue
-                    .status
-                    .category
-                    .as_deref()
-                    .is_some_and(|category| category.trim().eq_ignore_ascii_case("in progress"))
-            })
-            .count();
-        let workspace_summary = issue_workspace_summary(unread_groups, active_issues);
-        let visible_workspace_summary = if mobile {
-            compact_issue_workspace_summary(unread_groups, active_issues)
-        } else {
-            workspace_summary.clone()
-        };
-        let issue_list = v_flex()
-            .h_full()
-            .w_full()
-            .min_w_0()
-            .flex_shrink_0()
-            .border_r_1()
-            .border_color(cx.theme().border)
-            .child(
-                v_flex()
-                    .id("issue-list-header")
-                    .debug_selector(|| "issue-list-header".to_owned())
-                    .h(gpui_kit::rems(if mobile { 3.625 } else { 3.25 }))
-                    .when(mobile, |this| this.px_3())
-                    .when(!mobile, |this| this.px_4())
-                    .justify_center()
-                    .flex_shrink_0()
-                    .min_w_0()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(
-                        h_flex()
-                            .id("issue-list-summary")
-                            .accessibility_id("issue-list-summary")
-                            .debug_selector(|| "issue-list-summary".to_owned())
-                            .flex_shrink_0()
-                            .font_semibold()
-                            .role(gpui_kit::accesskit::Role::Status)
-                            .aria_label(issue_count.clone())
-                            .child(issue_count),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "issue-list-context".to_owned())
-                            .min_w_0()
-                            .truncate()
-                            .child("Assigned or watched · Updated newest first"),
-                    )
-                    .into_any_element(),
-            )
-            .child(
-                h_flex()
-                    .id("issues-workspace-summary")
-                    .accessibility_id("issues-workspace-summary")
-                    .debug_selector(|| "issues-workspace-summary".to_owned())
-                    .role(gpui_kit::accesskit::Role::Group)
-                    .aria_label(workspace_summary.clone())
-                    .min_w_0()
-                    .when(!mobile, |this| this.flex_col().items_start())
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .id("issues-workspace-summary-counts")
-                            .accessibility_id("issues-workspace-summary-counts")
-                            .debug_selector(|| "issues-workspace-summary-counts".to_owned())
-                            .role(gpui_kit::accesskit::Role::Status)
-                            .min_w_0()
-                            .when(mobile, |this| this.flex_1().truncate())
-                            .when(!mobile, |this| this.w_full())
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(visible_workspace_summary),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .flex_shrink_0()
-                            .child(
-                                Button::new("issues-review-updates")
-                                    .compact()
-                                    .secondary()
-                                    .outline()
-                                    .accessibility_id("issues-review-updates")
-                                    .debug_selector(|| "issues-review-updates".to_owned())
-                                    .label(if mobile { "Updates" } else { "Review updates" })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.section = Section::Updates;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("issues-show-active")
-                                    .compact()
-                                    .ghost()
-                                    .accessibility_id("issues-show-active")
-                                    .debug_selector(|| "issues-show-active".to_owned())
-                                    .label(if mobile { "Active" } else { "Show active work" })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if let Some(combobox) = &this.status_combobox {
-                                            combobox.update(cx, |combobox, cx| {
-                                                combobox.set_selected_indices(
-                                                    [gpui_kit::component::IndexPath::new(1)],
-                                                    window,
-                                                    cx,
-                                                );
-                                            });
-                                        }
-                                        this.set_status_filter(IssueStatusFilter::InProgress, cx);
-                                    })),
-                            ),
-                    ),
-            )
-            .when_some(self.search_input.clone(), |this, input| {
-                let lookup_loading =
-                    matches!(self.remote_lookup, RemoteLookupState::Loading { .. });
-                if mobile {
-                    this.child(
-                        v_flex()
-                            .gap_1()
-                            .px_2()
-                            .py_2()
-                            .min_w_0()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .child(
-                                Input::new(&input)
-                                    .cleanable(true)
-                                    .prefix(Icon::new(IconName::Search))
-                                    .accessibility_id("issue-search")
-                                    .aria_label("Issue key or summary")
-                                    .min_w_0()
-                                    .w_full(),
-                            )
-                            .child(
-                                Button::new("search-jira")
-                                    .compact()
-                                    .w_full()
-                                    .accessibility_id("issue-search-submit")
-                                    .label(if lookup_loading {
-                                        "Searching Jira…"
-                                    } else {
-                                        "Find key"
-                                    })
-                                    .loading(lookup_loading)
-                                    .disabled(lookup_loading || !lookup_enabled)
-                                    .on_click(cx.listener(|this, _, _, cx| this.search_jira(cx))),
-                            ),
-                    )
-                } else {
-                    this.child(
-                        h_flex()
-                            .gap_2()
-                            .px_3()
-                            .py_2()
-                            .min_w_0()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .child(
-                                Input::new(&input)
-                                    .cleanable(true)
-                                    .prefix(Icon::new(IconName::Search))
-                                    .accessibility_id("issue-search")
-                                    .aria_label("Issue key or summary")
-                                    .min_w_0()
-                                    .flex_1(),
-                            )
-                            .child(
-                                Button::new("search-jira")
-                                    .compact()
-                                    .accessibility_id("issue-search-submit")
-                                    .label(if lookup_loading {
-                                        "Searching Jira…"
-                                    } else {
-                                        "Find key"
-                                    })
-                                    .loading(lookup_loading)
-                                    .disabled(lookup_loading || !lookup_enabled)
-                                    .on_click(cx.listener(|this, _, _, cx| this.search_jira(cx))),
-                            ),
-                    )
-                }
-            })
-            .child(
-                div()
-                    .id("issue-search-help")
-                    .accessibility_id("issue-search-help")
-                    .debug_selector(|| "issue-search-help".to_owned())
-                    .w_full()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .px_3()
-                    .pb_2()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Filter loaded issues as you type. Find key looks up a Jira key."),
-            )
-            .when(mobile, |this| {
-                this.when_some(self.remote_lookup_list_status(cx), |this, status| {
-                    this.child(status)
-                })
-            })
-            .child(
-                h_flex()
-                    .h_11()
-                    .px_3()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .min_w_0()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .child(self.status_filter_dropdown()),
-                    )
-                    .when(has_active_filters, |this| {
-                        this.child(
-                            Button::new("clear-issue-filters")
-                                .compact()
-                                .ghost()
-                                .flex_shrink_0()
-                                .accessibility_id("issue-filters-clear")
-                                .label("Clear filters")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.clear_issue_filters(window, cx);
-                                })),
-                        )
-                    }),
-            )
-            .child(
-                v_flex()
-                    .id("issue-list")
-                    .accessibility_id("issue-list")
-                    .role(gpui_kit::accesskit::Role::Group)
-                    .aria_label("Jira issues")
-                    .min_h_0()
-                    .flex_1()
-                    .vertical_scrollbar(&self.issues_scroll_handle)
-                    .when(mobile, |this| this.w_full())
-                    .child(if self.issues.is_empty() && !has_remote_issue {
-                        div()
-                            .id("issues-empty")
-                            .accessibility_id("issues-empty")
-                            .role(gpui_kit::accesskit::Role::Status)
-                            .aria_label(if self.domain_issues.is_empty() {
-                                "No Jira issues loaded yet"
-                            } else {
-                                "No issues match the current search and status filters"
-                            })
-                            .child(gpui_kit::component::empty::Empty::new().header(
-                                gpui_kit::component::empty::EmptyHeader::new()
-                                    .title(gpui_kit::component::empty::EmptyTitle::new().child(
-                                        if self.domain_issues.is_empty() {
-                                            "No Jira issues loaded yet"
-                                        } else {
-                                            "No matching issues"
-                                        },
-                                    ))
-                                    .description(
-                                        gpui_kit::component::empty::EmptyDescription::new().child(
-                                            if self.domain_issues.is_empty() {
-                                                "Refresh to check your assigned or watched view."
-                                            } else {
-                                                "Try changing the search or status filters."
-                                            },
-                                        ),
-                                    ),
-                            ))
-                            .into_any_element()
-                    } else {
-                        {
-                            let remote_count = usize::from(has_remote_issue);
-                            let remote_issue_for_rows = remote_issue.clone();
-                            let heights = Rc::new(
-                                std::iter::repeat_n(
-                                    gpui_kit::size(
-                                        gpui_kit::px(0.),
-                                        cached_height(
-                                            &self.issues_row_measurements,
-                                            &RowMeasureKey {
-                                                identity: "remote-lookup".to_owned(),
-                                                revision: remote_issue
-                                                    .as_ref()
-                                                    .map(|issue| {
-                                                        revision_hash((
-                                                            &issue.key,
-                                                            &issue.summary,
-                                                            &issue.status,
-                                                            &issue.issue_type,
-                                                            &issue.assignee,
-                                                            &issue.priority,
-                                                            &issue.updated,
-                                                        ))
-                                                    })
-                                                    .unwrap_or_default(),
-                                                layout: layout as u8,
-                                                expanded: false,
-                                            },
-                                            issue_row_height_with_label(layout, true),
-                                        ),
-                                    ),
-                                    remote_count,
-                                )
-                                .chain(self.issues.iter().map(|issue| {
-                                    gpui_kit::size(
-                                        gpui_kit::px(0.),
-                                        cached_height(
-                                            &self.issues_row_measurements,
-                                            &RowMeasureKey {
-                                                identity: issue.key.clone(),
-                                                revision: revision_hash((
-                                                    &issue.key,
-                                                    &issue.summary,
-                                                    &issue.status,
-                                                    &issue.issue_type,
-                                                    &issue.assignee,
-                                                    &issue.priority,
-                                                    &issue.updated,
-                                                )),
-                                                layout: layout as u8,
-                                                expanded: false,
-                                            },
-                                            issue_row_height(layout),
-                                        ),
-                                    )
-                                }))
-                                .collect::<Vec<_>>(),
-                            );
-                            gpui_kit::component::v_virtual_list(
-                                cx.entity(),
-                                "issue-list-virtual",
-                                heights,
-                                move |this, range, _, cx| {
-                                    range
-                                        .map(|index| {
-                                            if let (0, Some(issue)) =
-                                                (index, remote_issue_for_rows.as_ref())
-                                            {
-                                                return measured_row(
-                                                    RowMeasureKey {
-                                                        identity: "remote-lookup".to_owned(),
-                                                        revision: revision_hash((
-                                                            &issue.key,
-                                                            &issue.summary,
-                                                            &issue.status,
-                                                            &issue.issue_type,
-                                                            &issue.assignee,
-                                                            &issue.priority,
-                                                            &issue.updated,
-                                                        )),
-                                                        layout: layout as u8,
-                                                        expanded: false,
-                                                    },
-                                                    this.issues_row_measurements.clone(),
-                                                    cx.entity().downgrade(),
-                                                    this.issue_row_with_label(
-                                                        issue,
-                                                        "Jira lookup result",
-                                                        layout,
-                                                        cx,
-                                                    ),
-                                                );
-                                            }
-                                            let issue = &this.issues[index - remote_count];
-                                            measured_row(
-                                                RowMeasureKey {
-                                                    identity: issue.key.clone(),
-                                                    revision: revision_hash((
-                                                        &issue.key,
-                                                        &issue.summary,
-                                                        &issue.status,
-                                                        &issue.issue_type,
-                                                        &issue.assignee,
-                                                        &issue.priority,
-                                                        &issue.updated,
-                                                    )),
-                                                    layout: layout as u8,
-                                                    expanded: false,
-                                                },
-                                                this.issues_row_measurements.clone(),
-                                                cx.entity().downgrade(),
-                                                this.issue_row(issue, layout, cx),
-                                            )
-                                        })
-                                        .collect::<Vec<_>>()
-                                },
-                            )
-                            .track_scroll(&self.issues_scroll_handle)
-                            .into_any_element()
-                        }
-                    }),
-            )
-            .into_any_element();
-
-        let panes = match issues_pane_mode(layout, self.mobile_detail_open) {
-            IssuesPaneMode::ListAndDetail => {
-                let (list_min, list_max) = layout.issue_list_range();
-                let detail = v_flex()
-                    .size_full()
-                    .min_w_0()
-                    .child(
-                        h_flex()
-                            .h(px(48.))
-                            .px_3()
-                            .flex_shrink_0()
-                            .items_center()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .child(
-                                Button::new("issue-detail-back")
-                                    .compact()
-                                    .ghost()
-                                    .accessibility_id("issue-detail-back")
-                                    .debug_selector(|| "issue-detail-back".to_owned())
-                                    .label("Back to issues")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.mobile_detail_open = false;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(self.issue_detail(layout, cx));
-                h_resizable(layout.resizable_id())
-                    .child(
-                        resizable_panel()
-                            .size(px(layout.issue_list_width()))
-                            .size_range(px(list_min)..px(list_max))
-                            .flex_none()
-                            .child(issue_list),
-                    )
-                    .child(
-                        resizable_panel()
-                            .size_range(px(layout.detail_min_width())..px(4_096.))
-                            .child(detail),
-                    )
-                    .into_any_element()
-            }
-            IssuesPaneMode::ListOnly => issue_list,
-            IssuesPaneMode::DetailOnly => v_flex()
-                .size_full()
-                .min_w_0()
-                .child(
-                    h_flex()
-                        .h_11()
-                        .px_3()
-                        .flex_shrink_0()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .child(
-                            Button::new("mobile-detail-back")
-                                .compact()
-                                .ghost()
-                                .label("Back to issues")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mobile_detail_open = false;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(self.issue_detail(layout, cx))
-                .into_any_element(),
-        };
-
-        h_flex()
-            .size_full()
-            .min_w_0()
-            .child(panes)
-            .into_any_element()
-    }
-
-    fn render_issues_desktop(&self, layout: LayoutMode, cx: &mut Context<Self>) -> AnyElement {
         let active_query = !self.search_query.trim().is_empty();
         let active_status = self.status_filter != IssueStatusFilter::All;
         let has_active_filters = active_query || active_status;
@@ -999,7 +452,7 @@ impl Dashboard {
                     .overflow_x_scrollbar(),
             );
 
-        let content = if self.mobile_detail_open {
+        let content = if self.detail_open {
             let (list_min, list_max) = layout.issue_list_range();
             let detail = v_flex()
                 .size_full()
@@ -1020,7 +473,7 @@ impl Dashboard {
                                 .debug_selector(|| "issue-detail-back".to_owned())
                                 .label("Back to issues")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mobile_detail_open = false;
+                                    this.detail_open = false;
                                     cx.notify();
                                 })),
                         ),
@@ -1153,7 +606,7 @@ impl Dashboard {
                     this.clear_remote_lookup();
                     this.select_issue(issue_id.clone(), cx, false);
                 }
-                this.mobile_detail_open = true;
+                this.detail_open = true;
                 cx.notify();
             }))
             .on_key_down(cx.listener(move |this, event, window, cx| {
@@ -1163,7 +616,7 @@ impl Dashboard {
                         this.clear_remote_lookup();
                         this.select_issue(keyboard_issue_id.clone(), cx, false);
                     }
-                    this.mobile_detail_open = true;
+                    this.detail_open = true;
                     cx.notify();
                 }
             }))
@@ -1331,55 +784,6 @@ impl Dashboard {
         }
     }
 
-    fn remote_lookup_list_status(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        match &self.remote_lookup {
-            RemoteLookupState::Loading { query } => {
-                let query = super::detail_view::normalized_lookup_query(query);
-                Some(
-                    h_flex()
-                        .id("remote-lookup-loading")
-                        .debug_selector(|| "remote-lookup-loading".to_owned())
-                        .role(gpui_kit::accesskit::Role::Status)
-                        .aria_label(format!("Jira lookup in progress for {query}"))
-                        .min_w_0()
-                        .gap_2()
-                        .px_3()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(Spinner::new())
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(format!("Looking up {query}…")),
-                        )
-                        .into_any_element(),
-                )
-            }
-            RemoteLookupState::Error { query, copy } => {
-                let query = super::detail_view::normalized_lookup_query(query);
-                Some(
-                    v_flex()
-                        .id("remote-lookup-error")
-                        .debug_selector(|| "remote-lookup-error".to_owned())
-                        .accessibility_id("remote-lookup-error")
-                        .child(
-                            gpui_kit::component::alert::Alert::error(
-                                "remote-lookup-error-alert",
-                                copy.message(),
-                            )
-                            .title(format!("Jira lookup failed for {query}")),
-                        )
-                        .into_any_element(),
-                )
-            }
-            RemoteLookupState::Idle | RemoteLookupState::Loaded { .. } => None,
-        }
-    }
-
     pub(super) fn selected_issue_view(&self) -> Option<IssueViewModel> {
         selected_issue_view_from_sources(
             self.selected_issue.as_ref(),
@@ -1475,7 +879,7 @@ impl Dashboard {
                     this.clear_remote_lookup();
                     this.select_issue(issue_id.clone(), cx, false);
                 }
-                this.mobile_detail_open = true;
+                this.detail_open = true;
                 cx.notify();
             }))
             .on_key_down(cx.listener(move |this, event, window, cx| {
@@ -1485,7 +889,7 @@ impl Dashboard {
                         this.clear_remote_lookup();
                         this.select_issue(keyboard_issue_id.clone(), cx, false);
                     }
-                    this.mobile_detail_open = true;
+                    this.detail_open = true;
                     cx.notify();
                 }
             }))
@@ -1564,10 +968,7 @@ impl Dashboard {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        issue_row_accessible_label, issue_row_height, issue_short_date, issue_type_color_for_theme,
-    };
-    use crate::responsive::LayoutMode;
+    use super::{issue_row_accessible_label, issue_short_date, issue_type_color_for_theme};
     use crate::semantic_icons::IssueTypeTone;
 
     #[test]
@@ -1607,11 +1008,5 @@ mod tests {
     fn issue_row_uses_an_honest_short_date_when_time_is_available() {
         assert_eq!(issue_short_date("Sep 23, 2026 · 14:05 UTC"), "Sep 23, 2026");
         assert_eq!(issue_short_date("Updated recently"), "Updated recently");
-    }
-
-    #[test]
-    fn virtual_issue_rows_reserve_mobile_metadata_wrap_space() {
-        assert!(issue_row_height(LayoutMode::Mobile) > issue_row_height(LayoutMode::Standard));
-        assert!(issue_row_height(LayoutMode::Standard) > 0.);
     }
 }

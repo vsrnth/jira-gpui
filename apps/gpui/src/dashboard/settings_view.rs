@@ -335,7 +335,7 @@ impl Dashboard {
 
     fn render_team_tracker_setting(
         &self,
-        layout: LayoutMode,
+        _layout: LayoutMode,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let input = self.team_input.clone();
@@ -360,7 +360,7 @@ impl Dashboard {
                 this.child(
                     Textarea::new(&input)
                         .w_full()
-                        .h(gpui_kit::rems(if layout.is_mobile() { 6.875 } else { 7.5 }))
+                        .h(gpui_kit::rems(7.5))
                         .aria_label("Team tracker members")
                         .disabled(!live || task_running || self.operation_in_progress),
                 )
@@ -403,7 +403,7 @@ impl Dashboard {
             })
             .child(
                 h_flex()
-                    .when(layout.is_mobile(), |this| this.flex_col())
+
                     .gap_2()
                     .child(
                         Button::new("save-team")
@@ -531,7 +531,11 @@ impl Dashboard {
             .into_any_element()
     }
 
-    fn render_saved_login_setting(&self, layout: LayoutMode, cx: &mut Context<Self>) -> AnyElement {
+    fn render_saved_login_setting(
+        &self,
+        _layout: LayoutMode,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let platform_copy = settings_platform_copy(current_settings_platform());
         let deleting = matches!(
             self.saved_login_delete_state,
@@ -553,7 +557,6 @@ impl Dashboard {
                     } else {
                         "Forget saved Jira login"
                     })
-                    .when(layout.is_mobile(), |this| this.w_full())
                     .disabled(deleting)
                     .on_click(cx.listener(|this, _, _, cx| this.begin_forget_saved_login(cx))),
             )
@@ -731,7 +734,7 @@ impl Dashboard {
                     .role(gpui_kit::accesskit::Role::Group)
                     .aria_label("Selected settings category content")
                     .w_full()
-                    .max_w(gpui_kit::rems(if layout.is_mobile() { 40. } else { 48. }))
+                    .max_w(gpui_kit::rems(48.))
                     .flex_1()
                     .min_h_0()
                     .child(settings),

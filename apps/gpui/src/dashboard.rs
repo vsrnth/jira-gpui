@@ -59,7 +59,7 @@ use crate::{
         saved_login_outcome_copy, scope_outcome_copy, team_outcome_copy, update_group_event_ids,
         update_groups_for_events_with_offset, visible_update_row_count,
     },
-    responsive::{IssuesPaneMode, LayoutMode, issues_pane_mode, layout_for_width},
+    responsive::{LayoutMode, layout_for_width},
     rich_text_view::{
         RichAttachmentCardAction, RichImageRenderStates, RichTextPalette, render_rich_text,
         render_rich_text_with_actions,
@@ -765,10 +765,9 @@ pub struct Dashboard {
     inbox_status_filter: IssueStatusFilter,
     expanded_update_groups: HashSet<IssueId>,
     selected_update_issue: Option<IssueId>,
-    mobile_update_detail_open: bool,
     selected_issue: Option<IssueId>,
     selected_issue_core: Option<Issue>,
-    mobile_detail_open: bool,
+    detail_open: bool,
     issue_details_open: bool,
     issue_overflow_open: bool,
     issue_comments_open: bool,
@@ -1007,15 +1006,14 @@ impl Dashboard {
         dashboard
     }
 
-    /// Seeds the first cached update group as the active mobile reading pane in the screenshot lab.
+    /// Seeds the first cached update group as the active reading pane in the screenshot lab.
     #[cfg(feature = "ui-lab")]
-    pub(crate) fn prepare_mobile_update_reading_for_ui_lab(&mut self) {
+    pub(crate) fn prepare_update_reading_for_ui_lab(&mut self) {
         self.section = Section::Updates;
         self.selected_update_issue = self
             .update_groups
             .first()
             .map(|group| group.issue_id.clone());
-        self.mobile_update_detail_open = self.selected_update_issue.is_some();
     }
 
     /// Primes the inert automation fixture with the post-refresh copy and metadata control
@@ -1040,7 +1038,7 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) {
         self.prepare_for_ui_automation();
-        self.mobile_detail_open = true;
+        self.detail_open = true;
         self.ensure_assignee_input(window, cx);
         self.ensure_assignee_list(window, cx);
         let Some(issue) = self.selected_issue_view() else {
@@ -1122,7 +1120,7 @@ impl Dashboard {
     #[cfg(feature = "ui-automation")]
     pub(crate) fn from_ui_automation_alert() -> Self {
         let mut dashboard = Self::from_sample_data_for_section(SampleSection::Issues);
-        dashboard.mobile_detail_open = true;
+        dashboard.detail_open = true;
         let issue_id = dashboard
             .domain_issues
             .first()
@@ -1149,7 +1147,7 @@ impl Dashboard {
         };
 
         let mut dashboard = Self::from_sample_data();
-        dashboard.mobile_detail_open = true;
+        dashboard.detail_open = true;
         let image = RichImage {
             attachment_id: "fixture-image".to_owned(),
             filename: "cached-fixture.png".to_owned(),
@@ -1400,7 +1398,7 @@ impl Dashboard {
         use crate::presentation::IssueDetailViewModel;
 
         let mut dashboard = Self::from_sample_data();
-        dashboard.mobile_detail_open = true;
+        dashboard.detail_open = true;
         dashboard.issue_details_open = false;
         let issue = dashboard
             .domain_issues
@@ -1495,10 +1493,9 @@ impl Dashboard {
             inbox_status_filter: IssueStatusFilter::All,
             expanded_update_groups: HashSet::new(),
             selected_update_issue,
-            mobile_update_detail_open: false,
             selected_issue,
             selected_issue_core: None,
-            mobile_detail_open: false,
+            detail_open: false,
             issue_details_open: false,
             issue_overflow_open: false,
             issue_comments_open: true,
@@ -1626,10 +1623,9 @@ impl Dashboard {
             inbox_status_filter: IssueStatusFilter::All,
             expanded_update_groups: HashSet::new(),
             selected_update_issue: None,
-            mobile_update_detail_open: false,
             selected_issue: None,
             selected_issue_core: None,
-            mobile_detail_open: false,
+            detail_open: false,
             issue_details_open: false,
             issue_overflow_open: false,
             issue_comments_open: true,
@@ -2112,7 +2108,7 @@ impl Dashboard {
             cx.notify();
             return;
         }
-        self.mobile_detail_open = true;
+        self.detail_open = true;
         if let Some(issue_id) = issue_id_for_key_in_sources(
             &key,
             &self.domain_issues,
@@ -2273,7 +2269,7 @@ impl Dashboard {
             return;
         }
         self.section = Section::Issues;
-        self.mobile_detail_open = true;
+        self.detail_open = true;
         if let Some(issue_id) = issue_id_for_key_in_sources(
             &key,
             &self.domain_issues,
@@ -2296,7 +2292,7 @@ impl Dashboard {
             return;
         }
         self.section = Section::Issues;
-        self.mobile_detail_open = true;
+        self.detail_open = true;
         self.issue_overflow_open = false;
         self.select_issue(issue_id, cx, false);
         cx.notify();
@@ -2835,7 +2831,7 @@ impl Dashboard {
             })
     }
 
-    fn open_update_issue(&mut self, issue_id: IssueId, _mobile: bool, cx: &mut Context<Self>) {
+    fn open_update_issue(&mut self, issue_id: IssueId, cx: &mut Context<Self>) {
         if self.watch_flow.is_submitting() && self.selected_issue.as_ref() != Some(&issue_id) {
             self.sync_message =
                 "Finish the confirmed Jira change before changing issues".to_owned();
@@ -2845,18 +2841,12 @@ impl Dashboard {
         self.clear_remote_lookup();
         self.select_issue(issue_id, cx, false);
         self.section = Section::Issues;
-        self.mobile_detail_open = true;
+        self.detail_open = true;
         cx.notify();
     }
 
-    fn select_update_group(&mut self, issue_id: IssueId, mobile: bool, cx: &mut Context<Self>) {
+    fn select_update_group(&mut self, issue_id: IssueId, cx: &mut Context<Self>) {
         self.selected_update_issue = Some(issue_id);
-        self.mobile_update_detail_open = mobile;
-        cx.notify();
-    }
-
-    fn close_mobile_update_detail(&mut self, cx: &mut Context<Self>) {
-        self.mobile_update_detail_open = false;
         cx.notify();
     }
 
@@ -2867,7 +2857,6 @@ impl Dashboard {
                 .any(|index| self.update_groups[*index].issue_id == *selected)
         }) {
             self.selected_update_issue = None;
-            self.mobile_update_detail_open = false;
         }
     }
 
@@ -3551,7 +3540,7 @@ impl Dashboard {
         self.team_table_subscriptions.push(cx.subscribe_in(
             &table,
             window,
-            |this, table, event: &TableEvent, window, cx| match event {
+            |this, table, event: &TableEvent, _window, cx| match event {
                 TableEvent::SelectRow(_) => {
                     let Some(issue_id) = table.read(cx).selected_team_ticket_issue_id() else {
                         return;
@@ -3570,8 +3559,7 @@ impl Dashboard {
                         this.select_issue(issue_id, cx, true);
                     }
                     this.section = Section::Team;
-                    this.mobile_detail_open =
-                        layout_for_width(f32::from(window.viewport_size().width)).is_mobile();
+                    this.detail_open = false;
                     cx.notify();
                 }
                 TableEvent::ClearSelection => {

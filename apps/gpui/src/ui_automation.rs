@@ -15,9 +15,11 @@ pub enum UiAutomationScenario {
     OnboardingBusy,
     /// The local Jira issue list and detail view.
     Issues,
+    /// The fixture shell at the supported 720 logical pixel minimum width.
+    MinimumDesktop,
     /// Rich issue content with a preloaded image fixture.
     RichContent,
-    /// Inert comment confirmation at a narrow/mobile window width.
+    /// Inert comment confirmation at the supported minimum desktop width.
     CommentConfirmation,
     /// Inert Watch confirmation with a known unwatched fixture issue.
     IssueWatch,
@@ -44,6 +46,7 @@ impl UiAutomationScenario {
             Self::Onboarding => "onboarding",
             Self::OnboardingBusy => "onboarding-busy",
             Self::Issues => "issues",
+            Self::MinimumDesktop => "minimum-desktop",
             Self::RichContent => "rich-content",
             Self::CommentConfirmation => "comment-confirmation",
             Self::IssueWatch => "issue-watch",
@@ -63,6 +66,7 @@ impl UiAutomationScenario {
             "onboarding" => Ok(Self::Onboarding),
             "onboarding-busy" => Ok(Self::OnboardingBusy),
             "issues" => Ok(Self::Issues),
+            "minimum-desktop" => Ok(Self::MinimumDesktop),
             "rich-content" => Ok(Self::RichContent),
             "comment-confirmation" => Ok(Self::CommentConfirmation),
             "issue-watch" => Ok(Self::IssueWatch),
@@ -74,7 +78,7 @@ impl UiAutomationScenario {
             "assignee" => Ok(Self::Assignee),
             "components" => Ok(Self::Components),
             _ => bail!(
-                "unknown scenario {value:?}; expected one of: onboarding, onboarding-busy, issues, rich-content, comment-confirmation, issue-watch, updates, team, settings, virtualized, alert, assignee, components"
+                "unknown scenario {value:?}; expected one of: onboarding, onboarding-busy, issues, minimum-desktop, rich-content, comment-confirmation, issue-watch, updates, team, settings, virtualized, alert, assignee, components"
             ),
         }
     }
@@ -90,9 +94,9 @@ pub enum Command {
 }
 
 /// Text printed by `--help`.
-pub const HELP: &str = "Usage: cargo run -p jira-gpui --features ui-automation --bin jira-ui-automation-host -- --scenario NAME\n\nOptions:\n  --scenario NAME  onboarding | onboarding-busy | issues | rich-content | comment-confirmation | issue-watch | updates | team | settings | virtualized | alert | assignee | components\n  --list            List supported scenarios\n  -h, --help        Show this help\n\nThe host opens one visible, fixture-backed Jira Desk window for local macOS accessibility automation.\nIt does not load environment startup, keychain, persistence, Jira, network, polling, notifications, or write services.";
+pub const HELP: &str = "Usage: cargo run -p jira-gpui --features ui-automation --bin jira-ui-automation-host -- --scenario NAME\n\nOptions:\n  --scenario NAME  onboarding | onboarding-busy | issues | minimum-desktop | rich-content | comment-confirmation | issue-watch | updates | team | settings | virtualized | alert | assignee | components\n  --list            List supported scenarios\n  -h, --help        Show this help\n\nThe host opens one visible, fixture-backed Jira Desk window for local macOS accessibility automation.\nIt does not load environment startup, keychain, persistence, Jira, network, polling, notifications, or write services.";
 
-const SCENARIOS: &str = "onboarding, onboarding-busy, issues, rich-content, comment-confirmation, issue-watch, updates, team, settings, virtualized, alert, assignee, components";
+const SCENARIOS: &str = "onboarding, onboarding-busy, issues, minimum-desktop, rich-content, comment-confirmation, issue-watch, updates, team, settings, virtualized, alert, assignee, components";
 
 fn next_value(args: &mut impl Iterator<Item = String>) -> Result<String> {
     let value = args
@@ -162,12 +166,15 @@ fn launch(scenario: UiAutomationScenario) -> Result<()> {
     };
 
     const DEFAULT_WINDOW_SIZE: Size<Pixels> = size(px(1240.), px(900.));
-    const COMMENT_CONFIRMATION_WINDOW_SIZE: Size<Pixels> = size(px(640.), px(900.));
+    const MINIMUM_DESKTOP_WINDOW_SIZE: Size<Pixels> =
+        size(px(crate::MIN_DESKTOP_WINDOW_WIDTH as f32), px(900.));
     let window_size = if matches!(
         scenario,
-        UiAutomationScenario::CommentConfirmation | UiAutomationScenario::IssueWatch
+        UiAutomationScenario::MinimumDesktop
+            | UiAutomationScenario::CommentConfirmation
+            | UiAutomationScenario::IssueWatch
     ) {
-        COMMENT_CONFIRMATION_WINDOW_SIZE
+        MINIMUM_DESKTOP_WINDOW_SIZE
     } else {
         DEFAULT_WINDOW_SIZE
     };
@@ -186,7 +193,11 @@ fn launch(scenario: UiAutomationScenario) -> Result<()> {
                 .map(|display| {
                     let visible = display.visible_bounds();
                     let available = visible.size;
-                    let width = window_size.width.as_f32().min(available.width.as_f32());
+                    let width = window_size
+                        .width
+                        .as_f32()
+                        .min(available.width.as_f32())
+                        .max(crate::MIN_DESKTOP_WINDOW_WIDTH as f32);
                     let height = window_size.height.as_f32().min(available.height.as_f32());
                     WindowBounds::Windowed(Bounds::centered_at(
                         visible.center(),
@@ -196,6 +207,7 @@ fn launch(scenario: UiAutomationScenario) -> Result<()> {
                 .unwrap_or_else(|| WindowBounds::centered(window_size, cx));
             let window_options = WindowOptions {
                 window_bounds: Some(bounds),
+                window_min_size: Some(size(px(crate::MIN_DESKTOP_WINDOW_WIDTH as f32), px(1.))),
                 window_decorations: Some(WindowDecorations::Client),
                 app_id: Some(APP_ID.to_owned()),
                 ..TitleBar::window_options()
@@ -220,6 +232,12 @@ fn launch(scenario: UiAutomationScenario) -> Result<()> {
                             UiAutomationScenario::Onboarding
                             | UiAutomationScenario::OnboardingBusy => None,
                             UiAutomationScenario::Issues => {
+                                let mut dashboard =
+                                    Dashboard::from_sample_data_for_section(SampleSection::Issues);
+                                dashboard.prepare_for_ui_automation();
+                                Some(dashboard)
+                            }
+                            UiAutomationScenario::MinimumDesktop => {
                                 let mut dashboard =
                                     Dashboard::from_sample_data_for_section(SampleSection::Issues);
                                 dashboard.prepare_for_ui_automation();
@@ -301,6 +319,7 @@ mod tests {
             ("onboarding", UiAutomationScenario::Onboarding),
             ("onboarding-busy", UiAutomationScenario::OnboardingBusy),
             ("issues", UiAutomationScenario::Issues),
+            ("minimum-desktop", UiAutomationScenario::MinimumDesktop),
             ("rich-content", UiAutomationScenario::RichContent),
             (
                 "comment-confirmation",

@@ -7,15 +7,13 @@ use super::*;
 use gpui_kit::component::Selectable as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 
-fn update_group_height(group: &UpdateGroupViewModel, layout: LayoutMode, expanded: bool) -> f32 {
+fn update_group_height(group: &UpdateGroupViewModel, expanded: bool) -> f32 {
     let rows = compact_update_rows(&group.events);
     let visible = visible_update_row_count(rows.len(), expanded);
-    // Event text is line-clamped on mobile and single-line on desktop. The
-    // extra allowance covers the action row and card padding without clipping.
+    // Estimates cover the desktop action row and card padding; measured rows
+    // can grow naturally when event text wraps.
     if !expanded {
-        if layout.is_mobile() { 84. } else { 62. }
-    } else if layout.is_mobile() {
-        100. + visible as f32 * 40.
+        62.
     } else {
         72. + visible as f32 * 22.
     }
@@ -108,7 +106,6 @@ impl Dashboard {
         layout: LayoutMode,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mobile = layout.is_mobile();
         let unread = self.unread_count();
         let visible_groups = visible_inbox_groups(self);
         let no_visible_groups = visible_groups.is_empty();
@@ -124,15 +121,13 @@ impl Dashboard {
                 h_flex()
                     .id("updates-header")
                     .debug_selector(|| "updates-header".to_owned())
-                    .when(mobile, |this| this.px_3())
-                    .when(!mobile, |this| this.px_5())
+                    .px_5()
                     .py_2()
                     .flex_shrink_0()
                     .min_w_0()
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .gap_1()
-                    .when(mobile, |this| this.flex_col().items_stretch())
                     .child(
                         h_flex().min_w_0().justify_between().child(
                             h_flex().min_w_0().gap_2().child(
@@ -209,8 +204,7 @@ impl Dashboard {
                                         .id("inbox-search-wrap")
                                         .debug_selector(|| "inbox-search".to_owned())
                                         .min_w_0()
-                                        .when(!mobile, |this| this.flex_1())
-                                        .when(mobile, |this| this.w_full())
+                                        .flex_1()
                                         .child(
                                             Input::new(&input)
                                                 .cleanable(true)
@@ -270,26 +264,7 @@ impl Dashboard {
                                             ),
                                     ),
                             ),
-                    )
-                    .when(mobile, |this| {
-                        this.child(
-                            h_flex().min_w_0().child(
-                                div()
-                                    .id("updates-description")
-                                    .debug_selector(|| "updates-description".to_owned())
-                                    .min_w_0()
-                                    .flex_1()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "{} tickets · {} unread events",
-                                        visible_groups.len(),
-                                        unread
-                                    )),
-                            ),
-                        )
-                    }),
+                    ),
             )
             .child(
                 h_flex()
@@ -299,30 +274,8 @@ impl Dashboard {
                     .w_full()
                     .min_h_0()
                     .min_w_0()
-                    .when(
-                        layout.is_mobile() && self.mobile_update_detail_open,
-                        |this| this.child(self.update_reading_pane(layout, cx)),
-                    )
-                    .when(
-                        layout.is_mobile() && !self.mobile_update_detail_open,
-                        |this| {
-                            this.child(self.update_list(
-                                layout,
-                                no_visible_groups,
-                                visible_groups.clone(),
-                                cx,
-                            ))
-                        },
-                    )
-                    .when(!layout.is_mobile(), |this| {
-                        this.child(self.update_list(
-                            layout,
-                            no_visible_groups,
-                            visible_groups.clone(),
-                            cx,
-                        ))
-                        .child(self.update_reading_pane(layout, cx))
-                    }),
+                    .child(self.update_list(layout, no_visible_groups, visible_groups.clone(), cx))
+                    .child(self.update_reading_pane(layout, cx)),
             )
     }
 
@@ -342,13 +295,13 @@ impl Dashboard {
                     .role(gpui_kit::accesskit::Role::Group)
                     .aria_label("Local Jira activity")
                     .flex_1()
-                    .when(!layout.is_mobile(), |this| this.flex_grow(1.5))
+                    .flex_grow(1.5)
                     .overflow_x_hidden()
                     .vertical_scrollbar(&self.updates_scroll_handle)
                     .h_full()
                     .min_h_0()
                     .min_w_0()
-                    .when(layout.is_mobile(), |this| this.w_full())
+
                     .justify_start()
                     .items_start()
                     .child(
@@ -387,7 +340,7 @@ impl Dashboard {
                                                         layout: layout as u8,
                                                         expanded,
                                                     },
-                                                    update_group_height(group, layout, expanded),
+                                                    update_group_height(group, expanded),
                                                 ),
                                             )
                                         })
@@ -418,7 +371,7 @@ impl Dashboard {
                                                     },
                                                     this.updates_row_measurements.clone(),
                                                     cx.entity().downgrade(),
-                                                    this.update_group_card(index, group, layout, cx),
+                                                    this.update_group_card(index, group, cx),
                                                 )
                                             })
                                             .collect::<Vec<_>>()
@@ -496,19 +449,6 @@ impl Dashboard {
                 .items_center()
                 .justify_center()
                 .p(gpui_kit::rems(layout.detail_padding() / 16.))
-                .when(layout.is_mobile(), |this| {
-                    this.child(
-                        Button::new("updates-reading-back")
-                            .compact()
-                            .ghost()
-                            .debug_selector(|| "updates-reading-back".to_owned())
-                            .h_11()
-                            .label("Back to tickets")
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.close_mobile_update_detail(cx)),
-                            ),
-                    )
-                })
                 .child(
                     div()
                         .text_sm()
@@ -544,7 +484,6 @@ impl Dashboard {
             .as_ref()
             .filter(|issue| issue_has_cached_detail(issue))
             .map(detail_view_from_issue);
-        let mobile = layout.is_mobile();
         let issue_id = group.issue_id.clone();
         let body = v_flex()
             .id("update-reading-body")
@@ -637,26 +576,13 @@ impl Dashboard {
             .role(gpui_kit::accesskit::Role::Group)
             .aria_label(format!("{} local updates", group.issue_key))
             .flex_1()
-            .when(!mobile, |this| this.flex_grow(1.))
+            .flex_grow(1.)
             .h_full()
             .min_w_0()
             .min_h_0()
             .overflow_x_hidden()
             .border_l_1()
             .border_color(cx.theme().border)
-            .when(mobile, |this| {
-                this.child(
-                    Button::new("updates-reading-back")
-                        .compact()
-                        .ghost()
-                        .debug_selector(|| "updates-reading-back".to_owned())
-                        .h_11()
-                        .label("Back to tickets")
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.close_mobile_update_detail(cx)),
-                        ),
-                )
-            })
             .child(body)
             .child(
                 h_flex()
@@ -671,11 +597,10 @@ impl Dashboard {
                         Button::new("update-open-full-details")
                             .compact()
                             .debug_selector(|| "update-open-full-details".to_owned())
-                            .when(mobile, |this| this.h_11().w_full())
                             .label("Open full issue details")
                             .accessibility_id("update-open-full-details")
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_update_issue(issue_id.clone(), mobile, cx)
+                                this.open_update_issue(issue_id.clone(), cx)
                             })),
                     ),
             )
@@ -686,7 +611,6 @@ impl Dashboard {
         &self,
         index: usize,
         group: &UpdateGroupViewModel,
-        layout: LayoutMode,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let issue_type = self
@@ -695,7 +619,6 @@ impl Dashboard {
             .find(|issue| issue.id == group.issue_id)
             .map(|issue| issue.issue_type.name.as_str())
             .unwrap_or("Unknown");
-        let mobile = layout.is_mobile();
         let issue_id = group.issue_id.clone();
         let clicked_issue_id = issue_id.clone();
         let keyboard_issue_id = issue_id.clone();
@@ -718,20 +641,19 @@ impl Dashboard {
             .h_auto()
             .items_start()
             .min_w_0()
-            .when(!mobile, |this| this.flex_1())
-            .when(mobile, |this| this.flex_none().w_full())
+            .flex_1()
             .gap_3()
             .p_2()
             .border_1()
             .border_color(cx.theme().transparent)
             .hover(|style| style.bg(cx.theme().list_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.select_update_group(clicked_issue_id.clone(), mobile, cx);
+                this.select_update_group(clicked_issue_id.clone(), cx);
             }))
             .on_key_down(cx.listener(move |this, event, window, cx| {
                 if is_activation_key(event) {
                     window.prevent_default();
-                    this.select_update_group(keyboard_issue_id.clone(), mobile, cx);
+                    this.select_update_group(keyboard_issue_id.clone(), cx);
                 }
             }))
             .focus_visible(|style| style.border_1().border_color(cx.theme().ring))
@@ -761,8 +683,7 @@ impl Dashboard {
                     .min_w_0()
                     .flex_1()
                     .w_full()
-                    .when(mobile, |this| this.flex_col().items_stretch())
-                    .when(!mobile, |this| this.items_center())
+                    .items_center()
                     .gap_3()
                     .text_base()
                     .text_color(cx.theme().foreground)
@@ -796,10 +717,7 @@ impl Dashboard {
                             .debug_selector(move || format!("update-title-{index}"))
                             .min_w_0()
                             .flex_1()
-                            .when(!mobile, |this| this.truncate())
-                            .when(mobile, |this| {
-                                this.flex_none().w_full().whitespace_normal().line_clamp(2)
-                            })
+                            .truncate()
                             .text_base()
                             .when(group.unread, |this| this.font_semibold())
                             .when(!group.unread, |this| this.font_normal())
@@ -820,19 +738,7 @@ impl Dashboard {
                                     .child(issue.status.name.clone()),
                             )
                         },
-                    )
-                    .when(mobile, |this| {
-                        this.child(
-                            div()
-                                .id(format!("update-timestamp-{index}"))
-                                .debug_selector(move || format!("update-timestamp-{index}"))
-                                .min_w_0()
-                                .w_full()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(group.latest_occurred_at.clone()),
-                        )
-                    }),
+                    ),
             )
             .into_any_element();
         v_flex()
@@ -858,7 +764,6 @@ impl Dashboard {
                     .w_full()
                     .min_w_0()
                     .items_center()
-                    .when(mobile, |this| this.flex_col().items_stretch())
                     .gap_1()
                     .child(open_area)
                     .child(
@@ -867,7 +772,6 @@ impl Dashboard {
                             .debug_selector(move || format!("update-actions-{index}"))
                             .flex_shrink_0()
                             .items_center()
-                            .when(mobile, |this| this.w_full().justify_end())
                             .gap_1()
                             .when(!expanded, |this| {
                                 let issue_id = issue_id.clone();
@@ -932,7 +836,7 @@ impl Dashboard {
                         .px_2()
                         .children(rows.iter().take(visible_row_count).enumerate().map(
                             |(row_index, row)| {
-                                self.update_row_element(index, row_index, row, group, mobile, cx)
+                                self.update_row_element(index, row_index, row, group, cx)
                             },
                         )),
                 )
@@ -960,7 +864,6 @@ impl Dashboard {
         row_index: usize,
         row: &CompactedUpdateRow,
         group: &UpdateGroupViewModel,
-        mobile: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (change, occurred_at) = match row {
@@ -978,22 +881,14 @@ impl Dashboard {
             .aria_label(format!("Activity event: {change}"))
             .debug_selector(move || format!("update-row-{group_index}-{row_index}"))
             .min_w_0()
-            .when(mobile, |this| this.w_full().flex_col().items_start())
             .gap_2()
             .text_xs()
-            .child(
-                div()
-                    .min_w_0()
-                    .when(!mobile, |this| this.flex_1())
-                    .when(mobile, |this| this.w_full().line_clamp(2))
-                    .child(change),
-            )
+            .child(div().min_w_0().flex_1().child(change))
             .when(show_timestamp, |this| {
                 this.child(
                     div()
                         .min_w_0()
-                        .when(!mobile, |this| this.flex_shrink_0())
-                        .when(mobile, |this| this.w_full().truncate())
+                        .flex_shrink_0()
                         .text_color(cx.theme().muted_foreground)
                         .child(occurred_at),
                 )
@@ -1131,59 +1026,6 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn mobile_ticket_summaries_wrap_inside_the_row_at_narrow_widths(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        cx.update(gpui_kit::component::init);
-        for width in [320., 390.] {
-            let window = cx.open_window(
-                gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.)),
-                |_, _| {
-                    let mut dashboard = Dashboard::from_sample_data();
-                    dashboard.section = Section::Updates;
-                    dashboard.selected_update_issue = None;
-                    dashboard
-                },
-            );
-            let mut visual = VisualTestContext::from_window(window.into(), cx);
-            visual.run_until_parked();
-            visual.update(|window, cx| window.draw(cx).clear(cx));
-            let row = visual
-                .debug_bounds("update-card-0")
-                .expect("mobile compact ticket row should be visible");
-            let title = visual
-                .debug_bounds("update-title-0")
-                .expect("ticket summary should be visible");
-            let timestamp = visual
-                .debug_bounds("update-timestamp-0")
-                .expect("ticket timestamp should be visible");
-            let actions = visual
-                .debug_bounds("update-actions-0")
-                .expect("mobile ticket actions should be visible");
-            assert!(
-                title.size.width >= gpui_kit::px(200.),
-                "ticket summary should have useful width at {width}px: {title:?}"
-            );
-            assert!(title.size.height > gpui_kit::px(26.));
-            assert!(title.origin.x >= row.origin.x);
-            assert!(
-                title.origin.x + title.size.width
-                    <= row.origin.x + row.size.width + gpui_kit::px(1.),
-                "ticket title should wrap within the row at {width}px: title={title:?}, row={row:?}"
-            );
-            assert!(
-                actions.origin.y >= timestamp.origin.y + timestamp.size.height,
-                "mobile actions should sit below the timestamp at {width}px: actions={actions:?}, timestamp={timestamp:?}"
-            );
-            assert!(
-                actions.origin.x + actions.size.width
-                    <= row.origin.x + row.size.width + gpui_kit::px(1.),
-                "mobile actions should stay inside the row at {width}px: actions={actions:?}, row={row:?}"
-            );
-        }
-    }
-
-    #[gpui_kit::test]
     fn inbox_linked_issue_navigates_to_cached_issue_without_remote_lookup(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -1239,140 +1081,6 @@ mod tests {
             "cached linked navigation must not start a remote lookup"
         );
         assert!(visual.debug_bounds("update-list").is_none());
-    }
-
-    #[gpui_kit::test]
-    fn mobile_update_selection_opens_reading_pane_and_back_returns_to_list(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        cx.update(gpui_kit::component::init);
-        let window = cx.open_window(
-            gpui_kit::size(gpui_kit::px(390.), gpui_kit::px(800.)),
-            |_, _| {
-                let mut dashboard = Dashboard::from_sample_data();
-                dashboard.section = Section::Updates;
-                dashboard.selected_update_issue = None;
-                dashboard
-            },
-        );
-        let dashboard = window.root(cx).expect("dashboard root");
-        let mut visual = VisualTestContext::from_window(window.into(), cx);
-        visual.run_until_parked();
-        visual.update(|window, cx| window.draw(cx).clear(cx));
-
-        let list = visual
-            .debug_bounds("update-list")
-            .expect("mobile updates list should be laid out");
-        let row = visual
-            .debug_bounds("update-card-0")
-            .expect("mobile ticket row should be laid out");
-        let title = visual
-            .debug_bounds("update-title-0")
-            .expect("mobile ticket title should be laid out");
-        let timestamp = visual
-            .debug_bounds("update-timestamp-0")
-            .expect("mobile ticket timestamp should be laid out");
-        let actions = visual
-            .debug_bounds("update-actions-0")
-            .expect("mobile ticket actions should be laid out");
-        assert!(list.size.width > gpui_kit::px(0.) && list.size.height > gpui_kit::px(0.));
-        assert!(row.size.width > gpui_kit::px(0.) && row.size.height > gpui_kit::px(0.));
-        assert!(title.size.width > gpui_kit::px(0.));
-        assert!(timestamp.origin.y >= title.origin.y + title.size.height);
-        assert!(actions.origin.x >= row.origin.x);
-        assert!(
-            actions.origin.x + actions.size.width
-                <= row.origin.x + row.size.width + gpui_kit::px(1.)
-        );
-        assert!(row.origin.x >= gpui_kit::px(0.));
-        assert!(row.origin.y >= gpui_kit::px(0.));
-        assert!(row.origin.x + row.size.width <= gpui_kit::px(390.) + gpui_kit::px(1.));
-        assert!(row.origin.y + row.size.height <= gpui_kit::px(800.) + gpui_kit::px(1.));
-        assert!(visual.debug_bounds("update-reading-pane").is_none());
-        let issue_id = dashboard.read_with(&visual, |dashboard, _| {
-            dashboard
-                .update_groups
-                .first()
-                .expect("sample update group")
-                .issue_id
-                .clone()
-        });
-        let open = visual
-            .debug_bounds("update-open-0")
-            .expect("first ticket row should expose its activation target");
-        visual.simulate_click(
-            gpui_kit::point(
-                open.origin.x + open.size.width / 2.,
-                open.origin.y + open.size.height / 2.,
-            ),
-            Default::default(),
-        );
-        visual.run_until_parked();
-        visual.update(|window, cx| window.draw(cx).clear(cx));
-
-        let (section, selected_update_issue, mobile_detail_open) =
-            dashboard.read_with(&visual, |dashboard, _| {
-                (
-                    dashboard.section,
-                    dashboard.selected_update_issue.clone(),
-                    dashboard.mobile_update_detail_open,
-                )
-            });
-        assert_eq!(section, Section::Updates);
-        assert_eq!(selected_update_issue, Some(issue_id));
-        assert!(mobile_detail_open);
-        let workspace = visual
-            .debug_bounds("updates-workspace")
-            .expect("mobile updates workspace should be laid out");
-        let pane = visual
-            .debug_bounds("update-reading-pane")
-            .expect("mobile reading pane should be laid out");
-        assert!(pane.size.width > gpui_kit::px(0.) && pane.size.height > gpui_kit::px(0.));
-        assert!(pane.origin.x >= workspace.origin.x);
-        assert!(pane.origin.y >= workspace.origin.y);
-        assert!(
-            pane.origin.x + pane.size.width
-                <= workspace.origin.x + workspace.size.width + gpui_kit::px(1.)
-        );
-        assert!(
-            pane.origin.y + pane.size.height
-                <= workspace.origin.y + workspace.size.height + gpui_kit::px(1.),
-            "mobile pane escapes workspace: pane={pane:?}, workspace={workspace:?}"
-        );
-        assert!(visual.debug_bounds("update-list").is_none());
-        let back = visual
-            .debug_bounds("updates-reading-back")
-            .expect("mobile reading pane should provide a back action");
-        let full_details = visual
-            .debug_bounds("update-open-full-details")
-            .expect("mobile reading pane should provide full issue details navigation");
-        for (name, bounds) in [("Back", back), ("full details", full_details)] {
-            assert!(
-                bounds.size.height >= gpui_kit::px(44.),
-                "mobile {name} target should be at least 44px high: {bounds:?}"
-            );
-            assert!(
-                bounds.origin.x >= pane.origin.x
-                    && bounds.origin.y >= pane.origin.y
-                    && bounds.origin.x + bounds.size.width
-                        <= pane.origin.x + pane.size.width + gpui_kit::px(1.)
-                    && bounds.origin.y + bounds.size.height
-                        <= pane.origin.y + pane.size.height + gpui_kit::px(1.),
-                "mobile {name} target should remain inside the reading pane: {bounds:?}, pane={pane:?}"
-            );
-        }
-        visual.simulate_click(
-            gpui_kit::point(
-                back.origin.x + back.size.width / 2.,
-                back.origin.y + back.size.height / 2.,
-            ),
-            Default::default(),
-        );
-        visual.run_until_parked();
-        visual.update(|window, cx| window.draw(cx).clear(cx));
-
-        assert!(visual.debug_bounds("update-list").is_some());
-        assert!(visual.debug_bounds("update-reading-pane").is_none());
     }
 
     #[gpui_kit::test]
@@ -1466,7 +1174,7 @@ mod tests {
     ) {
         cx.update(gpui_kit::component::init);
         let window = cx.open_window(
-            gpui_kit::size(gpui_kit::px(390.), gpui_kit::px(800.)),
+            gpui_kit::size(gpui_kit::px(720.), gpui_kit::px(800.)),
             |_, _| {
                 let mut dashboard = Dashboard::from_sample_data();
                 dashboard.section = Section::Updates;
@@ -1488,13 +1196,13 @@ mod tests {
         });
         visual.update(|_, cx| {
             dashboard.update(cx, |dashboard, cx| {
-                dashboard.select_update_group(issue_id.clone(), true, cx);
+                dashboard.select_update_group(issue_id.clone(), cx);
                 dashboard.set_update_filter(UpdateFilter::Unread, cx);
                 dashboard.mark_group_read(issue_id.clone(), cx);
             });
         });
 
-        let (selected, mobile_detail_open, unread_groups, group_is_read) =
+        let (selected, unread_groups, group_is_read) =
             dashboard.read_with(&visual, |dashboard, _| {
                 let group = dashboard
                     .update_groups
@@ -1503,7 +1211,6 @@ mod tests {
                     .expect("read group remains in the local update data");
                 (
                     dashboard.selected_update_issue.clone(),
-                    dashboard.mobile_update_detail_open,
                     super::super::filtered_update_group_indices(
                         &dashboard.update_groups,
                         dashboard.update_filter,
@@ -1515,7 +1222,6 @@ mod tests {
                 )
             });
         assert_eq!(selected, None);
-        assert!(!mobile_detail_open);
         assert!(!unread_groups.contains(&issue_id));
         assert!(group_is_read);
 
@@ -1524,22 +1230,19 @@ mod tests {
                 dashboard.set_update_filter(UpdateFilter::All, cx);
             });
         });
-        let (all_groups, selected, mobile_detail_open) =
-            dashboard.read_with(&visual, |dashboard, _| {
-                (
-                    super::super::filtered_update_group_indices(
-                        &dashboard.update_groups,
-                        dashboard.update_filter,
-                    )
-                    .into_iter()
-                    .map(|index| dashboard.update_groups[index].issue_id.clone())
-                    .collect::<Vec<_>>(),
-                    dashboard.selected_update_issue.clone(),
-                    dashboard.mobile_update_detail_open,
+        let (all_groups, selected) = dashboard.read_with(&visual, |dashboard, _| {
+            (
+                super::super::filtered_update_group_indices(
+                    &dashboard.update_groups,
+                    dashboard.update_filter,
                 )
-            });
+                .into_iter()
+                .map(|index| dashboard.update_groups[index].issue_id.clone())
+                .collect::<Vec<_>>(),
+                dashboard.selected_update_issue.clone(),
+            )
+        });
         assert!(all_groups.contains(&issue_id));
         assert_eq!(selected, None);
-        assert!(!mobile_detail_open);
     }
 }

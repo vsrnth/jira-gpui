@@ -200,7 +200,7 @@ impl Dashboard {
 
     #[cfg(feature = "ui-lab")]
     pub(crate) fn prepare_issue_detail_for_ui_lab(&mut self) {
-        self.mobile_detail_open = true;
+        self.detail_open = true;
         self.issue_details_open = false;
         self.issue_overflow_open = false;
         self.comment_options_open = false;
@@ -493,7 +493,7 @@ impl Dashboard {
             .role(gpui_kit::accesskit::Role::Group)
             .aria_label(format!("Issue detail for {}", issue.key))
             .p(rems(layout.detail_padding() / 16.0))
-            .gap(rems(if layout.is_mobile() { 1. } else { 1.25 }))
+            .gap(rems(1.25))
             .when(dark_surface, |this| this.bg(gpui_kit::rgb(0x0d1316)))
             .child(
                 v_flex()
@@ -540,7 +540,7 @@ impl Dashboard {
                             .role(gpui_kit::accesskit::Role::Heading)
                             .aria_label(summary.clone())
                             .min_w_0()
-                            .line_clamp(if layout.is_mobile() { 3 } else { 4 })
+                            .line_clamp(4)
                             .text_xl()
                             .font_semibold()
                             .child(summary),
@@ -695,7 +695,6 @@ impl Dashboard {
                                         .min_w_0()
                                         .items_center()
                                         .gap_1()
-                                        .when(layout.is_mobile(), |this| this.items_start())
                                         .child(
                                             div()
                                                 .min_w_0()
@@ -724,7 +723,7 @@ impl Dashboard {
                                                     format!("issue-detail-linked-summary-{index}")
                                                 })
                                                 .min_w(px(160.))
-                                                .when(!layout.is_mobile(), |this| this.flex_1())
+                                                .flex_1()
                                                 .whitespace_normal()
                                                 .text_sm()
                                                 .child(summary),
@@ -1923,7 +1922,7 @@ impl Dashboard {
     fn render_issue_edit_controls(
         &self,
         issue: Option<&IssueViewModel>,
-        layout: LayoutMode,
+        _layout: LayoutMode,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(issue) = issue else {
@@ -2035,7 +2034,6 @@ impl Dashboard {
                 )
                 .child(
                     h_flex()
-                        .when(layout.is_mobile(), |this| this.flex_col())
                         .gap_2()
                         .child(
                             Button::new("confirm-assignee")
@@ -2073,7 +2071,6 @@ impl Dashboard {
                 )
                 .child(
                     h_flex()
-                        .when(layout.is_mobile(), |this| this.flex_col())
                         .gap_2()
                         .child(
                             Button::new("confirm-transition")

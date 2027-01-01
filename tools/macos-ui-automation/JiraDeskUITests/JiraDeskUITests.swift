@@ -292,6 +292,34 @@ final class JiraDeskUITests: XCTestCase {
         XCTAssertGreaterThan(restoredTable.frame.width, overviewWidth * 0.85, "closing details should restore the full-width table")
     }
 
+    func testMinimumDesktopLayout() throws {
+        try launchFixture(scenario: "minimum-desktop")
+
+        let window = try require(app.windows.firstMatch, "minimum desktop fixture window")
+        let sidebar = try require(
+            app.descendants(matching: .any)["dashboard-sidebar"],
+            "dashboard-sidebar at minimum desktop width"
+        )
+        let issuesTable = try require(
+            app.descendants(matching: .any)["issues-table"],
+            "issues-table at minimum desktop width"
+        )
+        let issueSearch = try require(
+            app.descendants(matching: .any)["issue-search"],
+            "issue-search at minimum desktop width"
+        )
+
+        XCTAssertEqual(window.frame.width, 720, accuracy: 2, "minimum desktop fixture should use 720 logical pixels")
+        XCTAssertTrue(window.frame.contains(sidebar.frame), "sidebar should remain inside the minimum desktop window")
+        XCTAssertTrue(window.frame.contains(issuesTable.frame), "issues table should remain inside the minimum desktop window")
+        XCTAssertTrue(window.frame.contains(issueSearch.frame), "issue search should remain inside the minimum desktop window")
+        XCTAssertGreaterThanOrEqual(sidebar.frame.width, 44, "compact rail should preserve a usable target width")
+        XCTAssertLessThanOrEqual(sidebar.frame.width, 64, "compact rail should remain icon sized")
+        XCTAssertGreaterThanOrEqual(issuesTable.frame.width, 280, "issue list should preserve its supported minimum pane width")
+        XCTAssertGreaterThan(issueSearch.frame.height, 20, "issue search should retain a visible control height")
+        XCTAssertTrue(app.buttons["nav-issues"].isSelected, "Issues should expose selected semantics in the compact rail")
+    }
+
     func testIssues() throws {
         try launchFixture(scenario: "issues")
 

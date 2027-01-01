@@ -86,9 +86,7 @@ impl Dashboard {
         viewport_width: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mobile = layout.is_mobile();
         let configured = !self.team_members.is_empty();
-        let show_mobile_detail = mobile && self.mobile_detail_open;
         let table = self.team_table.clone();
         let (_, displayed_team_count) = team_issue_counts(&self.team_issues);
         let team_loading =
@@ -97,7 +95,7 @@ impl Dashboard {
         let team_feedback_message = self.team_feedback.display_message();
         let team_feedback_error = self.team_feedback.is_error();
         let team_feedback_error_label = self.team_feedback.error_accessible_label();
-        let mobile_rows = self
+        let card_rows = self
             .team_issues
             .iter()
             .filter(|issue| {
@@ -159,12 +157,12 @@ impl Dashboard {
                                     .accessibility_id("configure-team-header")
                                     .debug_selector(|| "configure-team-header".to_owned())
                                     .compact()
-                                    .when(mobile, |this| this.h_11())
+
                                     .label("Configure team")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.settings_category = SettingsCategory::TeamTracker;
                                         this.section = Section::Settings;
-                                        this.mobile_detail_open = false;
+                                        this.detail_open = false;
                                         cx.notify();
                                     })),
                             ),
@@ -228,28 +226,7 @@ impl Dashboard {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .when(mobile, |this| this.flex_col())
-                    .child(if show_mobile_detail {
-                        v_flex()
-                            .h_full()
-                            .flex_1()
-                            .min_h_0()
-                            .p_3()
-                            .gap_2()
-                            .child(
-                                Button::new("team-back-to-table")
-                                    .ghost()
-                                    .label("Back to team tickets")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.mobile_detail_open = false;
-                                        cx.notify();
-                                    })),
-                            )
-                    .child(
-                                self.issue_detail(layout, cx),
-                            )
-                            .into_any_element()
-                    } else {
+                    .child({
                         let team_table =
                         if matches!(table_mode, TeamTableMode::Cards) {
                             v_flex()
@@ -278,7 +255,7 @@ impl Dashboard {
                                             .text_color(cx.theme().muted_foreground)
                                             .child("Configure a team to see in-progress tickets here.")
                                             .child(
-                                                Button::new("configure-team-mobile")
+                                                Button::new("configure-team-card")
                                                     .compact()
                                                     .primary()
                                                     .label("Configure team")
@@ -291,7 +268,7 @@ impl Dashboard {
                                             ),
                                     )
                                 })
-                                .when(configured && mobile_rows.is_empty(), |this| {
+                                .when(configured && card_rows.is_empty(), |this| {
                                     let status_id = if team_loading {
                                         "team-loading"
                                     } else if team_error {
@@ -368,7 +345,7 @@ impl Dashboard {
                                     )
                                 })
                                 .children(
-                                    mobile_rows
+                                    card_rows
                                         .iter()
                                         .map(|issue| self.issue_row(issue, layout, cx)),
                                 )
@@ -505,10 +482,7 @@ impl Dashboard {
                                 })
                                 .into_any_element()
                         };
-                        if mobile {
-                            team_table
-                        } else {
-                            let constraints = team_pane_constraints(
+                        let constraints = team_pane_constraints(
                                 TEAM_DETAIL_INITIAL_WIDTH,
                                 viewport_width,
                                 layout,
@@ -570,7 +544,6 @@ impl Dashboard {
                                         ),
                                 )
                                 .into_any_element()
-                        }
                     })
             )
     }
@@ -579,35 +552,6 @@ impl Dashboard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::local_data::PersistedTeamMember;
-
-    #[gpui_kit::test]
-    fn mobile_team_header_and_ticket_list_remain_visible(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(gpui_kit::component::init);
-
-        let mut dashboard = Dashboard::from_sample_data();
-        dashboard.section = Section::Team;
-        dashboard.team_members = vec![PersistedTeamMember {
-            identifier: "amina".to_owned(),
-            account_id: "amina".to_owned(),
-            display_name: "Amina Yusuf".to_owned(),
-        }];
-        dashboard.team_issues = sample_issues();
-        let window = cx.open_window(gpui_kit::size(px(390.), px(800.)), |_, _| dashboard);
-        let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        visual.run_until_parked();
-        visual.update(|window, cx| window.draw(cx).clear(cx));
-
-        for element in ["team-header", "team-table"] {
-            let bounds = visual
-                .debug_bounds(element)
-                .unwrap_or_else(|| panic!("mobile Team view should render {element}"));
-            assert!(
-                bounds.size.width > px(0.) && bounds.size.height > px(0.),
-                "mobile Team element {element} collapsed: {bounds:?}"
-            );
-        }
-    }
 
     #[gpui_kit::test]
     fn unconfigured_team_action_opens_team_tracker_settings(cx: &mut gpui_kit::TestAppContext) {
@@ -617,7 +561,7 @@ mod tests {
         dashboard.section = Section::Team;
         dashboard.team_members.clear();
         dashboard.team_issues.clear();
-        let window = cx.open_window(gpui_kit::size(px(390.), px(800.)), |_, _| dashboard);
+        let window = cx.open_window(gpui_kit::size(px(960.), px(700.)), |_, _| dashboard);
         let dashboard_entity = window.root(cx).expect("dashboard root");
         let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         visual.run_until_parked();

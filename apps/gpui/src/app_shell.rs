@@ -917,7 +917,6 @@ impl AppShell {
 
     fn render_connection_form(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = layout_for_width(f32::from(window.viewport_size().width));
-        let mobile = layout.is_mobile();
         let busy_policy = onboarding_busy_policy(self.connecting);
 
         let welcome = v_flex()
@@ -980,9 +979,8 @@ impl AppShell {
             .id("connection-form-scroll")
             .size_full()
             .bg(cx.theme().background)
-            .when(!mobile, |this| this.items_center())
-            .when(!mobile, |this| this.justify_center())
-            .when(mobile, |this| this.items_start())
+            .items_center()
+            .justify_center()
             .overflow_y_scrollbar()
             .child(
                 v_flex()

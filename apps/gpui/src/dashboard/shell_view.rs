@@ -2,7 +2,7 @@ use super::*;
 use std::rc::Rc;
 
 use crate::app_assets::AppIconName;
-use crate::responsive::{effective_sidebar_is_rail, mobile_nav_item_width};
+use crate::responsive::effective_sidebar_is_rail;
 use gpui_kit::MouseButton;
 use gpui_kit::component::{
     Collapsible as _, Sizable as _,
@@ -150,15 +150,6 @@ impl SidebarItem for AccessibleSidebarMenuItem {
     }
 }
 
-struct MobileNavItem {
-    id: &'static str,
-    label: &'static str,
-    accessible_label: String,
-    selected: bool,
-    section: Section,
-    width: f32,
-}
-
 pub(super) fn refresh_action_label(operation_in_progress: bool) -> &'static str {
     if operation_in_progress {
         "Refreshing Jira…"
@@ -169,10 +160,6 @@ pub(super) fn refresh_action_label(operation_in_progress: bool) -> &'static str 
 
 pub(super) fn should_render_sidebar_sync_message(message: &str) -> bool {
     message != "Preview data · Jira connection not configured"
-}
-
-fn should_render_mobile_sync_status(has_workspace: bool, message: &str) -> bool {
-    has_workspace || should_render_sidebar_sync_message(message)
 }
 
 impl Dashboard {
@@ -659,171 +646,6 @@ impl Dashboard {
                 .into_any_element()
         }
     }
-
-    fn render_mobile_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .id("mobile-sync-status")
-            .debug_selector(|| "mobile-sync-status".to_owned())
-            .role(gpui_kit::accesskit::Role::Status)
-            .w_full()
-            .min_w_0()
-            .min_h_0()
-            .flex_shrink_0()
-            .max_h(gpui_kit::rems(6.5))
-            .overflow_hidden()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("mobile-sync-status-text")
-                            .debug_selector(|| "mobile-sync-status-text".to_owned())
-                            .aria_label(self.sync_message.clone())
-                            .flex_1()
-                            .min_w_0()
-                            .max_h(gpui_kit::rems(3.5))
-                            .overflow_y_scrollbar()
-                            .whitespace_normal()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(self.sync_message.clone()),
-                    )
-                    .when(self.refresh_visible(), |this| {
-                        this.child(self.render_refresh_action("mobile-refresh", false, false, cx))
-                    }),
-            )
-    }
-
-    fn render_mobile_nav(&self, viewport_width: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let issues_active = self.section == Section::Issues;
-        let updates_active = self.section == Section::Updates;
-        let team_active = self.section == Section::Team;
-        let settings_active = self.section == Section::Settings;
-        let nav_item_width = mobile_nav_item_width(viewport_width);
-
-        h_flex()
-            .id("mobile-navigation")
-            .debug_selector(|| "mobile-navigation".to_owned())
-            .w_full()
-            .h_12()
-            .flex_shrink_0()
-            .px_1()
-            .gap_1()
-            .items_center()
-            .overflow_x_hidden()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(self.mobile_nav_item(
-                MobileNavItem {
-                    id: "mobile-issues",
-                    label: "Issues",
-                    accessible_label: format!("Issues · {} issues", self.issues.len()),
-                    selected: issues_active,
-                    section: Section::Issues,
-                    width: nav_item_width,
-                },
-                cx,
-            ))
-            .child(self.mobile_nav_item(
-                MobileNavItem {
-                    id: "mobile-updates",
-                    label: "Updates",
-                    accessible_label: format!("Local updates · {} unread", self.unread_count()),
-                    selected: updates_active,
-                    section: Section::Updates,
-                    width: nav_item_width,
-                },
-                cx,
-            ))
-            .child(self.mobile_nav_item(
-                MobileNavItem {
-                    id: "mobile-team",
-                    label: "Team",
-                    accessible_label: format!(
-                        "Team · {} in-progress tickets",
-                        team_issue_counts(&self.team_issues).1
-                    ),
-                    selected: team_active,
-                    section: Section::Team,
-                    width: nav_item_width,
-                },
-                cx,
-            ))
-            .child(self.mobile_nav_item(
-                MobileNavItem {
-                    id: "mobile-settings",
-                    label: "Settings",
-                    accessible_label: "Settings".to_owned(),
-                    selected: settings_active,
-                    section: Section::Settings,
-                    width: nav_item_width,
-                },
-                cx,
-            ))
-    }
-
-    fn mobile_nav_item(&self, item: MobileNavItem, cx: &mut Context<Self>) -> impl IntoElement {
-        let MobileNavItem {
-            id,
-            label,
-            accessible_label,
-            selected,
-            section,
-            width,
-        } = item;
-        div()
-            .id(id)
-            .debug_selector(move || id.to_owned())
-            .accessibility_id(id)
-            .role(gpui_kit::accesskit::Role::Button)
-            .aria_label(accessible_label.clone())
-            .aria_selected(selected)
-            .tab_index(0)
-            .flex_1()
-            .min_w_0()
-            .w(px(width))
-            .h_11()
-            .px_1()
-            .rounded(cx.theme().radius)
-            .when(selected, |this| {
-                this.bg(cx.theme().sidebar_accent)
-                    .text_color(cx.theme().sidebar_accent_foreground)
-            })
-            .when(!selected, |this| {
-                this.text_color(cx.theme().foreground)
-                    .hover(|style| style.bg(cx.theme().accent))
-            })
-            .tooltip(move |window, cx| Tooltip::new(accessible_label.clone()).build(window, cx))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.activate_section(section, cx) {
-                    this.mobile_detail_open = false;
-                    cx.notify();
-                }
-            }))
-            .on_key_down(cx.listener(move |this, event, window, cx| {
-                if is_activation_key(event) {
-                    window.prevent_default();
-                    if this.activate_section(section, cx) {
-                        this.mobile_detail_open = false;
-                        cx.notify();
-                    }
-                }
-            }))
-            .focus(|style| style.border_1().border_color(cx.theme().primary))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_center()
-                    .justify_center()
-                    .child(div().min_w_0().truncate().child(label)),
-            )
-    }
 }
 
 impl Render for Dashboard {
@@ -843,9 +665,7 @@ impl Render for Dashboard {
         self.ensure_team_table(window, cx);
         let viewport_width = f32::from(window.viewport_size().width);
         let layout = layout_for_width(viewport_width);
-        if !layout.is_mobile() {
-            self.ensure_team_panes_state(cx);
-        }
+        self.ensure_team_panes_state(cx);
         let content = match self.section {
             Section::Issues => self.render_issues(layout, cx).into_any_element(),
             Section::Updates => self.render_updates(layout, cx).into_any_element(),
@@ -876,75 +696,20 @@ impl Render for Dashboard {
                     .child(content),
             );
 
-        if layout.is_mobile() {
-            v_flex()
-                .size_full()
-                .min_w_0()
-                .bg(cx.theme().background)
-                .text_color(cx.theme().foreground)
-                .child(self.render_mobile_nav(viewport_width, cx))
-                .when(
-                    should_render_mobile_sync_status(self.workspace.is_some(), &self.sync_message),
-                    |this| this.child(self.render_mobile_status(cx)),
-                )
-                .child(main)
-        } else {
-            h_flex()
-                .size_full()
-                .min_w_0()
-                .bg(cx.theme().background)
-                .text_color(cx.theme().foreground)
-                .child(self.render_sidebar(layout, viewport_width, cx))
-                .child(main)
-        }
+        h_flex()
+            .size_full()
+            .min_w_0()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.render_sidebar(layout, viewport_width, cx))
+            .child(main)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Dashboard, Section, should_render_mobile_sync_status};
+    use super::{Dashboard, Section};
     use gpui_kit::{VisualTestContext, px};
-
-    #[gpui_kit::test]
-    fn mobile_fixture_has_large_navigation_targets_and_hides_default_preview_status(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        cx.update(gpui_kit::component::init);
-        let dashboard = Dashboard::from_sample_data();
-        let window = cx.open_window(gpui_kit::size(px(390.), px(800.)), |_, _| dashboard);
-        let mut visual = VisualTestContext::from_window(window.into(), cx);
-        visual.run_until_parked();
-        visual.update(|window, cx| window.draw(cx).clear(cx));
-
-        let navigation = visual
-            .debug_bounds("mobile-navigation")
-            .expect("mobile navigation should be laid out");
-        for id in [
-            "mobile-issues",
-            "mobile-updates",
-            "mobile-team",
-            "mobile-settings",
-        ] {
-            let bounds = visual
-                .debug_bounds(id)
-                .unwrap_or_else(|| panic!("{id} should be laid out"));
-            assert!(
-                bounds.size.height >= px(44.),
-                "{id} has a touch target shorter than 44 logical pixels: {bounds:?}"
-            );
-            assert!(
-                bounds.origin.y >= navigation.origin.y
-                    && bounds.origin.y + bounds.size.height
-                        <= navigation.origin.y + navigation.size.height,
-                "{id} escapes the mobile navigation bounds: item={bounds:?}, nav={navigation:?}"
-            );
-        }
-
-        assert!(
-            visual.debug_bounds("mobile-sync-status").is_none(),
-            "the default preview status strip should be absent"
-        );
-    }
 
     #[gpui_kit::test]
     fn desktop_sidebar_navigation_dispatches_inner_item_clicks(cx: &mut gpui_kit::TestAppContext) {
@@ -999,21 +764,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn mobile_status_keeps_live_and_nondefault_feedback() {
-        assert!(!should_render_mobile_sync_status(
-            false,
-            "Preview data · Jira connection not configured"
-        ));
-        assert!(should_render_mobile_sync_status(
-            true,
-            "Preview data · Jira connection not configured"
-        ));
-        assert!(should_render_mobile_sync_status(
-            false,
-            "Opening local cache…"
-        ));
     }
 }
