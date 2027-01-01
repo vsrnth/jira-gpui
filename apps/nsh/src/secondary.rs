@@ -104,15 +104,25 @@ fn action_button(label: &'static str, id: &'static str, action: impl Fn() + 'sta
 fn detail_pair(label: &'static str, value: String) -> AnyElement {
     view()
         .flex_row()
+        .flex_wrap()
         .items_start()
-        .gap_3()
+        .gap_x_3()
+        .gap_y_1()
         .child(
             text(label)
                 .text_size(px(13.0))
                 .text_color(SECONDARY_TEXT)
-                .w(px(100.0)),
+                .w(|| px(100.0 * nsh_core::element::font_scale()))
+                .max_w(relative(1.0))
+                .flex_shrink_0(),
         )
-        .child(text(value).text_size(px(13.0)).flex_1())
+        .child(
+            text(value)
+                .text_size(px(13.0))
+                .w(|| px(120.0 * nsh_core::element::font_scale()))
+                .max_w(relative(1.0))
+                .flex_grow(1.0),
+        )
         .into_element()
 }
 

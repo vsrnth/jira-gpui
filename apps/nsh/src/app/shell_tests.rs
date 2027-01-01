@@ -83,6 +83,68 @@ fn minimum_width_navigation_and_all_fixture_choices_remain_reachable() -> Result
 }
 
 #[test]
+fn enlarged_names_keep_initials_inside_avatars_and_team_labels_whole() -> Result<(), String> {
+    let mut options = config(Root::of::<crate::fixtures::WorkspaceRoot>(), Os::MacOs);
+    options.environment.font_scale = 2.0;
+    let mut app = crate::ui_test::start(options).expect("local workspace fixture");
+    app.wait_for("label:Account · Amina Yusuf")?;
+    app.press("id:issue-row-DESK-184")?;
+    app.wait_for("id:issue-detail-properties >> text:Amina Yusuf")?;
+    let nodes = app.screen().layout_nodes();
+    let mut diameters = Vec::new();
+    for node in &nodes {
+        let Some(initials) = node.text.as_ref().filter(|t| t.text.text == "AY") else {
+            continue;
+        };
+        let avatar = nodes
+            .iter()
+            .find(|view| view.id == node.parent)
+            .expect("avatar frame");
+        assert_eq!(initials.text.max_lines, 1);
+        assert!(initials.content.size.height.0 > 0.0);
+        assert!(initials.content.is_contained_within(&avatar.bounds));
+        diameters.push(avatar.bounds.size.width);
+    }
+    assert!(diameters.contains(&px(21.0)) && diameters.contains(&px(28.0)));
+    assert_eq!(
+        app.screen()
+            .span_style("id:shell-account >> text:Amina Yusuf")?
+            .font_size,
+        px(26.0)
+    );
+
+    app.press("id:nav-team")?;
+    app.wait_for("id:team-issue-detail >> text:Assignee")?;
+    for width in [1440.0, 1020.0] {
+        app.set_viewport(Size::new(px(width), px(900.0)))?;
+        let nodes = app.screen().layout_nodes();
+        let field = |name| -> Result<_, String> {
+            let id = app
+                .screen()
+                .id(&format!("id:team-issue-detail >> text:{name}"))?;
+            Ok(nodes
+                .iter()
+                .find(|n| n.id == id)
+                .expect("detail field")
+                .bounds)
+        };
+        let label = field("Assignee")?;
+        let value = field("Amina Yusuf")?;
+        let pane = bounds(&app, "team-issue-detail");
+        assert!(label.size.height.0 > 0.0 && label.size.height.0 < 45.0);
+        assert!(!label.intersects(&value));
+        assert!(value.origin.x >= pane.origin.x);
+        assert!(value.origin.x + value.size.width <= pane.origin.x + pane.size.width);
+        if width == 1020.0 {
+            assert!(value.origin.y >= label.origin.y + label.size.height);
+        } else {
+            assert_eq!(label.origin.y, value.origin.y);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn enlarged_header_and_settings_labels_fit_in_both_directions() -> Result<(), String> {
     let inside = |child: Bounds<Points>, parent: Bounds<Points>| {
         assert!(child.size.width.0 > 0.0 && child.size.height.0 > 0.0);

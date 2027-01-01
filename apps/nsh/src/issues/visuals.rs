@@ -102,6 +102,9 @@ pub(super) fn person(name: &str) -> AnyElement {
                 .accessibility_elements_hidden(true)
                 .child(
                     text(crate::layout::initials(name))
+                        .number_of_lines(1)
+                        .allow_font_scaling(false)
+                        .shrink_to_fit(0.75)
                         .text_size(px(10.0))
                         .font_weight(FontWeight(600)),
                 ),

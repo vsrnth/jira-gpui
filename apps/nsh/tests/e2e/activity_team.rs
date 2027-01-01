@@ -187,6 +187,85 @@ fn desktop_activity_search_filters_reader_and_mark_read_on(os: Os) -> Result<(),
 }
 
 #[test]
+fn team_table_keeps_scaled_text_centered_and_age_sort_reachable() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        for scale in [1.0, 2.0] {
+            let mut config = desktop_config(Root::of::<WorkspaceRoot>(), 1440.0, 900.0, os);
+            config.environment.font_scale = scale;
+            let mut app = ui_test::start(config).expect("isolated Team fixture");
+            app.wait_for("id:nav-team")?;
+            app.press("id:nav-team")?;
+            app.wait_for("label:In-progress team tickets")?;
+            let table_text = |app: &Headless, label: &str| -> Result<_, String> {
+                let id = app
+                    .screen()
+                    .id(&format!("id:team-ticket-table >> text:{label}"))?;
+                let nodes = app.screen().layout_nodes();
+                let mut node = nodes.iter().find(|n| n.id == id).expect("table label");
+                let text = node.text.as_ref().expect("rendered text");
+                while !node.clips {
+                    node = nodes.iter().find(|n| n.id == node.parent).expect("cell");
+                }
+                let cell = node.bounds;
+                let style = &text.text.spans[0].style;
+                assert_eq!(style.font_size, px(13.0 * scale));
+                assert!(style.line_height <= text.content.size.height);
+                assert!(text.content.is_contained_within(&cell));
+                assert!((text.content.center().y.0 - cell.center().y.0).abs() <= 1.0);
+                assert!(cell.size.height.0 >= text.content.size.height.0 + 8.0);
+                if scale == 1.0 {
+                    assert_eq!(cell.size.height, px(44.0));
+                }
+                Ok(text.content.size.width.0)
+            };
+            assert!(table_text(&app, "Ticket")? >= 40.0 * scale);
+            assert!(table_text(&app, "DESK-184")? >= 65.0 * scale);
+            if scale > 1.0 {
+                app.scroll("id:data-table-scrollbar", px(1000.0))?;
+            }
+            assert!(table_text(&app, "Assignee")? >= 60.0 * scale);
+            assert!(table_text(&app, "Age")? >= 26.0 * scale);
+            app.press("id:team-ticket-table >> id:sort:age")?;
+            app.press("id:team-ticket-table >> text:DESK-184")?;
+            app.wait_for("id:team-issue-detail >> text:DESK-184")?;
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn team_uses_tabular_counts_and_a_bounded_description() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        let mut app = start(Root::of::<WideRoot>(), 1920.0, 1080.0, os);
+        app.wait_for("id:nav-team")?;
+        app.press("id:nav-team")?;
+        app.press("id:team-ticket-table >> text:DESK-184")?;
+        app.wait_for("id:team-issue-detail >> text:DESK-184")?;
+        let nodes = app.screen().layout_nodes();
+        let find = |fragment: &str| {
+            nodes
+                .iter()
+                .filter_map(|node| node.text.as_ref())
+                .find(|text| text.text.text.contains(fragment))
+                .unwrap_or_else(|| panic!("missing {fragment}"))
+        };
+        for fragment in ["In-progress tickets:", "Configured members:", " · Age "] {
+            assert!(
+                find(fragment).text.spans[0]
+                    .style
+                    .font_variant
+                    .has(nsh_core::FontVariant::TABULAR_NUMS)
+            );
+        }
+        let description = find("This canonical Jira description");
+        assert!((465.0..=475.0).contains(&description.content.size.width.0));
+        let style = &description.text.spans[0].style;
+        assert_eq!(style.line_height.0, 1.5 * style.font_size.0);
+        Ok(())
+    })
+}
+
+#[test]
 fn desktop_team_age_sort_selection_opens_issue() -> Result<(), String> {
     both_desktop_profiles(desktop_team_age_sort_selection_opens_issue_on)
 }
