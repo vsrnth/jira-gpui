@@ -632,7 +632,13 @@ fn scope_preferences(context: WorkspaceContext, scope: Signal<String>) -> AnyEle
             } else if invalid() {
                 "Enter a JQL expression without ORDER BY, or use the default scope.".to_string()
             } else {
-                format!("{} characters · {} bytes · maximum {max} bytes", value.chars().count(), value.len())
+                let characters = value.chars().count();
+                let bytes = value.len();
+                match (characters, bytes) {
+                    (1, 1) => format!("1 character · 1 byte · maximum {max} bytes"),
+                    (1, _) => format!("1 character · {bytes} bytes · maximum {max} bytes"),
+                    _ => format!("{characters} characters · {bytes} bytes · maximum {max} bytes"),
+                }
             }
         }).test_id("settings-scope-count").text_size(px(13.0)).tabular_nums().text_color(move || if invalid() { DANGER_TEXT } else { SECONDARY_TEXT }))
         .child(view().flex_row().flex_wrap().gap_2()
@@ -655,7 +661,7 @@ fn scope_preferences(context: WorkspaceContext, scope: Signal<String>) -> AnyEle
 fn notification_preferences(context: WorkspaceContext) -> AnyElement {
     let actions = context.actions.get();
     view().flex_col().gap_2()
-        .child(text("Send a local test through the operating system notification service. This never calls Jira or changes the update feed.").text_size(px(13.0)))
+        .child(text("Send a test notification on this device. This won’t contact Jira or change your Activity history.").text_size(px(13.0)))
         .child(control("Send test notification", "notification-test").self_start().disabled(move || !context.configured.get() || context.is_testing_notification.get())
             .on_press(move |_: &()| (actions.test_notification)()))
         .child(dynamic(move || context.notification_feedback.get().map(|message| {
@@ -669,7 +675,7 @@ fn account_preferences(context: WorkspaceContext) -> AnyElement {
     view().flex_col().gap_2()
         .child(text(move || context.authenticated_user.get().map(|user| user.display_name).unwrap_or_else(|| "No Jira account connected".to_owned())))
         .child(text(move || context.site_label.get()).text_size(px(13.0)).text_color(SECONDARY_TEXT))
-        .child(text("Forgetting the saved login removes it from this device’s keychain. Jira edits always require confirmation.").text_size(px(12.0)).text_color(SECONDARY_TEXT))
+        .child(text("Logging out ends this session. If you saved your login, Jira Desk will use it to sign you in next time. To stay signed out, choose Forget saved Jira login before logging out.").test_id("settings-login-guidance").text_size(px(12.0)).text_color(SECONDARY_TEXT))
         .child(view().flex_row().flex_wrap().gap_2()
             .child(action_button("Log out", "settings-logout", { let actions = actions.clone(); move || (actions.logout)() }))
             .child(control("Forget saved Jira login", "settings-forget-login").text_color(DANGER_TEXT).on_press(move |_: &()| (actions.forget_saved_login)())))
@@ -1017,7 +1023,7 @@ mod tests {
                 .expect("read-only local issue detail is mounted");
             assert!(
                 app.screen()
-                    .matches("label:In-progress team tickets")
+                    .matches("label:In-progress team issues")
                     .expect("fixture screen query succeeds")
             );
 
@@ -1077,7 +1083,7 @@ mod tests {
                     .min_by(f32::total_cmp)
                     .expect("visible table text")
             };
-            let ticket_header = text_x("Ticket");
+            let ticket_header = text_x("Issue");
             assert!(ticket_header - table.bounds.origin.x.0 >= 5.0);
             assert!((ticket_header - text_x("DESK-184")).abs() < 2.0);
             assert!(table.bounds.size.width.0 >= 280.0);
@@ -1185,6 +1191,20 @@ mod tests {
             let recovery =
                 "text:Enter a JQL expression without ORDER BY, or use the default scope.";
             assert!(app.screen().matches(recovery).expect("invalid scope hint"));
+            for (query, count) in [
+                ("a", "1 character · 1 byte"),
+                ("é", "1 character · 2 bytes"),
+            ] {
+                app.type_text(scope, query)
+                    .expect("enter a single character");
+                assert!(
+                    app.screen()
+                        .texts()
+                        .iter()
+                        .any(|text| text.starts_with(count))
+                );
+                app.clear(scope).expect("clear the fixture scope");
+            }
             app.type_text(scope, "project = DESK")
                 .expect("enter a custom scope");
             assert_eq!(app.screen().input_text(scope), Ok(Some("project = DESK")));

@@ -41,7 +41,14 @@ fn enlarged_activity_count_and_team_project_fit_their_panes() -> Result<(), Stri
         let mut app = ui_test::start(config).expect("large text fixture");
         app.wait_for("id:nav-updates")?;
         app.press("id:nav-updates")?;
-        text_fits_pane(&app, "update-list", "3 tickets · 3 unread events")?;
+        inside_width(&app, "updates-mark-all-read", 320.0);
+        inside_width(&app, "updates-mark-all-scope", 320.0);
+        text_fits_pane(&app, "updates-mark-all-read", "Mark all activity as read")?;
+        text_fits_pane(
+            &app,
+            "update-list",
+            "3 issues shown · 3 unread events total",
+        )?;
         app.set_viewport(Size::new(px(1020.0), px(768.0)))?;
         app.press("id:nav-team")?;
         text_fits_pane(&app, "team-issue-detail", "Developer Experience")?;
@@ -128,6 +135,35 @@ fn activity_empty_states_explain_how_to_recover_and_preserve_open_history() -> R
 }
 
 #[test]
+fn mark_all_activity_explains_and_includes_filtered_out_issues() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        for width in [720.0, 1020.0, 1360.0] {
+            let mut app = start(Root::of::<WorkspaceRoot>(), width, 768.0, os);
+            app.wait_for("id:nav-updates")?;
+            app.press("id:nav-updates")?;
+            app.type_text("id:updates-search", "DESK-184")?;
+            text_fits_pane(&app, "update-list", "1 issue shown · 3 unread events total")?;
+            app.press("label:Filter activity status: Done")?;
+            assert!(text(&app, "No matching activity"));
+            text_fits_pane(
+                &app,
+                "update-list",
+                "0 issues shown · 3 unread events total",
+            )?;
+            assert!(text(&app, "Includes updates hidden by filters."));
+            inside(&app, "updates-mark-all-read", width, 768.0);
+            inside(&app, "updates-mark-all-scope", width, 768.0);
+            app.press("role:button[Mark all activity as read]")?;
+            app.clear("id:updates-search")?;
+            app.press("id:updates-status-all")?;
+            assert!(text(&app, "No unread activity"));
+            assert!(text(&app, "Unread · 0"));
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn desktop_activity_search_filters_reader_and_mark_read() -> Result<(), String> {
     both_desktop_profiles(desktop_activity_search_filters_reader_and_mark_read_on)
 }
@@ -195,7 +231,7 @@ fn team_table_keeps_scaled_text_centered_and_age_sort_reachable() -> Result<(), 
             let mut app = ui_test::start(config).expect("isolated Team fixture");
             app.wait_for("id:nav-team")?;
             app.press("id:nav-team")?;
-            app.wait_for("label:In-progress team tickets")?;
+            app.wait_for("label:In-progress team issues")?;
             let table_text = |app: &Headless, label: &str| -> Result<_, String> {
                 let id = app
                     .screen()
@@ -218,13 +254,13 @@ fn team_table_keeps_scaled_text_centered_and_age_sort_reachable() -> Result<(), 
                 }
                 Ok(text.content.size.width.0)
             };
-            assert!(table_text(&app, "Ticket")? >= 40.0 * scale);
+            assert!(table_text(&app, "Issue")? >= 33.0 * scale);
             assert!(table_text(&app, "DESK-184")? >= 65.0 * scale);
             if scale > 1.0 {
                 app.scroll("id:data-table-scrollbar", px(1000.0))?;
             }
             assert!(table_text(&app, "Assignee")? >= 60.0 * scale);
-            assert!(table_text(&app, "Age")? >= 26.0 * scale);
+            assert!(table_text(&app, "Updated")? >= 53.0 * scale);
             app.press("id:team-ticket-table >> id:sort:age")?;
             app.press("id:team-ticket-table >> text:DESK-184")?;
             app.wait_for("id:team-issue-detail >> text:DESK-184")?;
@@ -249,7 +285,11 @@ fn team_uses_tabular_counts_and_a_bounded_description() -> Result<(), String> {
                 .find(|text| text.text.text.contains(fragment))
                 .unwrap_or_else(|| panic!("missing {fragment}"))
         };
-        for fragment in ["In-progress tickets:", "Configured members:", " · Age "] {
+        for fragment in [
+            "In-progress issues:",
+            "Configured members:",
+            "Last updated ",
+        ] {
             assert!(
                 find(fragment).text.spans[0]
                     .style
@@ -278,6 +318,9 @@ fn desktop_team_age_sort_selection_opens_issue_on(os: Os) -> Result<(), String> 
     app.wait_for("id:team-issue-detail")?;
     inside(&app, "team-ticket-table", 1440.0, 900.0);
     inside(&app, "team-issue-detail", 1440.0, 900.0);
+    text_fits_pane(&app, "team-ticket-table", "Updated")?;
+    assert!(text(&app, "Last updated "));
+    assert!(text(&app, " ago · "));
 
     let initial_order = app
         .screen()
@@ -402,6 +445,12 @@ fn compact_activity_team_back_and_row_mark_read_on(os: Os) -> Result<(), String>
     inside(&app, "team-compact-list", 720.0, 900.0);
     assert!(
         app.screen()
+            .texts()
+            .iter()
+            .any(|s| s.starts_with("Updated ") && s.ends_with(" ago"))
+    );
+    assert!(
+        app.screen()
             .matches("id:team-compact-list >> text:DESK-184")?
     );
     app.press("label:DESK-184: Surface Jira update notifications in the desktop feed")?;
@@ -416,7 +465,7 @@ fn compact_activity_team_back_and_row_mark_read_on(os: Os) -> Result<(), String>
     );
     inside(&app, "team-detail-back", 720.0, 900.0);
     inside(&app, "team-status-badge", 720.0, 900.0);
-    app.press("id:team-detail-back")?;
+    app.press("label:Back to team issues")?;
     app.wait_for("id:team-compact-list")?;
     assert!(
         app.screen()

@@ -18,7 +18,7 @@ use super::{action_button, compact_header, detail_pair};
 const TEAM_ROW_HEIGHT: f32 = 44.0;
 const CELL_INSET: f32 = 6.0;
 
-/// Sortable in-progress tickets with a read-only local detail pane.
+/// Sortable in-progress issues with a read-only local detail pane.
 pub(crate) fn render_team(context: WorkspaceContext, desktop_rail: Signal<bool>) -> AnyElement {
     let sort = signal(TeamSort::default());
     let table_width = context.team_width;
@@ -231,6 +231,10 @@ mod compact_header_geometry_tests {
             assert!(title.size.width.0 > 0.0);
             assert!(title.origin.x.0 + title.size.width.0 <= width);
             assert!(app.screen().texts().contains(&"DESK-171"));
+            let updated = bounds("team-compact-updated");
+            assert!(
+                updated.origin.x.0 >= 0.0 && updated.origin.x.0 + updated.size.width.0 <= width
+            );
         }
     }
 }
@@ -268,7 +272,7 @@ fn team_table_pane(
                         .min_w(px(0.0))
                         .gap_1()
                         .child(
-                            text(format!("In-progress tickets: {ticket_count}"))
+                            text(format!("In-progress issues: {ticket_count}"))
                                 .tabular_nums()
                                 .font_weight(FontWeight(600)),
                         )
@@ -298,10 +302,10 @@ fn team_table(
     let scale = nsh_core::element::font_scale().max(1.0);
     let row_height = px(TEAM_ROW_HEIGHT.max(20.0 * scale + 12.0));
     let columns = [
-        ("ticket", "Ticket", 86.0, 72.0),
-        ("summary", "Summary", 198.0, 120.0),
+        ("ticket", "Issue", 86.0, 72.0),
+        ("summary", "Summary", 166.0, 120.0),
         ("assignee", "Assignee", 128.0, 96.0),
-        ("age", "Age", 58.0, 58.0),
+        ("age", "Updated", 90.0, 82.0),
     ]
     .into_iter()
     .map(|(key, title, width, min_width)| {
@@ -352,7 +356,7 @@ fn team_table(
         .flex_1()
         .min_h(px(0.0))
         .min_w(px(0.0))
-        .accessibility_label("In-progress team tickets")
+        .accessibility_label("In-progress team issues")
         .app_class("focus-within:ring-2 focus-within:ring-primary")
         .row_height(row_height)
         .render_header_cell(|cell| {
@@ -463,7 +467,7 @@ fn empty_team_detail(configured: bool) -> AnyElement {
         .gap_2()
         .child(
             text(if configured {
-                "No in-progress tickets"
+                "No in-progress issues"
             } else {
                 "Configure a team to get started"
             })
@@ -492,8 +496,8 @@ fn compact_team_detail(detail: AnyElement, selected: Signal<Option<IssueId>>) ->
                 .px_4()
                 .pt_3()
                 .child(crate::layout::compact_back_button(
-                    "Back to team tickets",
-                    "Back to team tickets",
+                    "Back to team issues",
+                    "Back to team issues",
                     "team-detail-back",
                     move || selected.set(None),
                 )),
@@ -537,6 +541,7 @@ fn compact_team_list(
             .child(
                 view()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .w_full()
@@ -547,7 +552,8 @@ fn compact_team_list(
                             .text_color(ACCENT_TEXT),
                     )
                     .child(
-                        text(move || row.with(|row| row.age.clone()))
+                        text(move || row.with(|row| format!("Updated {}", row.age)))
+                            .test_id("team-compact-updated")
                             .tabular_nums()
                             .text_size(px(13.0))
                             .text_color(SECONDARY_TEXT),
@@ -743,7 +749,7 @@ fn team_issue_detail(
                                 .bg(SUBTLE)
                                 .child(text(row.latest_update.clone()).text_size(px(14.0)))
                                 .child(
-                                    text(format!("Updated {updated} · Age {}", row.age))
+                                    text(format!("Last updated {} · {updated}", row.age))
                                         .tabular_nums()
                                         .text_size(px(13.0))
                                         .text_color(SECONDARY_TEXT),

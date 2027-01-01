@@ -557,7 +557,10 @@ fn compact_shell_and_issue_comment_options_keep_safe_navigation_on(os: Os) -> Re
     app.scroll("id:issue-detail-heading", px(900.0))?;
     app.press("id:issue-comment-options-toggle")?;
     app.wait_for("id:issue-comment-options-menu")?;
-    assert!(app.screen().matches("id:issue-comment-view")?);
+    assert!(
+        app.screen()
+            .matches("label:Show comments and attachments")?
+    );
     assert!(
         app.screen().enabled("id:issue-comment-write")?,
         "fixture mode allows composing a local draft"
@@ -569,7 +572,7 @@ fn compact_shell_and_issue_comment_options_keep_safe_navigation_on(os: Os) -> Re
     app.wait_for("id:issue-comment-options-menu")?;
     assert!(
         text(&app, "Hide comments and attachments"),
-        "View comments expands the comment section"
+        "Showing comments and attachments makes the inverse action available"
     );
     app.press("id:issue-comment-options-toggle")?;
     app.wait_for_gone(
