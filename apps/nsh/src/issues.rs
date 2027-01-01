@@ -1520,8 +1520,8 @@ fn linked_issue_section(
     section.into_element()
 }
 
-fn section_heading(name: &'static str) -> impl IntoElement {
-    text(name).text_size(px(14.0)).font_weight(FontWeight(600))
+fn section_heading(name: impl IntoReactive<SharedString>) -> Text {
+    text(name).text_size(px(18.0)).font_weight(FontWeight(600))
 }
 
 fn issue_section_trigger(
@@ -1536,6 +1536,8 @@ fn issue_section_trigger(
         .test_id(test_id)
         .role(AccessibilityRole::Button)
         .label(format!("{label}, {count}"))
+        .min_w(px(0.0))
+        .flex_shrink(1.0)
         .focusable(true)
         .accessibility_state(move || nsh_core::AccessibilityState {
             expanded: Some(expanded.get()),
@@ -1561,10 +1563,10 @@ fn issue_section_trigger(
                 .items_center()
                 .gap_1()
                 .child(
-                    text(format!("{label}  {count}"))
+                    section_heading(format!("{label}  {count}"))
                         .tabular_nums()
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight(600)),
+                        .min_w(px(0.0))
+                        .flex_shrink(1.0),
                 )
                 .child(
                     view()
@@ -1660,8 +1662,8 @@ fn comment_options_menu(
                 .label("Comment options")
                 .tooltip(crate::layout::hint("Comment options").disabled(move || open.get()))
                 .focusable(true)
-                .w(px(32.0))
-                .h(px(32.0))
+                .min_w(px(32.0))
+                .min_h(px(32.0))
                 .mr_3()
                 .items_center()
                 .justify_center()
@@ -1879,18 +1881,28 @@ fn detail_panel(
                             let row = |name: &'static str, value: AnyElement| {
                                 view()
                                     .flex_row()
+                                    .flex_wrap()
                                     .items_center()
                                     .py_2()
                                     .border_b_1()
                                     .border_color(HAIRLINE)
-                                    .gap_3()
+                                    .gap_x_3()
+                                    .gap_y_1()
                                     .child(
                                         text(name)
-                                            .w(px(82.0))
+                                            .w(|| px(82.0 * nsh_core::element::font_scale()))
+                                            .max_w(relative(1.0))
                                             .flex_shrink_0()
                                             .text_color(SECONDARY_TEXT),
                                     )
-                                    .child(view().flex_1().min_w(px(0.0)).child(value))
+                                    .child(
+                                        view()
+                                            .w(|| px(120.0 * nsh_core::element::font_scale()))
+                                            .max_w(relative(1.0))
+                                            .flex_grow(1.0)
+                                            .min_w(px(0.0))
+                                            .child(value),
+                                    )
                             };
                             let labels = view()
                                 .flex_row()
@@ -1974,6 +1986,7 @@ fn detail_panel(
                                 fallback_description.as_deref(),
                             ))
                             .select_text()
+                            .max_w(crate::layout::description_width)
                             .into_element()
                         };
                         view()
@@ -2088,7 +2101,7 @@ fn detail_panel(
                                         .test_id("issue-detail-heading")
                                         .w_full()
                                         .text_size(px(25.0))
-                                        .line_height(nsh_core::LineHeight::Multiple(1.25))
+                                        .line_height(nsh_core::LineHeight::Multiple(1.4))
                                         .font_weight(FontWeight(700)),
                                 )
                                 .child(
@@ -2987,6 +3000,8 @@ mod accessibility_fixture_tests {
             .expect("full issue title");
         assert_eq!(title.text.text, issue.summary);
         assert_eq!(title.text.max_lines, 0);
+        let title_style = &title.text.spans[0].style;
+        assert!(title_style.line_height >= title_style.font_size * 1.4);
         assert!(title.content.size.height.0 > preview.content.size.height.0);
         Ok(())
     }

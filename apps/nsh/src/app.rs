@@ -1230,7 +1230,15 @@ fn navigation_rail(
                         .flex_shrink_0()
                         .bg(AdaptiveColor::rgb(0xdce5f5, 0x283957))
                         .text_color(ACCENT_TEXT)
-                        .child(text(initials).text_size(px(12.0)).font_weight(FontWeight(600))),
+                        .accessibility_elements_hidden(true)
+                        .child(
+                            text(initials)
+                                .number_of_lines(1)
+                                .allow_font_scaling(false)
+                                .shrink_to_fit(0.75)
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight(600)),
+                        ),
                 )
                 .on_press(move |_: &()| {
                     context.settings_category.set("account".to_owned());

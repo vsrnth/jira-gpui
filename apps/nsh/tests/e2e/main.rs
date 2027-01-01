@@ -411,6 +411,24 @@ fn reader_wraps_long_names_and_scaled_breadcrumbs() -> Result<(), String> {
             app.press("id:issue-row-STRESS-1284")?;
             app.wait_for("text:Developer Experience  /  STRESS-1284")?;
             inside(&app, "issue-detail-breadcrumb", width, 800.0);
+            let nodes = app.screen().layout_nodes();
+            for label in [
+                "Assignee", "Reporter", "Created", "Updated", "Due date", "Labels",
+            ] {
+                let id = app
+                    .screen()
+                    .id(&format!("id:issue-detail-properties >> text:{label}"))?;
+                let rect = nodes
+                    .iter()
+                    .find(|n| n.id == id)
+                    .expect("property label")
+                    .bounds;
+                assert!((rect.size.width.0 - 82.0 * scale).abs() <= 1.0);
+                assert!(
+                    (13.0 * scale..=18.0 * scale).contains(&rect.size.height.0),
+                    "{label} should fit one line at {scale}×: {rect:?}"
+                );
+            }
             text_fits_pane(
                 &app,
                 "issue-detail-properties",
@@ -439,7 +457,7 @@ fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
     let description = bounds(&app, "issue-detail-description");
     let metadata = bounds(&app, "issue-detail-properties");
     assert!(metadata.origin.x.0 > description.origin.x.0 + description.size.width.0 * 0.55);
-    assert!(description.size.width.0 > 500.0 && description.size.width.0 < 1240.0);
+    assert!((500.0..=681.0).contains(&description.size.width.0));
     assert!(text(&app, "DESK-184"));
     assert!(text(&app, "canonical Jira description"));
     let paragraphs = app
@@ -452,11 +470,12 @@ fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
         paragraphs.len() >= 4,
         "paragraph and list content remain accessible"
     );
-    assert!(
-        paragraphs
-            .iter()
-            .all(|node| !node.hidden && node.bounds.size.width.0 <= description.size.width.0 + 1.0)
-    );
+    assert!(paragraphs.iter().all(|node| {
+        !node.hidden
+            && (499.0..=501.0).contains(&node.bounds.size.width.0)
+            && node.bounds.origin.x.0 + node.bounds.size.width.0
+                <= description.origin.x.0 + description.size.width.0 + 1.0
+    }));
     app.set_viewport(Size::new(px(720.0), px(900.0)))?;
     assert!(app.screen().matches("label:Back to issue list")?);
     assert!(
@@ -472,6 +491,50 @@ fn wide_issue_detail_uses_distinct_columns_on(os: Os) -> Result<(), String> {
     );
     inside_width(&app, "issue-detail-description", 720.0);
     Ok(())
+}
+
+#[test]
+fn scaled_reader_disclosures_fit_a_narrow_pane() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        let mut config = desktop_config(Root::of::<CompactRoot>(), 320.0, 900.0, os);
+        config.environment.font_scale = 2.0;
+        let mut app = ui_test::start(config).expect("large text fixture");
+        app.wait_for("id:issue-row-DESK-184")?;
+        app.press("id:issue-row-DESK-184")?;
+        app.wait_for("id:issue-detail-heading")?;
+        app.scroll("id:issue-detail-heading", px(5000.0))?;
+        let comments = bounds(&app, "issue-comments-toggle");
+        let options = bounds(&app, "issue-comment-options-toggle");
+        assert!(
+            !comments.intersects(&options),
+            "{comments:?} overlaps {options:?}"
+        );
+        let nodes = app.screen().layout_nodes();
+        for (id, label) in [
+            ("issue-comments-toggle", "Comments  0"),
+            ("issue-attachments-toggle", "Attachments  0"),
+            ("issue-comment-options-toggle", "···"),
+        ] {
+            inside(&app, id, 320.0, 900.0);
+            let trigger = bounds(&app, id);
+            let text_id = app.screen().id(&format!("id:{id} >> text:{label}"))?;
+            let text = nodes
+                .iter()
+                .find(|node| node.id == text_id)
+                .expect("label layout");
+            assert!(
+                nodes
+                    .iter()
+                    .filter(|n| n.parent == text.parent)
+                    .all(|n| n.bounds.is_contained_within(&trigger)),
+                "icon or text outside {id}"
+            );
+        }
+        app.press("label:Comment options")?;
+        app.wait_for("id:issue-comment-options-menu")?;
+        inside(&app, "issue-comment-options-menu", 320.0, 900.0);
+        Ok(())
+    })
 }
 
 #[test]

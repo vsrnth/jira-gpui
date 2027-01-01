@@ -1,6 +1,7 @@
 //! Secondary windows deliberately retain only the displayed, read-only snapshot.
 //! In particular, the main window's image signal is reused across issue changes.
 use super::*;
+use crate::issues::section_heading;
 use crate::presentation::IssueDetailViewModel;
 use nsh_core::element::desktop;
 
@@ -153,7 +154,10 @@ fn window_body(reader: Rc<Reader>, images: Signal<Vec<(String, ImageSrc)>>) -> A
                 .into_element(),
             None => render_document(doc, images).into_element(),
         },
-        None => text(data.description.clone()).select_text().into_element(),
+        None => text(data.description.clone())
+            .select_text()
+            .max_w(description_width)
+            .into_element(),
     };
     let docs = data
         .rich_description
@@ -190,13 +194,19 @@ fn window_body(reader: Rc<Reader>, images: Signal<Vec<(String, ImageSrc)>>) -> A
                         text(reader.summary.clone())
                             .select_text()
                             .text_size(px(24.0))
+                            .line_height(nsh_core::LineHeight::Multiple(1.4))
                             .font_weight(FontWeight(700)),
                     )
-                    .child(text("Description").font_weight(FontWeight(600)))
-                    .child(description)
+                    .child(section_heading("Description"))
                     .child(
-                        text(format!("Comments ({})", data.comments.len()))
-                            .font_weight(FontWeight(600)),
+                        view()
+                            .text_size(px(15.0))
+                            .line_height(nsh_core::LineHeight::Multiple(1.5))
+                            .child(description),
+                    )
+                    .child(
+                        section_heading(format!("Comments ({})", data.comments.len()))
+                            .tabular_nums(),
                     )
                     .child(render_comments(Rc::new(data.comments.clone()), images))
                     .child(render_gallery(images, labels)),

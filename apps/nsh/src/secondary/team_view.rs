@@ -273,10 +273,12 @@ fn team_table_pane(
                         .gap_1()
                         .child(
                             text(format!("In-progress issues: {ticket_count}"))
+                                .tabular_nums()
                                 .font_weight(FontWeight(600)),
                         )
                         .child(
                             text(format!("Configured members: {member_count}"))
+                                .tabular_nums()
                                 .text_size(px(13.0))
                                 .text_color(SECONDARY_TEXT),
                         ),
@@ -295,6 +297,10 @@ fn team_table(
     selected: Signal<Option<IssueId>>,
     sort: Signal<TeamSort>,
 ) -> AnyElement {
+    // NSH scales the text itself. Grow the table geometry separately and let
+    // the table scroll horizontally when the enlarged columns need more room.
+    let scale = nsh_core::element::font_scale().max(1.0);
+    let row_height = px(TEAM_ROW_HEIGHT.max(20.0 * scale + 12.0));
     let columns = [
         ("ticket", "Issue", 86.0, 72.0),
         ("summary", "Summary", 166.0, 120.0),
@@ -306,8 +312,8 @@ fn team_table(
         let mut column = DataTableColumn::default();
         column.key = key.into();
         column.title = Some(title.into());
-        column.width = Some(px(width));
-        column.min_width = Some(px(min_width));
+        column.width = Some(px(width * scale));
+        column.min_width = Some(px(min_width * scale));
         column.sortable = true;
         column.movable = Some(false);
         column
@@ -352,7 +358,7 @@ fn team_table(
         .min_w(px(0.0))
         .accessibility_label("In-progress team issues")
         .app_class("focus-within:ring-2 focus-within:ring-primary")
-        .row_height(px(TEAM_ROW_HEIGHT))
+        .row_height(row_height)
         .render_header_cell(|cell| {
             view().pl(px(CELL_INSET)).child(
                 text(cell.title.clone())
@@ -362,13 +368,11 @@ fn team_table(
                     .text_color(SECONDARY_TEXT),
             )
         })
-        .render_cell(|cell| {
+        .render_cell(move |cell| {
             let label = text(cell.text.clone())
                 .number_of_lines(1)
                 .w_full()
-                .min_w(px(0.0))
-                .h(px(TEAM_ROW_HEIGHT))
-                .line_height(nsh_core::LineHeight::from(px(TEAM_ROW_HEIGHT)));
+                .min_w(px(0.0));
             let label = match cell.key.as_ref() {
                 "ticket" => label
                     .font_weight(FontWeight(600))
@@ -384,6 +388,8 @@ fn team_table(
             view()
                 .w_full()
                 .min_w(px(0.0))
+                .h(row_height)
+                .justify_center()
                 .px(px(CELL_INSET))
                 .bg(if cell.selected {
                     SELECTED
@@ -548,6 +554,7 @@ fn compact_team_list(
                     .child(
                         text(move || row.with(|row| format!("Updated {}", row.age)))
                             .test_id("team-compact-updated")
+                            .tabular_nums()
                             .text_size(px(13.0))
                             .text_color(SECONDARY_TEXT),
                     ),
@@ -743,6 +750,7 @@ fn team_issue_detail(
                                 .child(text(row.latest_update.clone()).text_size(px(14.0)))
                                 .child(
                                     text(format!("Last updated {} · {updated}", row.age))
+                                        .tabular_nums()
                                         .text_size(px(13.0))
                                         .text_color(SECONDARY_TEXT),
                                 ),
@@ -753,7 +761,12 @@ fn team_issue_detail(
                         .flex_col()
                         .gap_2()
                         .child(text("Description").font_weight(FontWeight(600)))
-                        .child(text(description).text_size(px(14.0))),
+                        .child(
+                            text(description)
+                                .text_size(px(14.0))
+                                .max_w(crate::layout::prose_width)
+                                .line_height(nsh_core::LineHeight::Multiple(1.5)),
+                        ),
                 )
                 .child(
                     view()

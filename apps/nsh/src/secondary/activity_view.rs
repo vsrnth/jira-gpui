@@ -115,6 +115,74 @@ mod geometry_tests {
     use jira_domain::{EventId, IssueId};
     use nsh_engine::{EngineConfig, Root};
 
+    #[component]
+    fn ActivityReadingFixture() -> impl IntoElement {
+        use crate::sample_data::{FixtureData, fixture_issues, sample_updates};
+        let context = WorkspaceContext::new();
+        context
+            .window_width
+            .set(nsh_core::element::window().width.0);
+        let mut events = sample_updates();
+        events[1].mark_read();
+        context.cached.set(CachedWorkspace {
+            issues: fixture_issues(FixtureData::Wide),
+            events,
+        });
+        render_updates(context, signal(false))
+    }
+
+    #[test]
+    fn activity_counts_and_description_follow_the_reading_scale() -> Result<(), String> {
+        let mut config = EngineConfig::new(Root::of::<ActivityReadingFixture>());
+        config.viewport = Size::new(px(1440.0), px(900.0));
+        config.environment.window = config.viewport;
+        let mut app = crate::ui_test::start(config).expect("local activity fixture");
+        app.wait_for("id:updates-filter-all")?;
+        app.press("id:updates-filter-all")?;
+        let select =
+            "label:Select activity DESK-184: Surface Jira update notifications in the desktop feed";
+        for selector in [
+            "text:3 issues shown · 2 unread events total",
+            &format!("{select} >> text:1 unread"),
+        ] {
+            assert!(
+                app.screen()
+                    .span_style(selector)?
+                    .font_variant
+                    .has(nsh_core::FontVariant::TABULAR_NUMS)
+            );
+        }
+        assert_eq!(
+            app.screen()
+                .span_style("id:update-select-issue >> text:Read")?
+                .font_size,
+            px(12.0)
+        );
+        app.press(select)?;
+        app.wait_for("id:update-reading-pane >> text:Developer Experience  /  DESK-184")?;
+        for scale in [1.0, 1.5] {
+            app.set_environment("scale text", |env| env.font_scale = scale)?;
+            let body = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .filter_map(|node| node.text)
+                .find(|body| {
+                    body.text
+                        .text
+                        .starts_with("This canonical Jira description")
+                })
+                .expect("wide description");
+            let style = body.text.spans[0].style;
+            assert_eq!(style.font_size, px(14.0 * scale));
+            assert_eq!(style.line_height, px(21.0 * scale));
+            assert!((body.content.size.width.0 - 470.0 * scale).abs() <= 1.0);
+            assert!(body.content.size.height.0 >= 3.0 * style.line_height.0);
+            assert!(app.screen().selected(select)?);
+        }
+        Ok(())
+    }
+
     fn events_with_unread_count(count: usize) -> Vec<jira_domain::UpdateEvent> {
         let template = crate::sample_data::sample_updates()[0].clone();
         (0..count)
@@ -729,6 +797,7 @@ fn activity_list(
                                 visible.len(),
                                 unread_event_count(&feed.groups),
                             ))
+                            .tabular_nums()
                             .flex_1()
                             .min_w(px(0.0))
                             .text_size(px(12.0))
@@ -932,13 +1001,14 @@ fn activity_row(
                                         .child(crate::issues::issue_type_label(issue_type))
                                         .child(if unread {
                                             text(format!("{} unread", unread_count))
+                                                .tabular_nums()
                                                 .text_size(px(12.0))
                                                 .font_weight(FontWeight(600))
                                                 .text_color(ACCENT_TEXT)
                                                 .into_element()
                                         } else {
                                             text("Read")
-                                                .text_size(px(11.0))
+                                                .text_size(px(12.0))
                                                 .text_color(SECONDARY_TEXT)
                                                 .into_element()
                                         }),
@@ -1176,7 +1246,12 @@ fn update_reading_pane(
                 .flex_col()
                 .gap_2()
                 .child(text("Description").font_weight(FontWeight(600)))
-                .child(text(description).text_size(px(14.0)))
+                .child(
+                    text(description)
+                        .max_w(crate::layout::prose_width)
+                        .text_size(px(14.0))
+                        .line_height(nsh_core::LineHeight::Multiple(1.5)),
+                )
                 .child(read_more),
         )
         .into_element()
