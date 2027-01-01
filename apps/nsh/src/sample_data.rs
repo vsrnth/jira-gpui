@@ -20,6 +20,79 @@ pub fn sample_users() -> Vec<User> {
     ]
 }
 
+fn comment(
+    id: &str,
+    parent: Option<&str>,
+    account: &str,
+    body: &str,
+    created: jira_domain::Timestamp,
+) -> jira_domain::IssueComment {
+    use jira_domain::{IssueComment, IssueCommentAuthor};
+
+    let author = IssueCommentAuthor::new(
+        AccountId::new(account).expect("fixture author"),
+        None::<String>,
+    )
+    .expect("fixture comment author");
+    let mut item =
+        IssueComment::new(id, Some(author), body, created, None, vec![]).expect("fixture comment");
+    item.parent_id = parent.map(str::to_owned);
+    item
+}
+
+pub fn reconciliation_comments() -> Vec<jira_domain::IssueComment> {
+    vec![
+        comment(
+            "10007",
+            None,
+            "marco",
+            "Can we check the next sync?",
+            datetime!(2026-08-15 18:04 UTC),
+        ),
+        comment(
+            "10006",
+            Some("10005"),
+            "amina",
+            "The update history is still available.",
+            datetime!(2026-08-15 17:32 UTC),
+        ),
+    ]
+}
+
+/// The comments endpoint sends newest first, interleaving separate conversations.
+pub fn package_comments() -> Vec<jira_domain::IssueComment> {
+    vec![
+        comment(
+            "10004",
+            Some("10001"),
+            "amina",
+            "The AppImage also starts on Fedora without any extra packages.",
+            datetime!(2026-08-16 09:18 UTC),
+        ),
+        comment(
+            "10003",
+            None,
+            "amina",
+            "I added the build steps to the release notes.",
+            datetime!(2026-08-16 09:04 UTC),
+        ),
+        comment(
+            "10002",
+            Some("10001"),
+            "marco",
+            "Tested on Ubuntu. The window opens and keyboard navigation works.",
+            datetime!(2026-08-16 08:47 UTC),
+        ),
+        comment(
+            "10001",
+            None,
+            "devon",
+            "Can we test the AppImage on a clean Wayland session?",
+            datetime!(2026-08-16 08:12 UTC),
+        ),
+    ]
+}
+
 pub fn sample_issues() -> Vec<Issue> {
     let mut issues = vec![
         issue(IssueSpec {

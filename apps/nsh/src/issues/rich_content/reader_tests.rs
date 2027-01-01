@@ -102,6 +102,10 @@ fn DocumentFixture() -> impl IntoElement {
         })
         .collect();
     let comment = CommentViewModel {
+        id: "10001".into(),
+        reply_context: None,
+        is_attached_reply: false,
+        can_reply: true,
         author: "Amina Yusuf".to_owned(),
         body: "Confirm the deployment details. ".repeat(10),
         rich_body: None,
