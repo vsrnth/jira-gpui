@@ -1,16 +1,16 @@
 # Jira Desk macOS DMG packaging
 
-This directory builds the supported native macOS artifact. The app requires
-macOS 14 or later and supports native `arm64` and `x86_64` hosts; the script
-does not cross-compile or package Linux builds. It does not copy credentials, preferences, Jira data, or cache
-files into the application.
+Jira Desk supports macOS 14 or later on Apple silicon (arm64) only.
+The packaging script builds the DMG natively and leaves credentials,
+preferences, Jira data and cache files out of the application.
 
 ## Prerequisites
 
-- macOS 14 or later with Rust/Cargo and the repository toolchain.
-- The system `sips`, `iconutil`, `codesign`, `hdiutil`, `plutil`, and `shasum`
-  commands.
-- A release binary can be built with Cargo on the host architecture.
+- An Apple silicon Mac running macOS 14 or later with the repository's
+  Rust toolchain. Run the script in a native shell where `uname -m` prints
+  `arm64`.
+- The system `lipo`, `sips`, `iconutil`, `codesign`, `hdiutil`, `plutil`, and
+  `shasum` commands.
 
 ## Local build
 
@@ -23,9 +23,11 @@ DMG containing the app and an `Applications` shortcut:
 VERSION=0.1.34-local packaging/macos/build-dmg.sh
 ```
 
-Use an existing `target/release/jira-nsh` only when it was built for the
-current native host. The packaging script stages that binary under the name
-specified by `CFBundleExecutable` in the app's `Info.plist`.
+The script requires `lipo -archs target/release/jira-nsh` to print only
+`arm64`, including with `--skip-build`. Use an existing binary only if it
+was built with `JIRA_DESK_VERSION` set to the version you will package.
+The script stages it under the name specified by `CFBundleExecutable` in
+the app's `Info.plist`.
 
 ```sh
 VERSION=0.1.34-local packaging/macos/build-dmg.sh --skip-build
@@ -57,8 +59,8 @@ The script refuses an existing `dist/` symlink or non-directory and never
 overwrites an existing DMG or checksum. Outputs are:
 
 ```text
-dist/Jira_Desk-${VERSION}-${arm64|x86_64}.dmg
-dist/Jira_Desk-${VERSION}-${arm64|x86_64}.dmg.sha256
+dist/Jira_Desk-${VERSION}-arm64.dmg
+dist/Jira_Desk-${VERSION}-arm64.dmg.sha256
 ```
 
 ## Validation
@@ -82,17 +84,17 @@ the app:
 
 ```sh
 VERSION=0.1.34-local
-arch="$(uname -m)"
-dmg="dist/Jira_Desk-${VERSION}-${arch}.dmg"
+dmg="dist/Jira_Desk-${VERSION}-arm64.dmg"
 (cd dist && shasum -a 256 --check "$(basename "$dmg").sha256")
 hdiutil imageinfo "$dmg" >/dev/null
 mount_point="$(mktemp -d "${TMPDIR:-/tmp}/jira-desk-dmg-check.XXXXXXXX")"
 attached=$(hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$dmg" \
-  | awk 'END { print $NF }')
+  | awk '/^\/dev\// { device=$1 } END { print device }')
 contents="$mount_point/Jira Desk.app/Contents"
 test -d "$contents/MacOS"
 executable=$(plutil -extract CFBundleExecutable raw -o - "$contents/Info.plist")
 test -n "$executable" && test -x "$contents/MacOS/$executable"
+test "$(lipo -archs "$contents/MacOS/$executable")" = arm64
 test -L "$mount_point/Applications"
 hdiutil detach "$attached" >/dev/null
 rmdir "$mount_point"
@@ -101,4 +103,4 @@ rmdir "$mount_point"
 Remove the output DMG and checksum before rebuilding the same version. Keep
 both files out of source control. The
 [Release workflow](../../docs/release.md#publish-a-github-release) publishes
-separate DMGs and checksums for arm64 and x86_64.
+the arm64 DMG and its SHA-256 checksum.

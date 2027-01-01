@@ -16,7 +16,7 @@ domain and application crates do not depend on UI, HTTP, Tokio, or SQLite.
 | `crates/storage` | Worker-thread SQLite adapter, migrations, cache, membership, cursors, and local feed state |
 | `crates/desktop-notifications` | Best-effort Freedesktop and macOS Notification Center delivery, diagnostics and activation |
 | `packaging/appimage` | Linux x86_64 native Wayland AppImage build and inspection scripts |
-| `packaging/macos` | Native macOS arm64/x86_64 DMG build and inspection procedures |
+| `packaging/macos` | Native DMG build and inspection for macOS 14+ on Apple silicon (arm64) |
 
 Native Shell uses GTK 4 on Linux and AppKit on macOS. Linux supports native
 Wayland controls, Freedesktop notifications, and XDG portals; macOS uses the
