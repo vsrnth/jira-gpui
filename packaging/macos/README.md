@@ -15,7 +15,7 @@ files into the application.
 ## Local build
 
 From the repository root, the default command builds the release binary,
-creates `Jira Desk.app`, renders `assets/app-icon/target-target-svgrepo-com.svg`
+creates `Jira Desk.app`, renders `assets/app-icon/dev.jiradesk.JiraDesk.svg`
 into `JiraDesk.icns`, ad-hoc signs the app, and creates a compressed read-only
 DMG containing the app and an `Applications` shortcut:
 

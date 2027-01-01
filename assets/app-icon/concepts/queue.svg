@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">Jira Desk — Queue</title>
+  <desc id="desc">An ivory issue card and a golden divider in a blue desk organizer.</desc>
+  <defs>
+    <linearGradient id="porcelain" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".47" stop-color="#e6ebf5"/>
+      <stop offset=".96" stop-color="#dce1ec"/>
+      <stop offset="1" stop-color="#c8cfde"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#d7dce5"/>
+      <stop offset=".4" stop-color="#c1c8d4"/>
+      <stop offset="1" stop-color="#a0a8bb"/>
+    </linearGradient>
+    <radialGradient id="shade">
+      <stop stop-color="#0c215c" stop-opacity=".63"/>
+      <stop offset=".68" stop-color="#112f76" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#112f76" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="interior" x2="0" y2="1">
+      <stop stop-color="#1f65de"/>
+      <stop offset=".38" stop-color="#10319c"/>
+      <stop offset="1" stop-color="#06194d"/>
+    </linearGradient>
+    <linearGradient id="gold" x1=".2" y1="0" x2=".32" y2=".48">
+      <stop stop-color="#ffdc57"/>
+      <stop offset=".52" stop-color="#ffb20a"/>
+      <stop offset="1" stop-color="#eb6500"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#fffffd"/>
+      <stop offset=".31" stop-color="#fffef9"/>
+      <stop offset=".59" stop-color="#e9effd"/>
+      <stop offset="1" stop-color="#a8b8df"/>
+    </linearGradient>
+    <linearGradient id="blue" x1=".47" y1="0" x2=".52" y2="1">
+      <stop stop-color="#44b2ff"/>
+      <stop offset=".21" stop-color="#258bff"/>
+      <stop offset=".68" stop-color="#1262fc"/>
+      <stop offset=".96" stop-color="#1342df"/>
+      <stop offset="1" stop-color="#1536c1"/>
+    </linearGradient>
+    <linearGradient id="glint" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".87"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <path id="pocket" d="M211 508Q211 476 243 476H374
+      C395 476 403 484 411 504C447 600 577 600 613 504
+      C621 484 629 476 650 476H781Q813 476 813 508
+      V684Q813 775 722 775H302Q211 775 211 684Z"/>
+    <path id="contact" d="M266 476H374C395 476 403 484 411 504C447 600 577 600 613 504
+      C621 484 629 476 650 476H758"/>
+  </defs>
+
+  <!-- Continuous corners with a shallow ceramic lip. -->
+  <path fill="url(#rim)" d="M384 100H640C742 100 793 100 840 132
+    Q872 152 892 184C924 231 924 282 924 384V640
+    C924 742 924 793 892 840Q872 872 840 892C793 924 742 924 640 924
+    H384C282 924 231 924 184 892Q152 872 132 840C100 793 100 742 100 640
+    V384C100 282 100 231 132 184Q152 152 184 132C231 100 282 100 384 100Z"/>
+  <path fill="url(#porcelain)" d="M384 103H640C741 103 792 103 838 134
+    Q870 154 890 186C921 232 921 283 921 384V634
+    C921 735 921 786 890 832Q870 864 838 884C792 915 741 915 640 915
+    H384C283 915 232 915 186 884Q154 864 134 832C103 786 103 735 103 634
+    V384C103 283 103 232 134 186Q154 154 186 134C232 103 283 103 384 103Z"/>
+  <ellipse fill="url(#shade)" cx="512" cy="745" rx="379" ry="109"/>
+  <ellipse fill="url(#shade)" cx="512" cy="771" rx="330" ry="43"/>
+
+  <!-- Back wall, divider, then the frontmost card. -->
+  <path fill="url(#interior)" d="M211 513L233 420Q245 366 308 366H716
+    Q779 366 791 420L813 513V646H211Z"/>
+  <g transform="rotate(-8 512 419)">
+    <rect x="286" y="253" width="455" height="370" rx="48" fill="#cb6604"/>
+    <rect x="287" y="249" width="453" height="370" rx="47" fill="url(#gold)" stroke="#f6a716" stroke-width="3"/>
+    <path d="M292 296A42 42 0 0 1 334 254H693A42 42 0 0 1 735 296"
+      fill="none" stroke="#fff4ab" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <rect x="260" y="349" width="504" height="316" rx="49" fill="#172257" opacity=".17"/>
+  <rect x="266" y="340" width="492" height="316" rx="46" fill="url(#paper)" stroke="#b2bccc" stroke-width="3"/>
+  <rect x="270" y="344" width="484" height="308" rx="42" fill="none" stroke="url(#glint)" stroke-width="5"/>
+
+  <!-- Rolled edge and contact shadow at the thumb cutout. -->
+  <g fill="none" stroke="#1f4196">
+    <use xlink:href="#contact" stroke-width="42" opacity=".035"/>
+    <use xlink:href="#contact" stroke-width="24" opacity=".055"/>
+    <use xlink:href="#contact" stroke-width="12" opacity=".11"/>
+  </g>
+  <use xlink:href="#pocket" y="9" fill="#122da5"/>
+  <use xlink:href="#pocket" fill="url(#blue)" stroke="#1554d2" stroke-width="3"/>
+  <path d="M215 682V508Q215 480 243 480H374
+    C392 480 400 488 407 506C444 605 580 605 617 506
+    C624 488 632 480 650 480H781Q809 480 809 508V682"
+    fill="none" stroke="url(#glint)" stroke-width="6"/>
+</svg>

@@ -43,7 +43,7 @@ case "$version" in
 esac
 
 binary="$project_root/target/release/jira-nsh"
-icon_source="$project_root/assets/app-icon/target-target-svgrepo-com.svg"
+icon_source="$project_root/assets/app-icon/dev.jiradesk.JiraDesk.svg"
 apprun="$project_root/packaging/appimage/AppRun"
 desktop="$project_root/packaging/appimage/dev.jiradesk.JiraDesk.desktop"
 metainfo="$project_root/packaging/appimage/dev.jiradesk.JiraDesk.metainfo.xml"

@@ -155,9 +155,10 @@ jobs:
           APP_PACKAGE: ${{ steps.app.outputs.package }}
         run: |
           desktop-file-validate packaging/appimage/dev.jiradesk.JiraDesk.desktop
-          icon=assets/app-icon/target-target-svgrepo-com.svg
-          if [ "$APP_PACKAGE" = jira-gpui ] && [ ! -f "$icon" ]; then
-            icon=assets/app-icon/dev.jiradesk.JiraDesk.svg
+          icon=assets/app-icon/dev.jiradesk.JiraDesk.svg
+          legacy_icon=assets/app-icon/target-target-svgrepo-com.svg
+          if [ "$APP_PACKAGE" = jira-gpui ] && [ -f "$legacy_icon" ]; then
+            icon=$legacy_icon
           fi
           xmllint --noout "$icon" packaging/appimage/dev.jiradesk.JiraDesk.metainfo.xml
 

@@ -27,6 +27,66 @@ fn bounds(app: &Headless, id: &str) -> Bounds<Points> {
 }
 
 #[test]
+fn app_mark_stays_with_the_workspace_title_when_navigation_reflows() -> Result<(), String> {
+    let mut app = crate::ui_test::start(config(
+        Root::of::<crate::fixtures::WorkspaceRoot>(),
+        Os::MacOs,
+    ))
+    .expect("fixture");
+    app.wait_for("id:shell-sidebar")?;
+    for (width, region, side) in [
+        (1360.0, "shell-sidebar", 22.0),
+        (720.0, "shell-header", 24.0),
+        (1020.0, "shell-sidebar", 22.0),
+    ] {
+        app.set_viewport(Size::new(px(width), px(800.0)))?;
+        assert!(
+            app.screen()
+                .matches(&format!("id:{region} >> text:Jira Desk"))?
+        );
+        let mark = bounds(&app, "jira-desk-mark");
+        assert!(mark.is_contained_within(&bounds(&app, region)));
+        assert!((mark.size.width.0 - side).abs() <= 0.5);
+        assert!((mark.size.height.0 - side).abs() <= 0.5);
+    }
+    Ok(())
+}
+
+#[test]
+fn small_app_and_tray_marks_keep_the_eye_and_pupil_distinct() {
+    fn render(svg: &[u8]) -> image::RgbaImage {
+        let raster = nsh_core::svg::rasterize(svg, 24).expect("valid icon SVG");
+        assert_eq!((raster.width, raster.height), (24, 24));
+        image::RgbaImage::from_raw(raster.width, raster.height, raster.pixels).expect("RGBA pixels")
+    }
+
+    let app = render(include_bytes!(
+        "../../../../assets/app-icon/dev.jiradesk.JiraDesk.svg"
+    ));
+    assert_eq!(app[(0, 0)][3], 0);
+    for (x, y) in [(12, 5), (9, 12)] {
+        let [red, _, blue, alpha] = app[(x, y)].0;
+        assert!(
+            alpha > 220 && blue.saturating_sub(red) > 100,
+            "blue tile and iris"
+        );
+    }
+    for x in [6, 12] {
+        assert!(
+            app[(x, 12)].0.iter().all(|&v| v > 200),
+            "white eye and pupil"
+        );
+    }
+
+    let tray = render(include_bytes!("../desktop/tray.svg"));
+    assert!(tray[(4, 12)][3] > 200 && tray[(12, 12)][3] > 200);
+    assert!(
+        tray[(8, 12)][3] < 40 && tray[(12, 2)][3] < 40,
+        "open iris and background"
+    );
+}
+
+#[test]
 fn setup_controls_fit_the_card_at_minimum_window_width() -> Result<(), String> {
     let mut app = crate::ui_test::start(config(Root::of::<FixtureOnboardingRoot>(), Os::MacOs))
         .expect("fixture");
