@@ -204,6 +204,8 @@ pub(super) fn issue_list(
                         .min_h(px(0.0))
                         .items_center()
                         .justify_center()
+                        .px_4()
+                        .gap_1()
                         .child(
                             text(move || {
                                 if results.index.with(Vec::is_empty) {
@@ -212,7 +214,19 @@ pub(super) fn issue_list(
                                     "No matching issues"
                                 }
                             })
-                            .text_color(move || nsh_base::theme().muted_foreground),
+                            .font_weight(FontWeight(600)),
+                        )
+                        .child(
+                            text(move || {
+                                if results.index.with(Vec::is_empty) {
+                                    "Refresh Jira to check for new issues."
+                                } else {
+                                    "Try another search or change the status filters."
+                                }
+                            })
+                            .text_center()
+                            .text_size(px(13.0))
+                            .text_color(crate::layout::SECONDARY_TEXT),
                         )
                 },
             )
@@ -416,6 +430,10 @@ mod tests {
         );
         app.type_text("id:issues-search", "No such result")?;
         app.wait_for("text:No matching issues")?;
+        assert!(
+            app.screen()
+                .matches("text:Try another search or change the status filters.")?
+        );
         assert!(!app.screen().matches("id:issue-row-LIST-1")?);
         app.clear("id:issues-search")?;
         app.wait_for("id:issue-row-LIST-1")?;
@@ -431,7 +449,28 @@ mod tests {
         config.environment.idiom = Idiom::Desktop;
         let mut app = crate::ui_test::start(config).expect("isolated workspace fixture");
         app.wait_for("id:issue-row-DESK-184")?;
+        app.wait_for("label:Select an issue or find an exact Jira key.")?;
+        let nodes = app.screen().layout_nodes();
+        let bounds = |id: &str| {
+            nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some(id) && !node.hidden)
+                .unwrap_or_else(|| panic!("visible {id}"))
+                .bounds
+        };
+        let reader = bounds("issue-reader-empty");
+        let prompt = bounds("issue-reader-prompt");
+        assert!(reader.size.width.0 >= 320.0 && reader.size.height.0 > 400.0);
+        assert!(
+            (prompt.origin.x.0 + prompt.size.width.0 / 2.0
+                - reader.origin.x.0
+                - reader.size.width.0 / 2.0)
+                .abs()
+                < 2.0
+        );
+        assert!((prompt.origin.y.0 - reader.origin.y.0 - reader.size.height.0 / 2.0).abs() < 50.0);
         app.press("id:issue-row-DESK-184")?;
+        assert!(!app.screen().matches("id:issue-reader-empty")?);
         app.press_key("down")?;
         assert!(app.screen().selected("id:issue-row-DESK-179")?);
         app.wait_for("id:issue-detail-heading")?;

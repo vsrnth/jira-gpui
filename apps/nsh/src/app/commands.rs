@@ -4,7 +4,7 @@ use nsh_base::{CommandItem, command, dialog};
 
 pub(super) fn trigger(open: Signal<bool>, desktop: bool) -> AnyElement {
     let shortcut = nsh_core::element::key_label("mod+k");
-    view()
+    let mut trigger = view()
         .role(AccessibilityRole::Button)
         .focusable(true)
         .test_id("open-command-palette")
@@ -12,25 +12,35 @@ pub(super) fn trigger(open: Signal<bool>, desktop: bool) -> AnyElement {
         .tooltip(crate::layout::hint(format!(
             "Search issues and commands ({shortcut})"
         )))
-        .min_h(px(if desktop { 30. } else { 44. }))
-        .min_w(px(44.))
+        .min_h(px(if desktop { 30.0 } else { 44.0 }))
+        .min_w(px(44.0))
+        .flex_row()
         .items_center()
         .justify_center()
+        .gap_2()
         .px_2()
         .rounded_md()
+        .text_color(SECONDARY_TEXT)
         .app_class(
             "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
         )
-        .child(
-            text(if desktop {
-                format!("Commands  {shortcut}")
-            } else {
-                shortcut
-            })
-            .text_size(px(13.0)),
-        )
-        .on_press(move |_: &()| open.set(true))
-        .into_element()
+        .child(shell_icon(ShellIcon::Search))
+        .on_press(move |_: &()| open.set(true));
+    if desktop {
+        trigger = trigger.child(text("Commands").text_size(px(13.0))).child(
+            text(shortcut)
+                .test_id("command-shortcut")
+                .tabular_nums()
+                .text_size(px(12.0))
+                .bg(SUBTLE)
+                .rounded_sm()
+                .border_1()
+                .border_color(HAIRLINE)
+                .px_1()
+                .py(px(1.0)),
+        );
+    }
+    trigger.into_element()
 }
 
 fn items(context: WorkspaceContext) -> Vec<CommandItem> {
@@ -130,14 +140,20 @@ pub(super) fn palette(
                             .max_h(relative(0.8))
                             .rounded_lg()
                             .border_1()
-                            .border_color(move || nsh_base::theme().border)
-                            .bg(move || nsh_base::theme().background)
+                            .border_color(HAIRLINE)
+                            .bg(PANEL)
                             .text_color(move || nsh_base::theme().foreground)
-                            .search_bar_class(Some("px-4 py-3 border-b border-border".into()))
-                            .search_class(Some("flex-1 text-foreground".into()))
+                            .search_bar_class(Some("flex-row items-center gap-2 px-4 py-3 border-b border-border".into()))
+                            .search_class(Some("flex-1 min-w-0 text-foreground".into()))
+                            .search_prefix(shell_icon(ShellIcon::Search))
                             .search_suffix(
                                 button()
                                     .accessibility_label("Close command palette")
+                                    .min_h(px(28.0))
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(SUBTLE)
+                                    .text_color(SECONDARY_TEXT)
                                     .px_2()
                                     .py_1()
                                     .rounded_md()

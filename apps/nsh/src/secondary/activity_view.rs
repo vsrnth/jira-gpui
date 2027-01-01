@@ -5,10 +5,11 @@ use std::{
 };
 
 use jira_domain::{Issue, IssueId};
-use nsh_base::{button, input};
+use nsh_base::button;
 use nsh_core::prelude::*;
 
 use crate::{
+    layout::{ACCENT_TEXT, HAIRLINE, PANEL, SECONDARY_TEXT, SELECTED, SUBTLE},
     presentation::{
         IssueStatusFilter, UpdateFilter, UpdateGroupViewModel, compact_update_rows,
         update_group_event_ids,
@@ -16,10 +17,9 @@ use crate::{
     workspace::WorkspaceContext,
 };
 
-use super::action_button;
 use super::updates::{unread_event_count, unread_ticket_count, visible_update_group_indices};
+use super::{action_button, compact_header};
 
-const ACTIVITY_SECONDARY: AdaptiveColor = AdaptiveColor::rgb(0x536075, 0xaab5c7);
 const UNREAD_FILTER_COUNT_WIDTH: f32 = 96.0;
 const READ_SUCCESS_CUE_DURATION: Duration = Duration::from_millis(140);
 
@@ -230,45 +230,77 @@ fn toggle_status_filter(
     IssueStatusFilter::from_values(selected)
 }
 
-fn activity_action_button(
-    label: &'static str,
-    id: &'static str,
-    action: impl Fn() + 'static,
-) -> AnyElement {
-    button()
-        .test_id(id)
-        .child(text(label))
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .border_1()
-        .border_color(crate::layout::CONTROL_OUTLINE)
-        .bg(move || nsh_base::theme().background)
-        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-        .on_press(move |_: &()| action())
+pub(crate) fn activity_header(context: WorkspaceContext) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .flex_wrap()
+        .gap_4()
+        .child(
+            text("Activity")
+                .role(AccessibilityRole::Header)
+                .text_size(px(16.0))
+                .font_weight(FontWeight(600)),
+        )
+        .child(super::toolbar_action(
+            "Mark all read",
+            "updates-mark-all-read",
+            move || (context.actions.get().mark_all_read)(),
+        ))
         .into_element()
 }
 
+enum MarkReadLocation {
+    List,
+    Reader,
+}
+
 fn activity_mark_read_button(
-    label: &'static str,
-    id: &'static str,
+    location: MarkReadLocation,
     event_ids: Vec<jira_domain::EventId>,
     mark_read: crate::workspace::MarkReadAction,
     read_success_cue: Option<Rc<dyn Fn()>>,
 ) -> AnyElement {
+    let (label, id) = match location {
+        MarkReadLocation::List => ("Mark read", "update-mark-read"),
+        MarkReadLocation::Reader => ("Mark activity read", "update-pane-mark-read"),
+    };
     view()
         .test_id(id)
         .flex_shrink_0()
         .role(AccessibilityRole::Button)
+        .focusable(true)
         .label(label)
-        .px_3()
-        .py_2()
+        .tooltip(crate::layout::hint(label))
+        .items_center()
+        .justify_center()
+        .min_h(px(30.0))
+        .min_w(px(30.0))
         .rounded_md()
-        .border_1()
-        .border_color(crate::layout::CONTROL_OUTLINE)
-        .bg(move || nsh_base::theme().background)
-        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-        .child(text(label))
+        .text_color(SECONDARY_TEXT)
+        .app_class(
+            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+        )
+        .child(match location {
+            MarkReadLocation::List => canvas(
+                Painter::new()
+                    .line_width(1.5)
+                    .line_cap(nsh_core::canvas::LineCap::Round)
+                    .line_join(nsh_core::canvas::LineJoin::Round)
+                    .stroke_style_from_view(nsh_core::SvgPaint::CurrentColor)
+                    .stroke_svg("M2 6L8 2L14 6V12.5Q14 14 12.5 14H3.5Q2 14 2 12.5ZM2 6L8 10L14 6"),
+            )
+            .w(px(16.0))
+            .h(px(16.0))
+            .accessibility_elements_hidden(true)
+            .pointer_events(PointerEvents::None)
+            .into_element(),
+            MarkReadLocation::Reader => text(label)
+                .px_2()
+                .text_size(px(13.0))
+                .font_weight(FontWeight(500))
+                .into_element(),
+        })
         .on_press(move |event: &PressEvent| {
             let cue = if event.clicks > 0 {
                 read_success_cue.as_ref().map(|read_success_cue| {
@@ -284,7 +316,7 @@ fn activity_mark_read_button(
 }
 
 /// Activity feed with issue grouping, unread filtering, text/status filtering, and read actions.
-pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
+pub(crate) fn render_updates(context: WorkspaceContext, desktop_rail: Signal<bool>) -> AnyElement {
     let cue_owner = Owner::current();
     let cue_opacity = animated_value(0.0);
     let cue_gate = std::cell::RefCell::new(ReadSuccessCueGate::default());
@@ -311,35 +343,10 @@ pub(crate) fn render_updates(context: WorkspaceContext) -> AnyElement {
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
-        .child(
-            view()
-                .flex_col()
-                .gap_2()
-                .px_5()
-                .py_3()
-                .border_b_1()
-                .border_color(move || nsh_base::theme().border)
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            text("Activity")
-                                .text_size(px(22.0))
-                                .font_weight(FontWeight(700)),
-                        )
-                        .child(activity_action_button(
-                            "Mark all read",
-                            "updates-mark-all-read",
-                            {
-                                let actions = context.actions.get();
-                                move || (actions.mark_all_read)()
-                            },
-                        )),
-                ),
-        )
+        .bg(SUBTLE)
+        .child(compact_header(desktop_rail, move || {
+            activity_header(context)
+        }))
         .child(dynamic(move || {
             if crate::layout::compact(context.window_width.get()) {
                 if let Some(issue_id) = selected_issue.get() {
@@ -442,6 +449,28 @@ fn activity_feed(context: WorkspaceContext) -> Memo<Rc<ActivityFeed>> {
     })
 }
 
+fn activity_filter() -> nsh_base::ButtonElement {
+    button()
+        .selected_style(|style| {
+            style
+                .bg(SELECTED)
+                .text_color(ACCENT_TEXT)
+                .font_weight(FontWeight(600))
+        })
+        .px(px(6.0))
+        .min_h(px(26.0))
+        .min_w(px(30.0))
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .text_size(px(12.0))
+        .text_color(SECONDARY_TEXT)
+        .font_weight(FontWeight(500))
+        .app_class(
+            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+        )
+}
+
 fn activity_toolbar(
     feed: Memo<Rc<ActivityFeed>>,
     query: Signal<String>,
@@ -455,24 +484,27 @@ fn activity_toolbar(
         .label("Activity search and filters")
         .flex_col()
         .gap_2()
-        .px_3()
-        .py_2()
+        .px_4()
+        .pt_3()
+        .pb_1()
         .child(
-            input()
-                .test_id("updates-search")
-                .label("Search issues or activity")
-                .placeholder("Search key, summary, or activity")
-                .value(move || query.get())
-                .on_change(move |value: &str| query.set(value.to_owned()))
-                .flex_1()
-                .min_w(px(0.0))
+            view()
+                .relative()
                 .w_full()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .border_1()
-                .border_color(crate::layout::CONTROL_OUTLINE)
-                .app_class("focus-visible:ring-2 focus-visible:ring-primary"),
+                .child(
+                    super::field()
+                        .test_id("updates-search")
+                        .label("Search issues or activity")
+                        .placeholder("Search key, summary, or activity")
+                        .value(move || query.get())
+                        .on_change(move |value: &str| query.set(value.to_owned()))
+                        .w_full()
+                        .min_h(px(34.0))
+                        .border_color(HAIRLINE)
+                        .pl_8()
+                        .pr_2(),
+                )
+                .child(crate::issues::search_mark()),
         )
         .child(
             view()
@@ -482,33 +514,9 @@ fn activity_toolbar(
                 .gap_2()
                 .child({
                     let filter = update_filter;
-                    button()
+                    activity_filter()
                         .test_id("updates-filter-unread")
                         .selected(move || filter.get() == UpdateFilter::Unread)
-                        .selected_style(|style| {
-                            style
-                                .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
-                                .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
-                        })
-                        .px_3()
-                        .py_1()
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(move || {
-                            if filter.get() == UpdateFilter::Unread {
-                                nsh_base::theme().primary
-                            } else {
-                                nsh_base::theme().border
-                            }
-                        })
-                        .bg(move || nsh_base::theme().background)
-                        .text_color(move || {
-                            if filter.get() == UpdateFilter::Unread {
-                                AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)
-                            } else {
-                                ACTIVITY_SECONDARY
-                            }
-                        })
                         .child(
                             view()
                                 .relative()
@@ -542,37 +550,12 @@ fn activity_toolbar(
                                         ),
                                 ),
                         )
-                        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                         .on_press(move |_: &()| filter.set(UpdateFilter::Unread))
                 })
                 .child({
-                    button()
+                    activity_filter()
                         .test_id("updates-filter-all")
                         .selected(move || update_filter.get() == UpdateFilter::All)
-                        .selected_style(|style| {
-                            style
-                                .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
-                                .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
-                        })
-                        .px_3()
-                        .py_1()
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(move || {
-                            if update_filter.get() == UpdateFilter::All {
-                                nsh_base::theme().primary
-                            } else {
-                                nsh_base::theme().border
-                            }
-                        })
-                        .bg(move || nsh_base::theme().background)
-                        .text_color(move || {
-                            if update_filter.get() == UpdateFilter::All {
-                                AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)
-                            } else {
-                                ACTIVITY_SECONDARY
-                            }
-                        })
                         .child(
                             text(move || format!("All · {}", feed.get().groups.len()))
                                 .w(move || {
@@ -580,7 +563,6 @@ fn activity_toolbar(
                                 })
                                 .tabular_nums(),
                         )
-                        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                         .on_press(move |_: &()| update_filter.set(UpdateFilter::All))
                 }),
         )
@@ -609,25 +591,14 @@ fn activity_toolbar(
                     .into_iter()
                     .map(|(label, id, filter)| {
                         let status_filter_for_click = status_filter;
-                        button()
+                        activity_filter()
                             .test_id(id)
                             .accessibility_label(format!("Filter activity status: {label}"))
                             .selected(move || {
                                 filter.is_all() && status_filter.get().is_all()
                                     || status_filter.get().values().contains(&filter)
                             })
-                            .selected_style(|style| {
-                                style
-                                    .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
-                                    .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
-                            })
-                            .px_2()
-                            .py_1()
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(move || nsh_base::theme().border)
-                            .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-                            .child(text(label).text_size(px(12.0)))
+                            .child(text(label))
                             .on_press(move |_: &()| {
                                 status_filter_for_click.update(|selected| {
                                     *selected = toggle_status_filter(*selected, filter)
@@ -681,15 +652,17 @@ fn activity_list(
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .px_3()
+                        .px_4()
                         .py_1()
+                        .border_b_1()
+                        .border_color(HAIRLINE)
                         .child(
                             text(activity_count_label(
                                 visible.len(),
                                 unread_event_count(&feed.groups),
                             ))
                             .text_size(px(12.0))
-                            .text_color(ACTIVITY_SECONDARY),
+                            .text_color(SECONDARY_TEXT),
                         )
                         .child(if compact {
                             view().into_element()
@@ -713,7 +686,7 @@ fn activity_list(
                             } else {
                                 "No matching activity"
                             })
-                            .text_color(ACTIVITY_SECONDARY),
+                            .text_color(SECONDARY_TEXT),
                         )
                         .into_element()
                 } else {
@@ -824,32 +797,33 @@ fn activity_row(
         .role(AccessibilityRole::Group)
         .label(format!("{}: {}", group.issue_key, issue_summary))
         .test_id("update-group")
-        .flex_row()
-        .gap_2()
+        .w_full()
         .px_2()
-        .py_2()
-        .border_b_1()
-        .border_color(move || nsh_base::theme().border)
-        .bg(move || {
-            if is_selected.get() {
-                AdaptiveColor::rgb(0xEAF3FC, 0x1D2D3E)
-            } else {
-                nsh_base::theme().background
-            }
-        })
-        .child(view().w(px(3.0)).rounded(px(2.0)).bg(move || {
-            if is_selected.get() {
-                AdaptiveColor::rgb(0x2673B8, 0x67B2F1)
-            } else {
-                nsh_base::theme().background
-            }
-        }))
+        .py(px(2.0))
         .child(
             view()
                 .flex_col()
-                .flex_1()
+                .w_full()
                 .min_w(px(0.0))
-                .gap_1()
+                .p_3()
+                .gap(px(5.0))
+                .rounded_lg()
+                .border_1()
+                .border_color(move || {
+                    if is_selected.get() {
+                        HAIRLINE
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .bg(move || {
+                    if is_selected.get() {
+                        SELECTED
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .hover(|style| style.bg(move || if is_selected.get() { SELECTED } else { PANEL }))
                 .child(
                     view()
                         .flex_row()
@@ -867,6 +841,7 @@ fn activity_row(
                                 .min_w(px(0.0))
                                 .flex_col()
                                 .items_start()
+                                .gap_1()
                                 .child(
                                     view()
                                         .flex_row()
@@ -875,31 +850,21 @@ fn activity_row(
                                         .gap_2()
                                         .child(
                                             text(issue_key.clone())
-                                                .font_weight(FontWeight(700))
-                                                .text_color(move || {
-                                                    AdaptiveColor::rgb(0x155A9C, 0x9DCEFA)
-                                                }),
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight(600))
+                                                .text_color(SECONDARY_TEXT),
                                         )
-                                        .child(
-                                            text(issue_type)
-                                                .min_w(px(0.0))
-                                                .text_size(px(12.0))
-                                                .text_color(ACTIVITY_SECONDARY),
-                                        )
+                                        .child(crate::issues::issue_type_label(issue_type))
                                         .child(if unread {
                                             text(format!("{} unread", unread_count))
-                                                .text_size(px(11.0))
+                                                .text_size(px(12.0))
                                                 .font_weight(FontWeight(600))
-                                                .px_2()
-                                                .py_1()
-                                                .rounded(px(8.0))
-                                                .bg(AdaptiveColor::rgb(0xDCEBFA, 0x20374D))
-                                                .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8))
+                                                .text_color(ACCENT_TEXT)
                                                 .into_element()
                                         } else {
                                             text("Read")
                                                 .text_size(px(11.0))
-                                                .text_color(ACTIVITY_SECONDARY)
+                                                .text_color(SECONDARY_TEXT)
                                                 .into_element()
                                         }),
                                 )
@@ -908,17 +873,17 @@ fn activity_row(
                                         .tooltip(crate::layout::hint(format!(
                                             "{issue_key}: {summary}"
                                         )))
-                                        .font_weight(FontWeight(600)),
+                                        .text_size(px(14.0))
+                                        .font_weight(FontWeight(if unread { 600 } else { 500 })),
                                 )
-                                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+                                .app_class("hover:text-primary focus-visible:ring-2 focus-visible:ring-primary")
                                 .on_press(move |_: &()| {
                                     selected.set(Some(select_issue_id.clone()))
                                 }),
                         )
                         .child(if unread {
                             activity_mark_read_button(
-                                "Mark read",
-                                "update-mark-read",
+                                MarkReadLocation::List,
                                 event_ids,
                                 mark_read.clone(),
                                 Some(read_success_cue.clone()),
@@ -927,36 +892,27 @@ fn activity_row(
                             text("").into_element()
                         }),
                 )
-                .child(
-                    text(latest_at)
-                        .text_size(px(11.0))
-                        .text_color(ACTIVITY_SECONDARY),
-                )
-                .child(text(activity_value).text_size(px(12.0)))
-                .child(
-                    view()
-                        .flex_col()
-                        .gap_1()
-                        .children(extra_events.into_iter().map(|event| {
-                            let copy = match event {
-                                crate::presentation::CompactedUpdateRow::Event(event) => {
-                                    format!("{} · {}", event.occurred_at, event.change)
-                                }
-                                crate::presentation::CompactedUpdateRow::GenericSummary {
-                                    count,
-                                    occurred_at,
-                                } => format!(
-                                    "{occurred_at} · {}",
-                                    crate::presentation::generic_summary_label(count)
-                                ),
-                            };
-                            text(copy)
-                                .text_size(px(12.0))
-                                .text_color(ACTIVITY_SECONDARY)
-                                .into_element()
-                        })),
-                )
-                .child(if event_count > 1 {
+                .child(text(activity_value).text_size(px(13.0)))
+                .child(text(latest_at).text_size(px(12.0)).text_color(SECONDARY_TEXT))
+                .children(extra_events.into_iter().map(|event| {
+                    let copy = match event {
+                        crate::presentation::CompactedUpdateRow::Event(event) => {
+                            format!("{} · {}", event.occurred_at, event.change)
+                        }
+                        crate::presentation::CompactedUpdateRow::GenericSummary {
+                            count,
+                            occurred_at,
+                        } => format!(
+                            "{occurred_at} · {}",
+                            crate::presentation::generic_summary_label(count)
+                        ),
+                    };
+                    text(copy)
+                        .text_size(px(12.0))
+                        .text_color(SECONDARY_TEXT)
+                        .into_element()
+                }))
+                .child((event_count > 1).then(|| {
                     let id = group.issue_id.clone();
                     let label = if expanded_now {
                         "Show fewer"
@@ -970,9 +926,7 @@ fn activity_row(
                             }
                         })
                     })
-                } else {
-                    text("").into_element()
-                }),
+                })),
         )
 }
 
@@ -1011,14 +965,11 @@ fn update_reading_pane(
                         .label(format!("{}: {}", event.occurred_at, event.change))
                         .flex_col()
                         .gap_1()
-                        .p_3()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(move || nsh_base::theme().border)
+                        .py_1()
                         .child(
                             text(event.occurred_at.clone())
                                 .text_size(px(12.0))
-                                .text_color(ACTIVITY_SECONDARY),
+                                .text_color(SECONDARY_TEXT),
                         )
                         .child(text(event.change.clone()).text_size(px(13.0)))
                         .into_element()
@@ -1053,6 +1004,7 @@ fn update_reading_pane(
     scroll()
         .bounces(|| !reduce_motion())
         .test_id("update-reading-pane")
+        .bg(PANEL)
         .role(AccessibilityRole::Group)
         .label(format!("{key}: {summary}"))
         .flex_col()
@@ -1071,13 +1023,13 @@ fn update_reading_pane(
                 .child(
                     text(format!("{project}  /  {key}"))
                         .text_size(px(13.0))
-                        .text_color(ACTIVITY_SECONDARY)
+                        .text_color(SECONDARY_TEXT)
                         .flex_1(),
                 ),
         )
         .child(
             text(summary)
-                .text_size(px(24.0))
+                .text_size(px(21.0))
                 .font_weight(FontWeight(600)),
         )
         .child(
@@ -1086,17 +1038,17 @@ fn update_reading_pane(
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(
-                    text(issue_type)
-                        .text_size(px(13.0))
-                        .text_color(ACTIVITY_SECONDARY),
-                )
+                .child(crate::issues::issue_type_label(issue_type))
                 .child(crate::issues::status_badge(
                     status,
                     status_category.as_str(),
                     "activity-status-badge",
                 ))
-                .child(text(priority).text_size(px(13.0))),
+                .child(
+                    text(priority)
+                        .text_size(px(13.0))
+                        .text_color(SECONDARY_TEXT),
+                ),
         )
         .child(
             view()
@@ -1104,15 +1056,14 @@ fn update_reading_pane(
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(activity_action_button(
+                .child(action_button(
                     "Open in Issues",
                     "update-open-in-issues",
                     move || (open_issue)(issue_id_for_open.clone()),
                 ))
                 .child(if group.is_some_and(|group| group.unread) {
                     activity_mark_read_button(
-                        "Mark activity read",
-                        "update-pane-mark-read",
+                        MarkReadLocation::Reader,
                         id_for_read,
                         mark_read.clone(),
                         read_success_cue.clone(),
@@ -1128,7 +1079,7 @@ fn update_reading_pane(
                 .flex_col()
                 .gap_2()
                 .child(text("Description").font_weight(FontWeight(600)))
-                .child(text(description).text_size(px(13.0))),
+                .child(text(description).text_size(px(14.0))),
         )
         .into_element()
 }
@@ -1140,15 +1091,38 @@ fn empty_reading_pane() -> AnyElement {
         .label("Select an activity to read its local issue details")
         .flex_col()
         .flex_1()
-        .justify_start()
-        .items_start()
+        .justify_center()
+        .items_center()
+        .bg(PANEL)
         .gap_2()
-        .px_5()
-        .py_5()
-        .child(text("Choose an update").font_weight(FontWeight(600)))
+        .p_5()
         .child(
-            text("Select a ticket to read its cached details and change history.")
-                .text_size(px(13.0)),
+            view().mb_2().child(
+                canvas(
+                    Painter::new()
+                        .line_width(2.0)
+                        .line_cap(nsh_core::canvas::LineCap::Round)
+                        .line_join(nsh_core::canvas::LineJoin::Round)
+                        .stroke_style_from_view(nsh_core::SvgPaint::CurrentColor)
+                        .stroke_svg("M2 16H9L13 5L19 27L23 16H30"),
+                )
+                .w(px(32.0))
+                .h(px(32.0))
+                .accessibility_elements_hidden(true)
+                .text_color(ACCENT_TEXT),
+            ),
+        )
+        .child(
+            text("Choose an update")
+                .test_id("activity-reader-prompt")
+                .text_size(px(19.0))
+                .font_weight(FontWeight(600)),
+        )
+        .child(
+            text("Select an issue to see its change history.")
+                .text_center()
+                .text_color(SECONDARY_TEXT)
+                .text_size(px(14.0)),
         )
         .into_element()
 }

@@ -178,6 +178,45 @@ fn config(root: Root, width: f32) -> EngineConfig {
 }
 
 #[test]
+fn issue_tools_have_named_targets_keyboard_copy_and_pointer_hints() -> Result<(), String> {
+    for os in [nsh_core::platform::Os::MacOs, nsh_core::platform::Os::Linux] {
+        let mut options = config(Root::of::<ReaderFixture>(), 320.0);
+        options.environment.os = os;
+        options.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        let (mut app, network, storage) = crate::ui_test::start_isolated(options).expect("fixture");
+        app.wait_for("role:group[Issue tools]")?;
+        let nodes = app.screen().layout_nodes();
+        let mut end = 0.0;
+        for (id, label) in [
+            ("issue-find", "Find / Select"),
+            ("issue-copy-key", "Copy key"),
+            ("issue-copy-summary", "Copy summary"),
+            ("issue-copy-url", "Copy Jira URL"),
+            ("issue-open-window", "Open in window"),
+        ] {
+            assert!(app.screen().matches(&format!("role:button[{label}]"))?);
+            let rect = nodes
+                .iter()
+                .find(|node| !node.hidden && node.test_id.as_deref() == Some(id))
+                .expect("visible tool")
+                .bounds;
+            assert!((28.0..=30.0).contains(&rect.size.width.0));
+            assert!((28.0..=30.0).contains(&rect.size.height.0));
+            assert!(rect.origin.x.0 >= end);
+            end = rect.origin.x.0 + rect.size.width.0;
+        }
+        assert!(end <= 160.0);
+        app.press_keys(&["tab", "tab", "enter"])?;
+        assert_eq!(app.screen().clipboard(), Some("DESK-184"));
+        app.hover("id:issue-copy-summary")?;
+        app.run_for(std::time::Duration::from_millis(650))?;
+        assert!(app.screen().matches("text:Copy summary")?);
+        assert!(network.requests().is_empty() && storage.entries().is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn copy_uses_displayed_identity_and_rejects_untrusted_site_and_key() {
     let issue = thread(32).core.issue;
     let (mut app, network, _) =

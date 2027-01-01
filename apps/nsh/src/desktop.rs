@@ -86,7 +86,7 @@ fn initial_window_size(fixture: bool) -> (i32, i32) {
             }
         }
     }
-    (1240, 900)
+    (1360, 800)
 }
 
 #[derive(Clone, Copy)]

@@ -27,6 +27,177 @@ fn bounds(app: &Headless, id: &str) -> Bounds<Points> {
 }
 
 #[test]
+fn setup_controls_wrap_within_the_card_on_a_narrow_window() -> Result<(), String> {
+    let mut app = crate::ui_test::start(config(Root::of::<FixtureOnboardingRoot>(), Os::MacOs))
+        .expect("fixture");
+    app.set_viewport(Size::new(px(320.0), px(780.0)))?;
+    app.wait_for("label:Remember login in the system keyring")?;
+    let card = bounds(&app, "onboarding-card");
+    let site = bounds(&app, "onboarding-site");
+    for id in [
+        "onboarding-email",
+        "onboarding-token",
+        "remember-credentials",
+        "connect-to-jira",
+    ] {
+        let field = bounds(&app, id);
+        assert!((field.origin.x.0 - site.origin.x.0).abs() <= 1.0, "{id}");
+        assert!(
+            field.origin.x.0 + field.size.width.0 < card.origin.x.0 + card.size.width.0,
+            "{id}"
+        );
+        assert!(
+            field.size.height.0 >= 24.0 && field.size.width.0 > 160.0,
+            "{id}"
+        );
+    }
+    assert!(!app.screen().enabled("id:connect-to-jira")?);
+    Ok(())
+}
+
+#[test]
+fn narrow_navigation_and_all_fixture_choices_remain_reachable() -> Result<(), String> {
+    let mut app =
+        crate::ui_test::start(config(Root::of::<crate::fixtures::StressRoot>(), Os::Linux))
+            .expect("fixture");
+    app.set_viewport(Size::new(px(320.0), px(780.0)))?;
+    app.wait_for("id:shell-nav")?;
+    assert!(app.screen().matches("label:Refresh Jira")?);
+    let first = bounds(&app, "nav-issues");
+    for id in ["nav-updates", "nav-team", "nav-settings"] {
+        let nav = bounds(&app, id);
+        assert!(
+            (nav.origin.y.0 - first.origin.y.0).abs() <= 1.0,
+            "{id} stays on the same row"
+        );
+        assert!(nav.origin.x.0 + nav.size.width.0 <= 320.5);
+    }
+    for fixture in sample_data::FixtureData::ALL {
+        let target = bounds(&app, fixture.control_id());
+        assert!(target.origin.x.0 + target.size.width.0 <= 320.5);
+        assert!(target.origin.y.0 + target.size.height.0 <= 780.5);
+    }
+    app.press("id:fixture-data-one")?;
+    assert!(app.screen().selected("id:fixture-data-one")?);
+    Ok(())
+}
+
+#[test]
+fn desktop_issue_tools_and_fixture_notice_share_the_existing_chrome() -> Result<(), String> {
+    let mut app =
+        crate::ui_test::start(config(Root::of::<crate::fixtures::StressRoot>(), Os::Linux))
+            .expect("fixture");
+    app.wait_for("id:shell-sidebar")?;
+    app.press("id:fixture-data-one")?;
+    for width in [1366.0, 1019.0, 1020.0] {
+        app.set_viewport(Size::new(px(width), px(768.0)))?;
+        let desktop = width >= 1020.0;
+        let region = if desktop {
+            "shell-header"
+        } else {
+            "issues-list-toolbar"
+        };
+        assert!(
+            app.screen()
+                .matches(&format!("id:{region} >> label:1 cached issue"))?
+        );
+        assert_eq!(app.screen().count("id:cached-issue-count")?, 1);
+        assert_eq!(app.screen().count("id:split-pane-widen")?, 1);
+        assert!(
+            app.screen()
+                .matches(&format!("id:{region} >> label:Widen list pane"))?
+        );
+        if desktop {
+            let header = bounds(&app, "shell-header");
+            let controls = bounds(&app, "split-pane-widen");
+            assert!(header.size.height.0 <= 48.5);
+            assert!(
+                controls.origin.x.0 + controls.size.width.0
+                    <= bounds(&app, "open-command-palette").origin.x.0
+            );
+            let status = bounds(&app, "workspace-status-region");
+            let switch = bounds(&app, "fixture-data-switch");
+            assert!(status.origin.x.0 + status.size.width.0 <= switch.origin.x.0 + 0.5);
+            assert!(bounds(&app, "fixture-status-footer").size.height.0 <= 36.0);
+            assert!(
+                app.screen()
+                    .matches("text:Local fixture · no network or credentials")?
+            );
+            let settings = bounds(&app, "nav-settings");
+            assert!(settings.origin.y.0 > 600.0);
+            assert!(
+                settings.origin.x.0 + settings.size.width.0
+                    <= bounds(&app, "sidebar-narrow").origin.x.0 + 0.5
+            );
+        }
+    }
+    // A wide sidebar can leave room for only one content pane on a desktop.
+    for _ in 0..5 {
+        app.press("id:sidebar-widen")?;
+    }
+    assert!(app.screen().matches("id:shell-sidebar")?);
+    assert!(!app.screen().matches("id:split-pane-widen")?);
+    assert!(!app.screen().matches("id:issues-list-detail-divider")?);
+    Ok(())
+}
+
+#[test]
+fn section_tools_move_between_headers_and_account_survives_collapse() -> Result<(), String> {
+    let mut app = crate::ui_test::start(config(
+        Root::of::<crate::fixtures::WorkspaceRoot>(),
+        Os::MacOs,
+    ))
+    .expect("fixture");
+    app.wait_for("id:shell-sidebar")?;
+    assert!(app.screen().texts().contains(&"Local preview"));
+    assert!(app.screen().matches("id:command-shortcut")?);
+    for _ in 0..5 {
+        app.press("id:sidebar-widen")?;
+    }
+    for (tab, title, action) in [
+        ("nav-team", "Team tracker", "team-refresh"),
+        ("nav-updates", "Activity", "updates-mark-all-read"),
+    ] {
+        app.press(&format!("id:{tab}"))?;
+        for width in [1020.0, 1019.0, 1020.0] {
+            app.set_viewport(Size::new(px(width), px(880.0)))?;
+            let desktop = width >= 1020.0;
+            assert_eq!(
+                app.screen()
+                    .matches(&format!("id:shell-header >> text:{title}"))?,
+                desktop
+            );
+            assert_eq!(
+                app.screen()
+                    .layout_nodes()
+                    .iter()
+                    .filter(|node| node.test_id.as_deref() == Some(action))
+                    .count(),
+                1
+            );
+            let tool = bounds(&app, action);
+            let header = bounds(&app, "shell-header");
+            let bottom = header.origin.y.0 + header.size.height.0;
+            if desktop {
+                assert!(tool.origin.y.0 + tool.size.height.0 <= bottom + 0.5);
+                assert!(
+                    tool.origin.x.0 + tool.size.width.0
+                        <= bounds(&app, "open-command-palette").origin.x.0
+                );
+            } else {
+                assert!(tool.origin.y.0 >= bottom);
+            }
+        }
+    }
+    app.press("id:toggle-sidebar")?;
+    let account = bounds(&app, "shell-account");
+    assert!(account.origin.x.0 + account.size.width.0 <= 64.5);
+    app.press("label:Account · Amina Yusuf")?;
+    app.wait_for("id:settings-logout")?;
+    Ok(())
+}
+
+#[test]
 fn onboarding_enter_moves_to_email_then_secure_input() -> Result<(), String> {
     for os in [Os::MacOs, Os::Linux] {
         let mut app = crate::ui_test::start(config(Root::of::<FixtureOnboardingRoot>(), os))
@@ -135,7 +306,7 @@ fn TeamSearchRoot() -> impl IntoElement {
         .flex_col()
         .child(complete("stale", 1, 0))
         .child(complete("current", 0, 1))
-        .child(secondary::render_settings(context))
+        .child(secondary::render_settings(context, signal(false)))
 }
 
 #[test]

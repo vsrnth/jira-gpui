@@ -8,10 +8,12 @@ mod list;
 mod media;
 mod rich_content;
 mod state;
+mod visuals;
 mod writes;
 
 use confirmation::confirm_action;
 pub(crate) use state::IssueState;
+pub(crate) use visuals::{issue_type as issue_type_label, search_mark};
 
 use std::sync::Arc;
 
@@ -22,6 +24,7 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 use crate::{
+    layout::{ACCENT_TEXT, HAIRLINE, PANEL, SECONDARY_TEXT, SELECTED, SUBTLE},
     live_workspace::{CachedWorkspace, LiveWorkspace},
     workspace::WorkspaceContext,
 };
@@ -374,7 +377,7 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
         .flex_1()
         .min_h(px(0.0))
         .gap_0()
-        .bg(AdaptiveColor::rgb(0xF7F9FC, 0x131923))
+        .bg(SUBTLE)
         .child(dynamic(move || {
             if desktop_rail.get() || (compact_mode.get() && compact_detail_visible.get()) {
                 view().into_element()
@@ -388,8 +391,8 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
                     .px_4()
                     .child(
                         text("Issues")
-                            .text_size(px(22.0))
-                            .font_weight(FontWeight(700)),
+                            .text_size(px(18.0))
+                            .font_weight(FontWeight(600)),
                     )
                     .into_element()
             }
@@ -406,14 +409,21 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
                 .flex_col()
                 .gap_2()
                 .px_4()
-                .pt_4()
-                .pb_3()
+                .pt_3()
+                .pb_2()
+                .border_b_1()
+                .border_color(HAIRLINE)
                 .child(
                     view()
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(view().flex_1().child(search_field(issues_query)))
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(search_field(issues_query)),
+                        )
                         .child(exact_lookup_button(context)),
                 )
                 .child(
@@ -438,45 +448,42 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
                             status_filter,
                         )),
                 )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            text(move || {
-                                let count = issues_context.cached.with(|cache| cache.issues.len());
-                                format!("{count} cached issue{}", if count == 1 { "" } else { "s" })
-                            })
-                            .text_size(px(12.0))
-                            .text_color(move || nsh_base::theme().muted_foreground),
-                        )
-                        .child(dynamic(move || {
-                            if compact_mode.get() {
-                                view().into_element()
-                            } else {
-                                crate::layout::split_pane_controls(
-                                    list_pane_width,
-                                    context.window_width,
-                                )
-                                .into_element()
-                            }
-                        })),
-                )
-                .child(dynamic(move || {
-                    let message = lookup_state.get();
-                    if message.is_empty() {
-                        view().into_element()
-                    } else {
-                        text(message).text_size(px(11.0)).into_element()
-                    }
-                }));
+                .child(when(
+                    move || !desktop_rail.get(),
+                    move || {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(crate::app::cached_issue_count(issues_context, false))
+                            .child(dynamic(move || {
+                                if compact_mode.get() {
+                                    view().into_element()
+                                } else {
+                                    crate::layout::split_pane_controls(
+                                        list_pane_width,
+                                        context.window_width,
+                                    )
+                                    .into_element()
+                                }
+                            }))
+                    },
+                ))
+                .child(when(
+                    move || lookup_state.with(|message| !message.is_empty()),
+                    move || {
+                        text(move || lookup_state.get())
+                            .text_size(px(13.0))
+                            .text_color(SECONDARY_TEXT)
+                    },
+                ));
 
             let list_pane = view()
                 .flex_col()
                 .flex_1()
                 .min_h(px(0.0))
+                .gap(px(5.0))
                 .child(list_toolbar)
                 .child(list::issue_list(
                     issues_context,
@@ -486,24 +493,35 @@ pub fn issues_screen(context: WorkspaceContext, desktop_rail: Signal<bool>) -> i
                     compact_mode,
                     move |id| open_issue_detail(id, issues_context, screen_owner),
                 ));
-            let detail_pane = detail_panel(
-                context,
-                compact_mode,
-                attachments_open,
-                download_busy,
-                download_message,
-            )
-            .into_element();
+            let detail_pane = move || {
+                detail_panel(
+                    context,
+                    compact_mode,
+                    attachments_open,
+                    download_busy,
+                    download_message,
+                )
+                .into_element()
+            };
             if compact_mode.get() {
                 if compact_detail_visible.get() {
-                    detail_pane
+                    detail_pane()
                 } else {
                     list_pane.into_element()
                 }
             } else {
+                let reader = when(
+                    move || {
+                        detail.with(|state| {
+                            state.detail.is_none() && !state.loading && state.error.is_none()
+                        })
+                    },
+                    visuals::empty_reader,
+                )
+                .otherwise(detail_pane);
                 crate::layout::split_panes_body_with_second_max(
                     list_pane,
-                    detail_pane,
+                    reader,
                     list_pane_width,
                     context.window_width,
                     "issues-list-detail-divider",
@@ -517,12 +535,16 @@ fn exact_lookup_button(context: WorkspaceContext) -> impl IntoElement {
     button()
         .test_id("issue-find-key")
         .accessibility_label("Find exact Jira key")
-        .px_3()
-        .py_1()
+        .px_2()
+        .min_h(px(34.0))
+        .items_center()
+        .justify_center()
         .rounded_md()
-        .border_1()
-        .border_color(crate::layout::CONTROL_OUTLINE)
-        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+        .text_color(SECONDARY_TEXT)
+        .text_size(px(13.0))
+        .font_weight(FontWeight(500))
+        .hover(|style| style.bg(SELECTED))
+        .app_class("active:bg-border focus-visible:ring-2 focus-visible:ring-primary")
         .on_press(move || {
             if let Some(key) = normalized_issue_key(&context.issue_state.query.get()) {
                 lookup_key(context, key);
@@ -588,7 +610,7 @@ fn lookup_key(context: WorkspaceContext, key: jira_domain::IssueKey) {
                     ..DetailState::default()
                 },
                 Err(_) => DetailState {
-                    error: Some("Jira could not find that issue.".to_owned()),
+                    error: Some("Jira could not find that issue. Check the key and your access, then try again.".to_owned()),
                     ..DetailState::default()
                 },
             };
@@ -619,19 +641,28 @@ fn publish_lookup(state: IssueState, detail: DetailState) {
 }
 
 fn search_field(query: Signal<String>) -> impl IntoElement {
-    input()
-        .test_id("issues-search")
-        .placeholder("Search issues")
-        .value(move || query.get())
-        .label("Issue key or summary")
+    view()
+        .relative()
         .w_full()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .border_1()
-        .border_color(crate::layout::CONTROL_OUTLINE)
-        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-        .on_change(move |value: &str| query.set(value.to_owned()))
+        .child(
+            input()
+                .test_id("issues-search")
+                .placeholder("Search issues")
+                .value(move || query.get())
+                .label("Issue key or summary")
+                .w_full()
+                .min_h(px(34.0))
+                .pl_8()
+                .pr_2()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(HAIRLINE)
+                .bg(PANEL)
+                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+                .on_change(move |value: &str| query.set(value.to_owned())),
+        )
+        .child(search_mark())
 }
 
 fn cached_detail_for_issue(
@@ -725,41 +756,27 @@ fn status_button(
     value: StatusFilter,
     state: Signal<StatusFilter>,
 ) -> impl IntoElement {
-    let selected = state;
     button()
         .accessibility_label(format!("Filter issues: {label}"))
-        .selected(move || selected.get().is_selected(value))
+        .selected(move || state.get().is_selected(value))
         .selected_style(|style| {
             style
-                .bg(AdaptiveColor::rgb(0x1677D2, 0x0874D6))
-                .text_color(AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF))
+                .bg(SELECTED)
+                .text_color(ACCENT_TEXT)
+                .font_weight(FontWeight(600))
         })
-        .px_3()
-        .py_1()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(move || {
-            if selected.get().is_selected(value) {
-                nsh_base::theme().primary
-            } else {
-                AdaptiveColor::rgb(0xC9D1DD, 0x526071)
-            }
-        })
-        .bg(move || {
-            if state.get().is_selected(value) {
-                AdaptiveColor::rgb(0x1677D2, 0x0874D6)
-            } else {
-                AdaptiveColor::rgb(0xF7F9FC, 0x171F2B)
-            }
-        })
-        .text_color(move || {
-            if state.get().is_selected(value) {
-                AdaptiveColor::rgb(0xFFFFFF, 0xFFFFFF)
-            } else {
-                nsh_base::theme().muted_foreground
-            }
-        })
-        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+        .px(px(6.0))
+        .min_h(px(26.0))
+        .min_w(px(30.0))
+        .justify_center()
+        .items_center()
+        .rounded_md()
+        .text_color(SECONDARY_TEXT)
+        .text_size(px(12.0))
+        .font_weight(FontWeight(500))
+        .app_class(
+            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+        )
         .on_press(move || state.set(state.get().toggle(value)))
         .child(text(label))
 }
@@ -1206,6 +1223,10 @@ fn issue_row(
     let priority = view_model.priority;
     let assignee = view_model.assignee;
     let updated = view_model.updated;
+    let date = updated
+        .split_once(" · ")
+        .map_or(updated.as_str(), |(date, _)| date)
+        .to_owned();
     let issue_id = issue.id;
     let is_selected = computed(move || selected.with(|id| id.as_ref() == Some(&issue_id)));
     view()
@@ -1214,145 +1235,104 @@ fn issue_row(
         .focusable(false)
         .label(format!("Open {issue_key}: {summary}"))
         .tooltip(crate::layout::hint(format!(
-            "{issue_key} · {status} · {assignee}\n{summary}"
+            "{issue_key} · {status} · {assignee} · {updated}\n{summary}"
         )))
         .accessibility_state(move || AccessibilityState {
             selected: is_selected.get(),
             ..AccessibilityState::default()
         })
         .w_full()
-        .items_start()
-        .pl_0()
-        .pr_2()
-        .py_3()
-        .border_b_1()
-        .border_color(move || nsh_base::theme().border)
-        .border_l(px(4.0))
-        .border_l_color(move || {
-            if is_selected.get() {
-                AdaptiveColor::rgb(0x1677D2, 0x42A5F5)
-            } else {
-                nsh_base::theme().background
-            }
-        })
+        .px_2()
+        .py(px(2.0))
         .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-        .bg(move || {
-            if is_selected.get() {
-                AdaptiveColor::rgb(0xE7F1FC, 0x17263B)
-            } else {
-                AdaptiveColor::rgb(0xF7F9FC, 0x131923)
-            }
-        })
-        .text_color(move || nsh_base::theme().foreground)
         .on_press(open)
         .child(
             view()
-                .flex_col()
-                .items_start()
-                .flex_1()
                 .w_full()
-                .min_w(px(0.0))
-                .gap_1()
-                .pl_3()
+                .items_start()
+                .p_3()
+                .gap(px(5.0))
+                .rounded_lg()
+                .border_1()
+                .border_color(move || {
+                    if is_selected.get() {
+                        HAIRLINE
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .bg(move || {
+                    if is_selected.get() {
+                        SELECTED
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .hover(|style| style.bg(move || if is_selected.get() { SELECTED } else { PANEL }))
+                .text_color(move || nsh_base::theme().foreground)
                 .child(
                     view()
                         .flex_row()
                         .flex_wrap()
                         .w_full()
-                        .items_start()
-                        .gap_2()
+                        .items_center()
+                        .justify_between()
+                        .gap_1()
                         .child(
                             view()
+                                .test_id("issue-row-identity")
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
-                                .flex_1()
-                                .min_w(px(0.0))
+                                .flex_shrink_0()
+                                .max_w(relative(1.0))
                                 .gap_2()
                                 .child(
                                     text(issue_key)
-                                        .text_color(move || AdaptiveColor::rgb(0x155A9C, 0x8DBEF0))
-                                        .font_weight(FontWeight(700)),
-                                )
-                                .child(
-                                    text(view_model.issue_type)
-                                        .min_w(px(0.0))
                                         .text_size(px(13.0))
-                                        .text_color(move || {
-                                            if is_selected.get() {
-                                                AdaptiveColor::rgb(0x536075, 0x8B96A8)
-                                            } else {
-                                                nsh_base::theme().muted_foreground
-                                            }
-                                        }),
-                                ),
+                                        .text_color(SECONDARY_TEXT)
+                                        .font_weight(FontWeight(500)),
+                                )
+                                .child(issue_type_label(view_model.issue_type)),
                         )
-                        .child(status_badge(
-                            status,
-                            status_category.as_str(),
-                            "issue-status-badge",
-                        )),
+                        .child(status_badge(status, &status_category, "issue-status-badge")),
                 )
                 .child(
                     text(summary)
                         .w_full()
-                        .text_size(px(17.0))
-                        .font_weight(FontWeight(600)),
+                        .number_of_lines(2u32)
+                        .text_size(px(15.0))
+                        .line_height(nsh_core::LineHeight::Multiple(1.4))
+                        .font_weight(FontWeight(500)),
                 )
                 .child(
                     view()
                         .flex_row()
-                        .flex_wrap()
-                        .gap_3()
-                        .child(text(assignee).text_size(px(13.0)).text_color(move || {
-                            if is_selected.get() {
-                                AdaptiveColor::rgb(0x536075, 0x8B96A8)
-                            } else {
-                                nsh_base::theme().muted_foreground
-                            }
-                        }))
-                        .child(text(priority).text_size(px(13.0)).text_color(move || {
-                            if is_selected.get() {
-                                AdaptiveColor::rgb(0x536075, 0x8B96A8)
-                            } else {
-                                nsh_base::theme().muted_foreground
-                            }
-                        }))
-                        .child(text(updated).text_size(px(13.0)).text_color(move || {
-                            if is_selected.get() {
-                                AdaptiveColor::rgb(0x536075, 0x8B96A8)
-                            } else {
-                                nsh_base::theme().muted_foreground
-                            }
-                        })),
+                        .items_center()
+                        .gap_2()
+                        .w_full()
+                        .text_size(px(12.0))
+                        .text_color(SECONDARY_TEXT)
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex_row()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(text(assignee).max_w(relative(1.0)))
+                                .child(visuals::priority(priority)),
+                        )
+                        .child(
+                            text(date)
+                                .test_id("issue-row-date")
+                                .label(format!("Updated {updated}"))
+                                .tabular_nums()
+                                .flex_shrink_0(),
+                        ),
                 ),
         )
-}
-
-fn status_colors(status: &str, category: &str) -> (AdaptiveColor, AdaptiveColor) {
-    if status.eq_ignore_ascii_case("in review") {
-        (
-            AdaptiveColor::rgb(0xE9E0FF, 0x43309A),
-            AdaptiveColor::rgb(0x5734B8, 0xE7DDFF),
-        )
-    } else if category.eq_ignore_ascii_case("done") || status.eq_ignore_ascii_case("done") {
-        (
-            AdaptiveColor::rgb(0xD8F3E8, 0x075B4B),
-            AdaptiveColor::rgb(0x176748, 0xC8F7E3),
-        )
-    } else if category.trim().eq_ignore_ascii_case("indeterminate")
-        || category.trim().eq_ignore_ascii_case("in progress")
-        || status.eq_ignore_ascii_case("in progress")
-    {
-        (
-            AdaptiveColor::rgb(0xDCEBFA, 0x0756A8),
-            AdaptiveColor::rgb(0x155A9C, 0xFFFFFF),
-        )
-    } else {
-        (
-            AdaptiveColor::rgb(0xE4EAF2, 0x293548),
-            AdaptiveColor::rgb(0x425168, 0xE2E8F1),
-        )
-    }
 }
 
 pub(crate) fn status_badge(
@@ -1361,146 +1341,147 @@ pub(crate) fn status_badge(
     test_id: &'static str,
 ) -> AnyElement {
     let status = status.into();
-    let (background, foreground) = status_colors(status.as_ref(), category);
-    text(status)
+    let dot = if status.eq_ignore_ascii_case("in review") {
+        AdaptiveColor::rgb(0x8053c9, 0xbea2ff)
+    } else if category.eq_ignore_ascii_case("done") || status.eq_ignore_ascii_case("done") {
+        AdaptiveColor::rgb(0x23966c, 0x65cd9d)
+    } else if category.trim().eq_ignore_ascii_case("indeterminate")
+        || category.trim().eq_ignore_ascii_case("in progress")
+        || status.eq_ignore_ascii_case("in progress")
+    {
+        AdaptiveColor::rgb(0x377bdf, 0x74afff)
+    } else {
+        AdaptiveColor::rgb(0x878c98, 0x989da9)
+    };
+    view()
         .test_id(test_id)
+        .flex_row()
+        .gap(px(6.0))
+        .items_center()
         .flex_shrink_0()
         .max_w(relative(1.0))
-        .px_2()
-        .py_1()
-        .rounded(px(6.0))
-        .bg(move || background)
-        .text_size(px(11.0))
-        .font_weight(FontWeight(600))
-        .text_color(move || foreground)
+        .child(
+            view()
+                .w(px(7.0))
+                .h(px(7.0))
+                .rounded_full()
+                .flex_shrink_0()
+                .bg(dot)
+                .accessibility_elements_hidden(true),
+        )
+        .child(
+            text(status)
+                .min_w(px(0.0))
+                .text_size(px(12.0))
+                .text_color(SECONDARY_TEXT)
+                .font_weight(FontWeight(500)),
+        )
         .into_element()
 }
 
 fn linked_issue_section(
     issue: &Issue,
     actions: Signal<crate::workspace::WorkspaceActions>,
-    window_width: Signal<f32>,
-    list_pane_width: Signal<f32>,
-    compact_mode: Memo<bool>,
+    detail_width: Memo<f32>,
     wide_detail_layout: Memo<bool>,
 ) -> AnyElement {
     if issue.parent.is_none() && issue.linked_issues.is_empty() {
         return view().into_element();
     }
-    let section = view()
+    let mut section = view()
         .test_id("issue-detail-linked-issues")
         .role(AccessibilityRole::Group)
         .label("Linked issues")
         .flex_col()
-        .gap_2()
-        .child(
-            text("Linked issues")
-                .text_size(px(15.0))
-                .font_weight(FontWeight(700)),
-        );
-    let mut rows = view()
-        .flex_col()
-        .rounded_md()
-        .border_1()
-        .border_color(move || AdaptiveColor::rgb(0xC9D1DD, 0x526071))
-        .bg(AdaptiveColor::rgb(0xF7F9FC, 0x171F2B))
-        .overflow_hidden();
-    let detail_width = move || {
-        if compact_mode.get() {
-            (window_width.get() - 48.0).max(0.0)
-        } else {
-            (window_width.get()
-                - crate::layout::clamp_split_width(list_pane_width.get(), window_width.get())
-                - 49.0)
-                .max(0.0)
-        }
-    };
+        .child(section_heading("Linked issues"));
     let key_column_width = move || {
         px(if wide_detail_layout.get() {
-            88.0
+            76.0
         } else {
-            (detail_width() * 0.18).clamp(55.0, 110.0)
+            (detail_width.get() * 0.18).clamp(55.0, 110.0)
         })
     };
     let relation_column_width = move || {
         px(if wide_detail_layout.get() {
-            75.0
+            84.0
         } else {
-            (detail_width() * 0.12).clamp(48.0, 72.0)
+            (detail_width.get() * 0.16).clamp(48.0, 84.0)
         })
     };
-    if let Some(parent) = issue.parent.clone() {
-        let target = parent.id.clone();
-        let key = parent.key.to_string();
-        let summary = parent.summary.unwrap_or_default();
-        rows = rows.child(
-            button()
-                .accessibility_label(format!("Open parent issue {key}"))
-                .w_full()
-                .py_2()
-                .px_3()
-                .border_b_1()
-                .border_color(move || nsh_base::theme().border)
-                .on_press(move || (actions.get().open_issue)(target.clone()))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            text(key)
-                                .w(key_column_width)
-                                .font_weight(FontWeight(700))
-                                .text_color(move || AdaptiveColor::rgb(0x155A9C, 0x8DBEF0)),
-                        )
-                        .child(
-                            text("Parent")
-                                .w(relation_column_width)
-                                .text_size(px(11.0))
-                                .text_color(move || nsh_base::theme().muted_foreground),
-                        )
-                        .child(text(summary).flex_1().min_w(px(0.0))),
-                )
-                .into_element(),
-        );
+    let linked_row = |target: IssueId,
+                      key: String,
+                      relationship: String,
+                      summary: Option<String>,
+                      kind: &str| {
+        button()
+            .accessibility_label(format!("Open {kind} issue {key}"))
+            .w_full()
+            .py_2()
+            .border_b_1()
+            .border_color(HAIRLINE)
+            .hover(|style| style.bg(SELECTED))
+            .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+            .on_press(move || (actions.get().open_issue)(target.clone()))
+            .child(
+                view()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        text(key)
+                            .w(key_column_width)
+                            .font_weight(FontWeight(600))
+                            .text_size(px(13.0))
+                            .text_color(ACCENT_TEXT),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .gap_2()
+                            .child(
+                                text(relationship)
+                                    .min_w(relation_column_width)
+                                    .max_w(relative(1.0))
+                                    .flex_shrink_0()
+                                    .text_size(px(12.0))
+                                    .text_color(SECONDARY_TEXT),
+                            )
+                            .child(
+                                text(summary.unwrap_or_default())
+                                    .flex_1()
+                                    .min_w(px(100.0))
+                                    .text_size(px(13.0)),
+                            ),
+                    ),
+            )
+    };
+    if let Some(parent) = &issue.parent {
+        section = section.child(linked_row(
+            parent.id.clone(),
+            parent.key.to_string(),
+            "Parent".to_owned(),
+            parent.summary.clone(),
+            "parent",
+        ));
     }
-    for linked in issue.linked_issues.iter().cloned() {
-        let target = linked.id.clone();
-        let key = linked.key.to_string();
-        let relationship = linked.relationship.clone();
-        let summary = linked.summary.unwrap_or_default();
-        rows = rows.child(
-            button()
-                .accessibility_label(format!("Open linked issue {key}"))
-                .w_full()
-                .py_2()
-                .px_3()
-                .border_b_1()
-                .border_color(move || nsh_base::theme().border)
-                .on_press(move || (actions.get().open_issue)(target.clone()))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            text(key)
-                                .w(key_column_width)
-                                .font_weight(FontWeight(700))
-                                .text_color(move || AdaptiveColor::rgb(0x155A9C, 0x8DBEF0)),
-                        )
-                        .child(
-                            text(relationship)
-                                .w(relation_column_width)
-                                .text_size(px(11.0))
-                                .text_color(move || nsh_base::theme().muted_foreground),
-                        )
-                        .child(text(summary).flex_1().min_w(px(0.0))),
-                )
-                .into_element(),
-        );
+    for linked in &issue.linked_issues {
+        section = section.child(linked_row(
+            linked.id.clone(),
+            linked.key.to_string(),
+            linked.relationship.clone(),
+            linked.summary.clone(),
+            "linked",
+        ));
     }
-    section.child(rows).into_element()
+    section.into_element()
+}
+
+fn section_heading(name: &'static str) -> impl IntoElement {
+    text(name).text_size(px(14.0)).font_weight(FontWeight(600))
 }
 
 fn issue_section_trigger(
@@ -1539,7 +1520,11 @@ fn issue_section_trigger(
                 .flex_row()
                 .items_center()
                 .gap_1()
-                .child(text(format!("{label}  {count}")).font_weight(FontWeight(700)))
+                .child(
+                    text(format!("{label}  {count}"))
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight(600)),
+                )
                 .child(
                     view()
                         .w(px(12.0))
@@ -1737,9 +1722,9 @@ fn detail_panel(
         .flex_1()
         .min_h(px(0.0))
         .gap_0()
-        .pl_8()
-        .pr_4()
-        .pt_4()
+        .bg(PANEL)
+        .px_6()
+        .pt_5()
         .child(dynamic(move || {
             if !compact_mode.get() || !compact_detail_visible.get() {
                 return view().into_element();
@@ -1845,14 +1830,14 @@ fn detail_panel(
                         .unwrap_or_else(|| "Uncategorized".to_owned());
                     let show_distinct_category =
                         !status_category.eq_ignore_ascii_case(&issue.status.name);
+                    let assignee_name = issue_view.assignee.clone();
+                    let reporter_name = issue_view.reporter.clone();
                     let property_rows = [
-                        ("Assignee", issue_view.assignee.clone()),
-                        ("Reporter", issue_view.reporter.clone()),
                         ("Created", issue_view.created.clone()),
                         ("Updated", issue_view.updated.clone()),
                         ("Due date", issue_view.due_date.clone()),
                     ];
-                    let detail_width = move || {
+                    let detail_width = computed(move || {
                         if compact_mode.get() {
                             (window_width.get() - 48.0).max(0.0)
                         } else {
@@ -1864,95 +1849,52 @@ fn detail_panel(
                                 - 49.0)
                                 .max(0.0)
                         }
-                    };
-                    let wide_detail_layout = computed(move || detail_width() >= 1_034.0);
-                    let property_label_width = move || {
-                        let width = if wide_detail_layout.get() {
-                            360.0
-                        } else {
-                            detail_width()
-                        };
-                        px((width * 0.315).clamp(85.0, 190.0))
-                    };
+                    });
+                    // Allow room for a 400pt reading column, a 24pt gutter and the properties.
+                    let wide_detail_layout = computed(move || detail_width.get() >= 728.0);
                     let issue_labels = issue.labels.clone();
-                    let property_table = move || {
-                        view()
-                            .flex_col()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(move || nsh_base::theme().border)
-                            .overflow_hidden()
-                            .child(
-                                view()
-                                    .flex_col()
-                                    .children(property_rows.iter().enumerate().map(
-                                        |(index, (name, value))| {
-                                            view()
-                                                .flex_row()
-                                                .gap_3()
-                                                .items_stretch()
-                                                .py_1()
-                                                .child(
-                                                    text(*name)
-                                                        .w(property_label_width)
-                                                        .flex_shrink_0()
-                                                        .px_3()
-                                                        .text_size(px(13.0))
-                                                        .text_color(move || {
-                                                            nsh_base::theme().muted_foreground
-                                                        })
-                                                        .border_r_1()
-                                                        .border_color(move || {
-                                                            nsh_base::theme().border
-                                                        }),
-                                                )
-                                                .child(
-                                                    text(value.clone())
-                                                        .flex_1()
-                                                        .min_w(px(0.0))
-                                                        .px_3()
-                                                        .text_size(px(13.0)),
-                                                )
-                                                .border_b_1()
-                                                .border_color(move || {
-                                                    if index < 4 {
-                                                        nsh_base::theme().border
-                                                    } else {
-                                                        AdaptiveColor::TRANSPARENT
-                                                    }
-                                                })
-                                        },
-                                    )),
-                            )
-                            .child(
+                    let property_table =
+                        move || {
+                            let row = |name: &'static str, value: AnyElement| {
                                 view()
                                     .flex_row()
-                                    .w_full()
-                                    .flex_wrap()
                                     .items_center()
-                                    .gap_1()
-                                    .border_t_1()
-                                    .border_color(move || nsh_base::theme().border)
+                                    .py_2()
+                                    .border_b_1()
+                                    .border_color(HAIRLINE)
+                                    .gap_3()
                                     .child(
-                                        text("Labels")
-                                            .w(property_label_width)
+                                        text(name)
+                                            .w(px(82.0))
                                             .flex_shrink_0()
-                                            .px_3()
-                                            .text_size(px(13.0))
-                                            .text_color(move || nsh_base::theme().muted_foreground)
-                                            .border_r_1()
-                                            .border_color(move || nsh_base::theme().border),
+                                            .text_color(SECONDARY_TEXT),
                                     )
-                                    .children(issue_labels.iter().map(|label| {
-                                        view()
-                                            .px_2()
-                                            .py_1()
-                                            .rounded(px(10.0))
-                                            .bg(move || nsh_base::theme().muted)
-                                            .child(text(label.clone()).text_size(px(11.0)))
-                                    })),
-                            )
-                    };
+                                    .child(view().flex_1().min_w(px(0.0)).child(value))
+                            };
+                            let labels = view()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap_1()
+                                .child(issue_labels.is_empty().then(|| text("None")))
+                                .children(issue_labels.iter().map(|label| {
+                                    text(label.clone())
+                                        .max_w(relative(1.0))
+                                        .px_2()
+                                        .py(px(2.0))
+                                        .rounded_md()
+                                        .bg(SUBTLE)
+                                        .text_size(px(12.0))
+                                }));
+                            view()
+                                .flex_col()
+                                .text_size(px(13.0))
+                                .child(row("Assignee", visuals::person(&assignee_name)))
+                                .child(row("Reporter", visuals::person(&reporter_name)))
+                                .children(property_rows.iter().map(|(name, value)| {
+                                    row(name, text(value.clone()).into_element())
+                                }))
+                                .child(row("Labels", labels.into_element()))
+                        };
                     let action_controls = if state.complete {
                         view()
                             .test_id("issue-detail-actions")
@@ -1962,7 +1904,7 @@ fn detail_panel(
                             .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .mt_2()
+                            .max_w(relative(1.0))
                             .child(transition_control(
                                 detail,
                                 workspace,
@@ -2023,15 +1965,17 @@ fn detail_panel(
                             .test_id("issue-detail-description")
                             .role(AccessibilityRole::Group)
                             .label("Description")
+                            .max_w(px(680.0))
                             .flex_col()
                             .min_w(px(0.0))
                             .gap_2()
+                            .child(section_heading("Description"))
                             .child(
-                                text("Description")
-                                    .text_size(px(16.0))
-                                    .font_weight(FontWeight(700)),
+                                view()
+                                    .text_size(px(15.0))
+                                    .line_height(nsh_core::LineHeight::Multiple(1.5))
+                                    .child(body),
                             )
-                            .child(body)
                     };
                     let details_section = move || {
                         view()
@@ -2040,145 +1984,125 @@ fn detail_panel(
                             .label("Issue details")
                             .flex_col()
                             .min_w(px(0.0))
-                            .gap_2()
-                            .child(
-                                text("Details")
-                                    .text_size(px(15.0))
-                                    .font_weight(FontWeight(700)),
-                            )
+                            .gap_1()
+                            .child(section_heading("Details"))
                             .child(property_table())
                             .into_element()
                     };
                     let section_issue = issue.clone();
                     let issue_sections = dynamic(move || {
+                        let links = linked_issue_section(
+                            &section_issue,
+                            actions,
+                            detail_width,
+                            wide_detail_layout,
+                        );
+                        let narrative = view()
+                            .test_id("issue-detail-description-column")
+                            .flex_col()
+                            .min_w(px(0.0))
+                            .gap_4()
+                            .child(description_section());
+                        let properties = view()
+                            .test_id("issue-detail-metadata-column")
+                            .flex_col()
+                            .gap_4()
+                            .child(details_section());
                         if wide_detail_layout.get() {
                             view()
                                 .test_id("issue-detail-content-columns")
                                 .flex_row()
                                 .items_start()
                                 .gap_6()
+                                .child(narrative.flex_1().child(links))
                                 .child(
-                                    view()
-                                        .test_id("issue-detail-description-column")
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .child(description_section()),
+                                    properties
+                                        .w(relative(0.4))
+                                        .min_w(px(288.0))
+                                        .max_w(px(360.0))
+                                        .flex_shrink_0(),
                                 )
-                                .child(
-                                    view()
-                                        .test_id("issue-detail-metadata-column")
-                                        .w(px(360.0))
-                                        .flex_shrink_0()
-                                        .flex_col()
-                                        .gap_4()
-                                        .child(details_section())
-                                        .child(linked_issue_section(
-                                            &section_issue,
-                                            actions,
-                                            window_width,
-                                            list_pane_width,
-                                            compact_mode,
-                                            wide_detail_layout,
-                                        )),
-                                )
-                                .into_element()
                         } else {
                             view()
                                 .test_id("issue-detail-content-stacked")
                                 .flex_col()
                                 .gap_4()
-                                .child(
-                                    view()
-                                        .test_id("issue-detail-description-column")
-                                        .child(description_section()),
-                                )
-                                .child(
-                                    view()
-                                        .test_id("issue-detail-metadata-column")
-                                        .flex_col()
-                                        .gap_4()
-                                        .child(details_section())
-                                        .child(linked_issue_section(
-                                            &section_issue,
-                                            actions,
-                                            window_width,
-                                            list_pane_width,
-                                            compact_mode,
-                                            wide_detail_layout,
-                                        )),
-                                )
-                                .into_element()
+                                .child(narrative)
+                                .child(properties.child(links))
                         }
                     });
                     let content = view()
                         .selectable(true)
                         .flex_col()
-                        .gap_4()
+                        .gap_5()
                         .child(
                             view()
                                 .flex_col()
-                                .gap_1()
+                                .gap_3()
+                                .pb_4()
+                                .border_b_1()
+                                .border_color(HAIRLINE)
                                 .child(
-                                    text(format!(
-                                        "{}  /  {}",
-                                        issue.project.name, issue_key_for_breadcrumb
-                                    ))
-                                    .text_size(px(12.0))
-                                    .text_color(move || nsh_base::theme().muted_foreground),
+                                    view()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            text(format!(
+                                                "{}  /  {}",
+                                                issue.project.name, issue_key_for_breadcrumb
+                                            ))
+                                            .test_id("issue-detail-breadcrumb")
+                                            .text_size(px(13.0))
+                                            .text_color(SECONDARY_TEXT),
+                                        )
+                                        .child(rich_content::reader_tools(
+                                            &issue_detail,
+                                            preview_images,
+                                            session_generation,
+                                            context.site_label,
+                                            &detail_view,
+                                        )),
                                 )
                                 .child(
                                     text(issue.summary.clone())
                                         .test_id("issue-detail-heading")
                                         .w_full()
-                                        .mt_1()
-                                        .text_size(px(28.0))
+                                        .text_size(px(25.0))
+                                        .line_height(nsh_core::LineHeight::Multiple(1.25))
                                         .font_weight(FontWeight(700)),
                                 )
                                 .child(
                                     view()
                                         .flex_row()
                                         .flex_wrap()
+                                        .justify_between()
                                         .items_center()
-                                        .gap_2()
-                                        .mt_1()
-                                        .child(status_badge(
-                                            issue.status.name.clone(),
-                                            status_category.as_str(),
-                                            "issue-detail-status-badge",
-                                        ))
-                                        .child(if show_distinct_category {
-                                            text(status_category)
-                                                .text_size(px(11.0))
-                                                .text_color(move || {
-                                                    nsh_base::theme().muted_foreground
-                                                })
-                                                .into_element()
-                                        } else {
-                                            view().into_element()
-                                        })
+                                        .gap_3()
                                         .child(
-                                            text(issue.issue_type.name.clone())
-                                                .text_size(px(12.0))
-                                                .text_color(move || {
-                                                    nsh_base::theme().muted_foreground
-                                                }),
+                                            view()
+                                                .flex_row()
+                                                .flex_wrap()
+                                                .max_w(relative(1.0))
+                                                .items_center()
+                                                .gap_3()
+                                                .child(status_badge(
+                                                    issue.status.name.clone(),
+                                                    status_category.as_str(),
+                                                    "issue-detail-status-badge",
+                                                ))
+                                                .child(show_distinct_category.then(|| {
+                                                    text(status_category)
+                                                        .text_size(px(12.0))
+                                                        .text_color(SECONDARY_TEXT)
+                                                }))
+                                                .child(issue_type_label(issue_view.issue_type))
+                                                .child(visuals::priority(issue_view.priority)),
                                         )
-                                        .child(
-                                            text(issue_view.priority.clone())
-                                                .text_size(px(12.0))
-                                                .text_color(move || {
-                                                    nsh_base::theme().muted_foreground
-                                                }),
-                                        ),
-                                )
-                                .child(action_controls)
-                                .child(rich_content::reader_tools(
-                                    &issue_detail,
-                                    preview_images,
-                                    session_generation,
-                                    context.site_label,
-                                    &detail_view,
-                                )),
+                                        .child(action_controls),
+                                ),
                         )
                         .child(issue_sections)
                         .child(if state.complete {
@@ -2207,9 +2131,9 @@ fn detail_panel(
                         })
                         .child(dynamic(move || {
                             if !comment_options_open.get() {
-                                return view().into_element();
+                                return None;
                             }
-                            comment_options_menu(
+                            Some(comment_options_menu(
                                 &menu_opacity,
                                 &menu_scale,
                                 if comments_open.get() {
@@ -2232,16 +2156,18 @@ fn detail_panel(
                                     comment_composer_open.set(true);
                                     comment_options_open.set(false);
                                 },
-                            )
+                            ))
                         }))
                         .child(dynamic({
                             let comments = std::rc::Rc::new(detail_view.comments.clone());
                             move || {
-                                if state.complete && comments_open.get() {
-                                    rich_content::render_comments(comments.clone(), preview_images)
-                                } else {
-                                    view().into_element()
-                                }
+                                (state.complete && comments_open.get() && !comments.is_empty())
+                                    .then(|| {
+                                        rich_content::render_comments(
+                                            comments.clone(),
+                                            preview_images,
+                                        )
+                                    })
                             }
                         }))
                         .child(if state.complete {
@@ -2590,6 +2516,18 @@ mod accessibility_fixture_tests {
                     .unwrap_or_else(|| panic!("fixture layout includes {id}"))
                     .bounds
             };
+            let breadcrumb = bounds("issue-detail-breadcrumb");
+            let tools = bounds("issue-reader-tools");
+            let heading = bounds("issue-detail-heading");
+            assert!(
+                tools.origin.x.0 >= breadcrumb.origin.x.0 + breadcrumb.size.width.0
+                    && tools.origin.x.0 + tools.size.width.0 <= width - 23.0
+                    && breadcrumb.origin.y.0 >= tools.origin.y.0
+                    && breadcrumb.origin.y.0 + breadcrumb.size.height.0
+                        <= tools.origin.y.0 + tools.size.height.0 + 1.0
+                    && tools.origin.y.0 + tools.size.height.0 <= heading.origin.y.0,
+                "reader tools share the breadcrumb row above the title at {width}pt"
+            );
             let description = bounds("issue-detail-description-column");
             let metadata = bounds("issue-detail-metadata-column");
             let description_body = bounds("issue-detail-description");
@@ -2598,9 +2536,28 @@ mod accessibility_fixture_tests {
                 "description remains inside the content pane at {width}pt"
             );
             if side_by_side {
+                let actions = bounds("issue-detail-actions");
+                let status = bounds("issue-detail-status-badge");
+                assert!(
+                    actions.origin.x.0 >= status.origin.x.0 + status.size.width.0
+                        && status.origin.y.0 >= actions.origin.y.0
+                        && status.origin.y.0 + status.size.height.0
+                            <= actions.origin.y.0 + actions.size.height.0 + 1.0,
+                    "the status and Jira actions share a row on desktop"
+                );
+                let links = bounds("issue-detail-linked-issues");
+                assert!((400.0..=681.0).contains(&description_body.size.width.0));
+                assert!((288.0..=361.0).contains(&metadata.size.width.0));
+                assert!(
+                    (links.origin.x.0 - description_body.origin.x.0).abs() <= 1.0
+                        && links.origin.y.0
+                            >= description_body.origin.y.0 + description_body.size.height.0
+                        && links.origin.x.0 + links.size.width.0 <= metadata.origin.x.0,
+                    "linked summaries use the reading column below the description"
+                );
                 assert!(
                     (description.origin.y.0 - metadata.origin.y.0).abs() <= 1.0,
-                    "wide panes place Details and Linked issues beside Description"
+                    "wide panes place Details beside Description"
                 );
                 assert!(
                     metadata.origin.x.0 >= description.origin.x.0 + description.size.width.0 - 1.0,
@@ -2745,7 +2702,7 @@ mod accessibility_fixture_tests {
         ));
         view()
             .test_id("issue-row-alignment-fixture")
-            .w(px(720.0))
+            .w_full()
             .flex_col()
             .children(
                 crate::sample_data::fixture_issues(crate::sample_data::FixtureData::Worst)
@@ -2823,6 +2780,126 @@ mod accessibility_fixture_tests {
                 }
                 comment_options_menu(&opacity, &scale, "View comments", false, || {}, || {})
             }))
+    }
+
+    #[test]
+    fn desktop_summary_clamps_only_the_preview_and_opens_the_full_title() -> Result<(), String> {
+        let mut config = EngineConfig::new(Root::of::<crate::fixtures::StressRoot>());
+        config.viewport = Size::new(px(1536.0), px(960.0));
+        config.environment.window = config.viewport;
+        config.environment.os = nsh_core::platform::Os::MacOs;
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        let mut app = crate::ui_test::start(config).expect("isolated desktop fixture");
+        let issue =
+            crate::sample_data::fixture_issues(crate::sample_data::FixtureData::Worst).remove(0);
+        let row = format!("label:Open {}: {}", issue.key, issue.summary);
+        app.wait_for(&row)?;
+        let nodes = app.screen().layout_nodes();
+        let preview = nodes
+            .iter()
+            .filter_map(|node| node.text.as_ref())
+            .find(|text| text.text.text == issue.summary)
+            .expect("long preview");
+        assert_eq!(preview.text.max_lines, 2);
+        assert_eq!(preview.text.ellipsize, nsh_core::EllipsizeMode::Tail);
+        assert!((21.0..=43.0).contains(&preview.content.size.height.0));
+        let updated = crate::presentation::format_timestamp(issue.updated_at);
+        let date = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("issue-row-date"))
+            .expect("abbreviated local date");
+        assert_eq!(
+            date.text.as_ref().expect("date text").text.text,
+            updated.split_once(" · ").expect("local timestamp").0
+        );
+        assert!(
+            (date.bounds.origin.x.0 + date.bounds.size.width.0
+                - preview.content.origin.x.0
+                - preview.content.size.width.0)
+                .abs()
+                <= 1.0,
+            "the date is aligned with the right edge of the preview"
+        );
+        app.hover(&row)?;
+        app.wait(std::time::Duration::from_millis(600))?;
+        assert!(
+            app.screen()
+                .texts()
+                .iter()
+                .any(|hint| hint.contains(&updated) && hint.ends_with(&issue.summary))
+        );
+        app.press(&row)?;
+        app.wait_for("id:issue-detail-heading")?;
+        assert!(app.screen().matches("label:Open linked issue STRESS-2")?);
+        let detail_nodes = app.screen().layout_nodes();
+        let linked = &issue.linked_issues[0];
+        let text_bounds = |label: &str| {
+            detail_nodes
+                .iter()
+                .find(|node| node.text.as_ref().is_some_and(|t| t.text.text == label))
+                .expect("linked issue text")
+                .bounds
+        };
+        let relation = text_bounds(&linked.relationship);
+        let summary = text_bounds(linked.summary.as_deref().expect("fixture link summary"));
+        assert!(
+            relation.size.height.0 <= 40.0
+                && summary.origin.y.0 >= relation.origin.y.0 + relation.size.height.0
+                && (summary.origin.x.0 - relation.origin.x.0).abs() <= 1.0,
+            "long relationships wrap above the summary: {relation:?}, {summary:?}"
+        );
+        let title = detail_nodes
+            .into_iter()
+            .find(|node| node.test_id.as_deref() == Some("issue-detail-heading"))
+            .and_then(|node| node.text)
+            .expect("full issue title");
+        assert_eq!(title.text.text, issue.summary);
+        assert_eq!(title.text.max_lines, 0);
+        assert!(title.content.size.height.0 > preview.content.size.height.0);
+        Ok(())
+    }
+
+    #[test]
+    fn long_status_wraps_below_the_issue_identity_in_narrow_lists() -> Result<(), String> {
+        for width in [280.0, 320.0, 355.0] {
+            let mut config = EngineConfig::new(Root::of::<IssueRowAlignmentFixture>());
+            config.viewport = Size::new(px(width), px(1_200.0));
+            config.environment.window = config.viewport;
+            let mut app = crate::ui_test::start(config).expect("local stress fixture");
+            app.wait_for("id:issue-row-STRESS-1284")?;
+            assert!(
+                app.screen()
+                    .matches("id:issue-row-STRESS-2 >> text:No priority")?
+            );
+            assert!(app.screen().matches(
+                "id:issue-row-STRESS-1284 >> text:Waiting for security and accessibility review"
+            )?);
+            let nodes = app.screen().layout_nodes();
+            let bounds = |id: &str| {
+                nodes
+                    .iter()
+                    .find(|node| node.test_id.as_deref() == Some(id) && !node.hidden)
+                    .unwrap_or_else(|| panic!("visible {id}"))
+                    .bounds
+            };
+            let identity = bounds("issue-row-identity");
+            let badge = bounds("issue-status-badge");
+            for label in ["STRESS-1284", "Story"] {
+                let text = nodes
+                    .iter()
+                    .find(|node| {
+                        !node.hidden && node.text.as_ref().is_some_and(|t| t.text.text == label)
+                    })
+                    .unwrap_or_else(|| panic!("visible {label}"))
+                    .bounds;
+                assert!(text.size.width.0 > 0.0 && text.origin.x.0 >= 0.0);
+                assert!(text.origin.x.0 + text.size.width.0 <= width);
+                assert!(text.origin.y.0 + text.size.height.0 <= badge.origin.y.0 + 1.0);
+            }
+            assert!(badge.origin.y.0 >= identity.origin.y.0 + identity.size.height.0 - 1.0);
+            assert!(badge.origin.x.0 + badge.size.width.0 <= width && badge.size.height.0 > 0.0);
+        }
+        Ok(())
     }
 
     #[test]
@@ -3279,6 +3356,21 @@ mod accessibility_fixture_tests {
     }
 }
 
+fn issue_action(label: &'static str) -> nsh_base::ButtonElement {
+    button()
+        .accessibility_label(label)
+        .px_2()
+        .min_h(px(30.0))
+        .justify_center()
+        .items_center()
+        .rounded_md()
+        .bg(SUBTLE)
+        .text_size(px(13.0))
+        .font_weight(FontWeight(500))
+        .hover(|style| style.bg(SELECTED))
+        .app_class("active:bg-border focus-visible:ring-2 focus-visible:ring-primary")
+}
+
 fn watch_control(context: WorkspaceContext) -> impl IntoElement {
     let state = context.issue_state;
     let watch = state.watch;
@@ -3305,15 +3397,7 @@ fn watch_control(context: WorkspaceContext) -> impl IntoElement {
         match watch.get() {
             WatchState::Idle => {
                 let label = "Load watch status";
-                button()
-                    .accessibility_label(label)
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(move || AdaptiveColor::rgb(0xC9D1DD, 0x687486))
-                    .bg(AdaptiveColor::rgb(0xF7F9FC, 0x171D28))
-                    .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+                issue_action(label)
                     .on_press(move || {
                         let Some(workspace) = workspace.get() else {
                             watch.set(WatchState::Error {
@@ -3539,15 +3623,7 @@ fn transition_control(
         match state_now {
             TransitionState::Idle => {
                 let label = "Change status";
-                button()
-                    .accessibility_label(label)
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(move || AdaptiveColor::rgb(0xC9D1DD, 0x687486))
-                    .bg(AdaptiveColor::rgb(0xF7F9FC, 0x171D28))
-                    .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+                issue_action(label)
                     .on_press(move || {
                         let Some(workspace) = workspace.get() else {
                             state.set(TransitionState::Error {
@@ -3747,15 +3823,7 @@ fn assignee_control(context: WorkspaceContext) -> impl IntoElement {
         match state_now {
             AssigneeState::Idle => {
                 let label = "Change assignee";
-                button()
-                    .accessibility_label(label)
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(move || AdaptiveColor::rgb(0xC9D1DD, 0x687486))
-                    .bg(AdaptiveColor::rgb(0xF7F9FC, 0x171D28))
-                    .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+                issue_action(label)
                     .on_press(move || {
                         state.set(AssigneeState::Choosing {
                             issue_id: issue_id.clone(),

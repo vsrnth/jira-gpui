@@ -24,42 +24,92 @@ pub(super) struct Launcher {
     pub generation: Signal<u64>,
 }
 
+fn reader_action(
+    compact: bool,
+    label: &'static str,
+    id: &'static str,
+    path: &'static str,
+    action: impl Fn() + 'static,
+) -> AnyElement {
+    // The independent reader has its own full-width, text-labelled toolbar.
+    if !compact {
+        return tool_button(label, id, action);
+    }
+    view()
+        .test_id(id)
+        .role(AccessibilityRole::Button)
+        .focusable(true)
+        .label(label)
+        .tooltip(crate::layout::hint(label))
+        .w(px(28.0))
+        .h(px(28.0))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .app_class(
+            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+        )
+        .child(crate::issues::visuals::mark(
+            path,
+            16.0,
+            1.5,
+            crate::layout::SECONDARY_TEXT,
+        ))
+        .on_press(move |_: &()| action())
+        .into_element()
+}
+
 pub(super) fn actions(reader: Rc<Reader>, launch: Option<Launcher>) -> AnyElement {
     let find_open = signal(false);
     let key = reader.key.clone();
     let summary = reader.summary.clone();
     let find = reader.clone();
     let failed = signal(false);
+    let compact = launch.is_some();
     view()
+        .test_id("issue-reader-tools")
+        .role(AccessibilityRole::Group)
+        .label("Issue tools")
         .flex_row()
         .flex_wrap()
         .items_center()
-        .gap_1()
-        .child(tool_button("Find / Select", "issue-find", move || {
-            find_open.set(true)
-        }))
-        .child(tool_button("Copy key", "issue-copy-key", move || {
-            set_clipboard(key.clone())
-        }))
-        .child(tool_button(
-            "Copy summary",
-            "issue-copy-summary",
+        .gap(px(if compact { 2.0 } else { 4.0 }))
+        .child(reader_action(
+            compact, "Find / Select", "issue-find",
+            "M11.5 6.75a4.75 4.75 0 1 1-9.5 0a4.75 4.75 0 1 1 9.5 0ZM10.25 10.25L14 14",
+            move || find_open.set(true),
+        ))
+        .child(reader_action(
+            compact, "Copy key", "issue-copy-key",
+            "M6.25 2L4.25 14M11.75 2L9.75 14M2.5 5.5H14M2 10.5H13.5",
+            move || set_clipboard(key.clone()),
+        ))
+        .child(reader_action(
+            compact, "Copy summary", "issue-copy-summary",
+            "M4 10H3Q1.5 10 1.5 8.5V3Q1.5 1.5 3 1.5H8.5Q10 1.5 10 3V4M7.5 6H13Q14.5 6 14.5 7.5V13Q14.5 14.5 13 14.5H7.5Q6 14.5 6 13V7.5Q6 6 7.5 6Z",
             move || set_clipboard(summary.clone()),
         ))
         .child(reader.url.clone().map(|url| {
-            tool_button("Copy Jira URL", "issue-copy-url", move || {
-                set_clipboard(url.clone())
-            })
+            reader_action(
+                compact, "Copy Jira URL", "issue-copy-url",
+                "M6.5 9.5L9.5 6.5M5 7L3 9A3 3 0 0 0 7 13L9 11M7 5L9 3A3 3 0 0 1 13 7L11 9",
+                move || set_clipboard(url.clone()),
+            )
         }))
         .child(launch.map(|Launcher { images, generation }| {
             let session = generation.get();
-            tool_button("Open in window", "issue-open-window", move || {
-                if generation.try_get() == Some(session) {
-                    failed.set(!open(reader.clone(), images.get(), generation, session));
-                }
-            })
+            reader_action(
+                compact, "Open in window", "issue-open-window",
+                "M6.5 3H3.5Q2 3 2 4.5V12.5Q2 14 3.5 14H11.5Q13 14 13 12.5V9.5M9 2H14V7M14 2L7.5 8.5",
+                move || {
+                    if generation.try_get() == Some(session) {
+                        failed.set(!open(reader.clone(), images.get(), generation, session));
+                    }
+                },
+            )
         }))
-        .child(when(failed, || text("Could not open the issue window.")))
+        .child(when(failed, || text("Could not open the issue window. Try again.").text_size(px(13.0))))
         .child(when(find_open, move || {
             find::dialog(&find, find_open).into_element()
         }))

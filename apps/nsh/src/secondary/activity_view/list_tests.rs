@@ -47,7 +47,7 @@ fn LargeActivity() -> impl IntoElement {
         });
     });
     context.users.set(sample_data::sample_users());
-    render_updates(context)
+    render_updates(context, signal(false))
 }
 
 #[component]
@@ -60,7 +60,7 @@ fn ExpandableActivity() -> impl IntoElement {
     second.kind = jira_domain::UpdateKind::IssueAddedToView;
     cache.events.insert(1, second);
     context.cached.set(cache);
-    render_updates(context)
+    render_updates(context, signal(false))
 }
 
 #[component]
@@ -71,7 +71,7 @@ fn LargeTeam() -> impl IntoElement {
         .set(nsh_core::element::window().width.0);
     context.team_cached.set(tickets());
     context.users.set(sample_data::sample_users());
-    render_team(context)
+    render_team(context, signal(false))
 }
 
 fn start(root: Root, width: f32) -> nsh_testing::Headless {
@@ -209,6 +209,76 @@ fn desktop(root: Root, width: f32) -> nsh_testing::Headless {
     config.environment.os = nsh_core::platform::Os::MacOs;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     crate::ui_test::start(config).expect("isolated desktop fixture")
+}
+
+#[component]
+fn KeyboardReadAction() -> impl IntoElement {
+    let count = signal(0);
+    view()
+        .items_start()
+        .child(activity_mark_read_button(
+            MarkReadLocation::List,
+            vec![EventId::new("local-only").expect("valid fixture ID")],
+            Rc::new(move |ids, read, cue| {
+                assert!(read && cue.is_none());
+                assert_eq!(ids.len(), 1);
+                count.update(|marked| *marked += 1);
+            }),
+            Some(Rc::new(|| panic!("keyboard activation must not animate"))),
+        ))
+        .child(text(move || format!("Read actions: {}", count.get())))
+}
+
+#[test]
+fn activity_read_action_is_keyboard_reachable_and_fires_once() -> Result<(), String> {
+    let mut app = desktop(Root::of::<KeyboardReadAction>(), 320.0);
+    app.wait_for("role:button[Mark read]")?;
+    let action = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|n| n.test_id.as_deref() == Some("update-mark-read"))
+        .expect("read action");
+    assert!((28.0..=32.0).contains(&action.bounds.size.width.0));
+    assert!((28.0..=32.0).contains(&action.bounds.size.height.0));
+    app.hover("id:update-mark-read")?;
+    app.run_for(Duration::from_millis(650))?;
+    assert!(app.screen().matches("text:Mark read")?);
+    app.press_key("tab")?;
+    app.press_key("enter")?;
+    assert!(app.screen().matches("text:Read actions: 1")?);
+    Ok(())
+}
+
+#[test]
+fn empty_activity_reader_prompt_stays_centered_until_selection() -> Result<(), String> {
+    let mut app = desktop(Root::of::<LargeActivity>(), 1280.0);
+    app.wait_for("label:Select an activity to read its local issue details")?;
+    let nodes = app.screen().layout_nodes();
+    let bounds = |id| {
+        nodes
+            .iter()
+            .find(|n| n.test_id.as_deref() == Some(id) && !n.hidden)
+            .expect("visible reader")
+            .bounds
+    };
+    let pane = bounds("update-reading-empty");
+    let prompt = bounds("activity-reader-prompt");
+    let centered = |start: Points, length: Points| start.0 + length.0 * 0.5;
+    assert!(
+        (centered(pane.origin.x, pane.size.width) - centered(prompt.origin.x, prompt.size.width))
+            .abs()
+            < 3.0
+    );
+    assert!(
+        (centered(pane.origin.y, pane.size.height) - centered(prompt.origin.y, prompt.size.height))
+            .abs()
+            < 50.0
+    );
+    app.press("id:update-select-issue >> nth=0")?;
+    app.wait_for("id:update-reading-pane")?;
+    assert!(!app.screen().matches("id:activity-reader-prompt")?);
+    Ok(())
 }
 
 #[test]

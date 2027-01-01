@@ -96,7 +96,6 @@ fn review_draft(app: &mut Headless) -> Result<(), String> {
     app.wait_for("id:updates-toolbar")?;
     app.press("id:nav-issues")?;
     assert!(app.screen().selected(PACKAGE)?);
-    app.scroll("id:issue-detail-heading", px(HEIGHT))?;
     assert_eq!(
         app.screen().input_text("id:issue-comment-text")?,
         Some(DRAFT)

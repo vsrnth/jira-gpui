@@ -2,20 +2,24 @@ use std::rc::Rc;
 
 use jira_domain::{Issue, IssueId, Timestamp};
 use nsh_base::{
-    DataTableCellClass, DataTableClasses, DataTableColumn, DataTableRows, DataTableSelection,
-    DataTableSort, DataTableSortDirection, DataTableStyles, button, data_table,
+    DataTableClasses, DataTableColumn, DataTableRows, DataTableSelection, DataTableSort,
+    DataTableSortDirection, button, data_table,
 };
-use nsh_core::{element::Style, prelude::*};
+use nsh_core::prelude::*;
 
-use crate::workspace::WorkspaceContext;
+use crate::{
+    layout::{ACCENT_TEXT, HAIRLINE, PANEL, SECONDARY_TEXT, SELECTED, SUBTLE},
+    workspace::WorkspaceContext,
+};
 
-use super::detail_pair;
 use super::team::{TeamSort, TeamSortDirection, TeamSortField, TeamTicketRow, team_ticket_rows};
+use super::{action_button, compact_header, detail_pair};
 
 const TEAM_ROW_HEIGHT: f32 = 44.0;
+const CELL_INSET: f32 = 6.0;
 
 /// Sortable in-progress tickets with a read-only local detail pane.
-pub(crate) fn render_team(context: WorkspaceContext) -> AnyElement {
+pub(crate) fn render_team(context: WorkspaceContext, desktop_rail: Signal<bool>) -> AnyElement {
     let sort = signal(TeamSort::default());
     let table_width = context.team_width;
     let cached = context.team_cached;
@@ -27,40 +31,8 @@ pub(crate) fn render_team(context: WorkspaceContext) -> AnyElement {
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .flex_wrap()
-                .justify_between()
-                .gap_3()
-                .px_5()
-                .py_2()
-                .border_b_1()
-                .border_color(move || nsh_base::theme().border)
-                .child(
-                    view().flex_col().gap_1().child(
-                        text("Team tracker")
-                            .test_id("team-title")
-                            .text_size(px(20.0))
-                            .font_weight(FontWeight(600)),
-                    ),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(team_action_button("Configure team", "team-configure", {
-                            let actions = actions.clone();
-                            move || (actions.open_team_settings)()
-                        }))
-                        .child(team_action_button("Refresh", "team-refresh", {
-                            let actions = actions.clone();
-                            move || (actions.refresh_team)()
-                        })),
-                ),
-        )
+        .bg(PANEL)
+        .child(compact_header(desktop_rail, move || team_header(context)))
         .child(dynamic(move || {
             let rows = cached.with(|cache| {
                 context.users.with(|users| {
@@ -129,22 +101,36 @@ pub(crate) fn render_team(context: WorkspaceContext) -> AnyElement {
         .into_element()
 }
 
-fn team_action_button(
-    label: &'static str,
-    id: &'static str,
-    action: impl Fn() + 'static,
-) -> AnyElement {
-    button()
-        .test_id(id)
-        .accessibility_label(label)
-        .rounded_md()
-        .border_1()
-        .border_color(move || nsh_base::theme().border)
-        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-        .px_3()
-        .py_2()
-        .child(text(label))
-        .on_press(move |_: &()| action())
+pub(crate) fn team_header(context: WorkspaceContext) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .flex_wrap()
+        .gap_4()
+        .child(
+            text("Team tracker")
+                .role(AccessibilityRole::Header)
+                .test_id("team-title")
+                .text_size(px(16.0))
+                .font_weight(FontWeight(600)),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .flex_wrap()
+                .gap_1()
+                .child(super::toolbar_action(
+                    "Configure team",
+                    "team-configure",
+                    move || (context.actions.get().open_team_settings)(),
+                ))
+                .child(super::toolbar_action(
+                    "Refresh",
+                    "team-refresh",
+                    move || (context.actions.get().refresh_team)(),
+                )),
+        )
         .into_element()
 }
 
@@ -167,7 +153,7 @@ mod compact_header_geometry_tests {
         context
             .window_width
             .set(nsh_core::element::window().width.0);
-        render_team(context)
+        render_team(context, signal(false))
     }
 
     #[test]
@@ -253,6 +239,7 @@ fn team_table_pane(
     let table = team_table(rows, selected, sort);
     view()
         .test_id("team-list-pane")
+        .bg(SUBTLE)
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
@@ -276,8 +263,8 @@ fn team_table_pane(
                         )
                         .child(
                             text(format!("Configured members: {member_count}"))
-                                .text_size(px(12.0))
-                                .text_color(move || nsh_base::theme().muted_foreground),
+                                .text_size(px(13.0))
+                                .text_color(SECONDARY_TEXT),
                         ),
                 )
                 .child(crate::layout::split_pane_controls(
@@ -326,31 +313,6 @@ fn team_table(
         selection.row = Some(row as u32);
         selection
     });
-    let row_classes = rows
-        .iter()
-        .enumerate()
-        .map(|(row, _)| {
-            let mut class = String::from("border-b border-border");
-            if Some(row) == selection_index {
-                class.push_str(" bg-blue-100 dark:bg-blue-950 text-blue-950 dark:text-blue-50");
-            }
-            class.into()
-        })
-        .collect::<Vec<SharedString>>();
-    let cell_classes = selection_index
-        .map(|row| {
-            (0..4)
-                .map(|column| {
-                    let mut cell = DataTableCellClass::default();
-                    cell.row = row as u32;
-                    cell.column = column;
-                    cell.class =
-                        "bg-blue-100 dark:bg-blue-950 text-blue-950 dark:text-blue-50".into();
-                    cell
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
     let mut table_sort = DataTableSort::default();
     table_sort.key = match sort.get().field {
         TeamSortField::Ticket => "ticket",
@@ -377,6 +339,15 @@ fn team_table(
         .accessibility_label("In-progress team tickets")
         .app_class("focus-within:ring-2 focus-within:ring-primary")
         .row_height(px(TEAM_ROW_HEIGHT))
+        .render_header_cell(|cell| {
+            view().pl(px(CELL_INSET)).child(
+                text(cell.title.clone())
+                    .number_of_lines(1)
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight(600))
+                    .text_color(SECONDARY_TEXT),
+            )
+        })
         .render_cell(|cell| {
             let label = text(cell.text.clone())
                 .number_of_lines(1)
@@ -384,46 +355,42 @@ fn team_table(
                 .min_w(px(0.0))
                 .h(px(TEAM_ROW_HEIGHT))
                 .line_height(nsh_core::LineHeight::from(px(TEAM_ROW_HEIGHT)));
-            if cell.key.as_ref() == "age" {
-                label
-            } else {
-                label.tooltip(crate::layout::hint(cell.text.to_string()))
-            }
+            let label = match cell.key.as_ref() {
+                "ticket" => label
+                    .font_weight(FontWeight(600))
+                    .text_color(if cell.selected {
+                        ACCENT_TEXT
+                    } else {
+                        SECONDARY_TEXT
+                    }),
+                "summary" if cell.selected => label.font_weight(FontWeight(600)),
+                "age" => label.tabular_nums().text_color(SECONDARY_TEXT),
+                _ => label,
+            };
+            view()
+                .w_full()
+                .min_w(px(0.0))
+                .px(px(CELL_INSET))
+                .bg(if cell.selected {
+                    SELECTED
+                } else {
+                    AdaptiveColor::TRANSPARENT
+                })
+                .child(
+                    label
+                        .text_size(px(13.0))
+                        .tooltip(crate::layout::hint(cell.text.to_string())),
+                )
         })
         .columns(columns)
         .data(values)
         .classes(|| {
             let mut classes = DataTableClasses::default();
-            classes.root = Some("border border-border rounded-md bg-background".into());
-            classes.header = Some("bg-muted".into());
+            classes.header = Some("border-b border-border".into());
+            classes.row_hover = Some("bg-muted".into());
             classes.cell = Some("text-foreground".into());
             classes
         })
-        .styles(|| {
-            let mut styles = DataTableStyles::default();
-            styles.row = Some(nsh_base::text_view::PartStyle(Style::from(
-                nsh_core::element::StyleRefinement::default()
-                    .border_b_1()
-                    .border_color(AdaptiveColor::rgb(0xE4E7EB, 0x30363D)),
-            )));
-            styles.row_selected = Some(nsh_base::text_view::PartStyle(Style::from(
-                nsh_core::element::StyleRefinement::default()
-                    .bg(AdaptiveColor::rgb(0xE7F1FC, 0x1B3045))
-                    .text_color(AdaptiveColor::rgb(0x172B4D, 0xEAF2FB)),
-            )));
-            styles.header_cell = Some(nsh_base::text_view::PartStyle(Style::from(
-                nsh_core::element::StyleRefinement::default()
-                    .px_2()
-                    .py_1()
-                    .text_color(AdaptiveColor::rgb(0x536075, 0xA1A1A1)),
-            )));
-            styles.cell = Some(nsh_base::text_view::PartStyle(Style::from(
-                nsh_core::element::StyleRefinement::default().px_2(),
-            )));
-            styles
-        })
-        .row_classes(row_classes)
-        .cell_classes(cell_classes)
         .sort(Some(table_sort))
         .selection(selection)
         .on_selection_change(move |next: &Option<DataTableSelection>| {
@@ -476,6 +443,7 @@ fn empty_team_detail(configured: bool) -> AnyElement {
         .flex_1()
         .justify_center()
         .items_center()
+        .p_4()
         .gap_2()
         .child(
             text(if configured {
@@ -487,11 +455,12 @@ fn empty_team_detail(configured: bool) -> AnyElement {
         )
         .child(
             text(if configured {
-                "Refresh after the team issue cache is available."
+                "Refresh to check for new team issues."
             } else {
                 "Choose teammates in Settings to see their work."
             })
-            .text_size(px(13.0)),
+            .text_size(px(13.0))
+            .text_color(SECONDARY_TEXT),
         )
         .into_element()
 }
@@ -545,8 +514,10 @@ fn compact_team_list(
             .px_4()
             .py_3()
             .border_b_1()
-            .border_color(move || nsh_base::theme().border)
-            .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+            .border_color(HAIRLINE)
+            .app_class(
+                "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+            )
             .child(
                 view()
                     .flex_row()
@@ -555,23 +526,26 @@ fn compact_team_list(
                     .w_full()
                     .gap_2()
                     .child(
-                        text(move || row.with(|row| row.key.clone())).font_weight(FontWeight(600)),
+                        text(move || row.with(|row| row.key.clone()))
+                            .font_weight(FontWeight(600))
+                            .text_color(ACCENT_TEXT),
                     )
                     .child(
                         text(move || row.with(|row| row.age.clone()))
-                            .text_size(px(12.0))
-                            .text_color(move || nsh_base::theme().muted_foreground),
+                            .text_size(px(13.0))
+                            .text_color(SECONDARY_TEXT),
                     ),
             )
             .child(dynamic(move || {
                 text(row.with(|row| row.summary.clone()))
                     .tooltip(crate::layout::hint(label()))
-                    .font_weight(FontWeight(500))
+                    .font_weight(FontWeight(600))
+                    .text_size(px(15.0))
             }))
             .child(
                 text(move || row.with(|row| format!("{} · {}", row.assignee, row.latest_update)))
-                    .text_size(px(12.0))
-                    .text_color(move || nsh_base::theme().muted_foreground),
+                    .text_size(px(13.0))
+                    .text_color(SECONDARY_TEXT),
             )
             .on_press(move |_: &()| selected.set(Some(row.with(|row| row.issue_id.clone()))))
     })
@@ -583,6 +557,7 @@ fn compact_team_list(
     .estimated_item_size(px(96.0))
     .bounces(|| !reduce_motion())
     .test_id("team-compact-list")
+    .bg(SUBTLE)
     .flex_1()
     .min_h(px(0.0))
     .into_element()
@@ -605,16 +580,16 @@ fn team_issue_detail(
                 .gap_2()
                 .py_2()
                 .border_b_1()
-                .border_color(move || nsh_base::theme().border)
+                .border_color(HAIRLINE)
                 .child(
                     text(linked.key.to_string())
                         .font_weight(FontWeight(600))
-                        .text_color(move || nsh_base::theme().primary),
+                        .text_color(ACCENT_TEXT),
                 )
                 .child(
                     text(linked.relationship.clone())
-                        .text_size(px(12.0))
-                        .text_color(move || nsh_base::theme().muted_foreground),
+                        .text_size(px(13.0))
+                        .text_color(SECONDARY_TEXT),
                 )
                 .child(
                     text(linked.summary.clone().unwrap_or_default())
@@ -623,8 +598,8 @@ fn team_issue_detail(
                 )
                 .child(
                     text(linked.status.clone().unwrap_or_default())
-                        .text_size(px(12.0))
-                        .text_color(move || nsh_base::theme().muted_foreground),
+                        .text_size(px(13.0))
+                        .text_color(SECONDARY_TEXT),
                 )
                 .into_element()
         })
@@ -654,6 +629,7 @@ fn team_issue_detail(
     scroll()
         .bounces(|| !reduce_motion())
         .test_id("team-issue-detail")
+        .bg(PANEL)
         .role(AccessibilityRole::Group)
         .label(format!("{key}: {}", issue.summary))
         .flex_1()
@@ -677,18 +653,14 @@ fn team_issue_detail(
                                 .child(
                                     text(issue.project.name.clone())
                                         .text_size(px(13.0))
-                                        .text_color(move || nsh_base::theme().muted_foreground),
+                                        .text_color(SECONDARY_TEXT),
                                 )
-                                .child(
-                                    text("/")
-                                        .text_size(px(13.0))
-                                        .text_color(move || nsh_base::theme().muted_foreground),
-                                )
+                                .child(text("/").text_size(px(13.0)).text_color(SECONDARY_TEXT))
                                 .child(text(key.clone()).text_size(px(13.0))),
                         )
                         .child(
                             text(issue.summary.clone())
-                                .text_size(px(25.0))
+                                .text_size(px(21.0))
                                 .font_weight(FontWeight(600)),
                         ),
                 )
@@ -710,11 +682,9 @@ fn team_issue_detail(
                                     category.as_str(),
                                     "team-status-badge",
                                 ))
-                                .child(
-                                    text(issue.issue_type.name.clone())
-                                        .text_size(px(13.0))
-                                        .text_color(move || nsh_base::theme().muted_foreground),
-                                )
+                                .child(crate::issues::issue_type_label(
+                                    issue.issue_type.name.clone(),
+                                ))
                                 .child(
                                     text(
                                         issue
@@ -724,10 +694,10 @@ fn team_issue_detail(
                                             .unwrap_or_else(|| "No priority".to_owned()),
                                     )
                                     .text_size(px(13.0))
-                                    .text_color(move || nsh_base::theme().muted_foreground),
+                                    .text_color(SECONDARY_TEXT),
                                 ),
                         )
-                        .child(team_action_button(
+                        .child(action_button(
                             "Open in Issues",
                             "team-open-in-issues",
                             move || (open_issue)(id.clone()),
@@ -744,13 +714,12 @@ fn team_issue_detail(
                                 .gap_2()
                                 .p_3()
                                 .rounded_md()
-                                .border_1()
-                                .border_color(move || nsh_base::theme().border)
-                                .child(text(row.latest_update.clone()).text_size(px(13.0)))
+                                .bg(SUBTLE)
+                                .child(text(row.latest_update.clone()).text_size(px(14.0)))
                                 .child(
                                     text(format!("Updated {updated} · Age {}", row.age))
-                                        .text_size(px(12.0))
-                                        .text_color(move || nsh_base::theme().muted_foreground),
+                                        .text_size(px(13.0))
+                                        .text_color(SECONDARY_TEXT),
                                 ),
                         ),
                 )
@@ -759,7 +728,7 @@ fn team_issue_detail(
                         .flex_col()
                         .gap_2()
                         .child(text("Description").font_weight(FontWeight(600)))
-                        .child(text(description).text_size(px(13.0))),
+                        .child(text(description).text_size(px(14.0))),
                 )
                 .child(
                     view()
@@ -775,11 +744,7 @@ fn team_issue_detail(
                         .child(
                             view()
                                 .flex_col()
-                                .gap_1()
-                                .p_3()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(move || nsh_base::theme().border)
+                                .gap_2()
                                 .child(detail_pair("Assignee", assignee))
                                 .child(detail_pair("Reporter", reporter))
                                 .child(detail_pair("Status category", category.clone()))

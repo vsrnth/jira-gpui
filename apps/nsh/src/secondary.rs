@@ -9,18 +9,94 @@ use nsh_base::{button, input, tab, tabs};
 use nsh_core::prelude::*;
 
 use crate::{
+    layout::{ACCENT_TEXT, HAIRLINE, PANEL, SECONDARY_TEXT, SELECTED, SUBTLE},
     local_data::{MAX_TEAM_MEMBERS, normalize_issue_jql_scope},
     workspace::{AppearancePreference, WorkspaceContext},
 };
 
-pub(crate) use activity_view::render_updates;
-pub(crate) use team::in_progress;
-pub(crate) use team_view::render_team;
+const DANGER_TEXT: AdaptiveColor = AdaptiveColor::rgb(0xa82a26, 0xffada8);
 
-fn action_button(label: &'static str, id: &'static str, action: impl Fn() + 'static) -> AnyElement {
+pub(crate) use activity_view::{activity_header, render_updates};
+pub(crate) use team::in_progress;
+pub(crate) use team_view::{render_team, team_header};
+
+fn compact_header(
+    desktop_rail: Signal<bool>,
+    header: impl Fn() -> AnyElement + 'static,
+) -> AnyElement {
+    dynamic(move || {
+        (!desktop_rail.get()).then(|| {
+            view()
+                .px_4()
+                .py_2()
+                .bg(PANEL)
+                .border_b_1()
+                .border_color(HAIRLINE)
+                .child(header())
+        })
+    })
+}
+
+fn field() -> nsh_base::Input {
+    input()
+        .min_w(px(0.0))
+        .min_h(px(32.0))
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(crate::layout::CONTROL_OUTLINE)
+        .bg(PANEL)
+        .text_color(move || nsh_base::theme().foreground)
+        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+}
+
+fn control(label: &'static str, id: &'static str) -> nsh_base::ButtonElement {
     button()
         .test_id(id)
-        .child(text(label))
+        .accessibility_label(label)
+        .min_h(px(30.0))
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(HAIRLINE)
+        .bg(PANEL)
+        .items_center()
+        .justify_center()
+        .app_class(
+            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+        )
+        .disabled_style(|style| style.opacity(0.55))
+        .child(text(label).text_size(px(13.0)).font_weight(FontWeight(500)))
+}
+
+fn primary_control(label: &'static str, id: &'static str) -> nsh_base::ButtonElement {
+    control(label, id)
+        .bg(ACCENT_TEXT)
+        .border_color(ACCENT_TEXT)
+        .text_color(AdaptiveColor::rgb(0xffffff, 0x101620))
+        .app_class(
+            "hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-primary",
+        )
+}
+
+fn toolbar_action(
+    label: &'static str,
+    id: &'static str,
+    action: impl Fn() + 'static,
+) -> AnyElement {
+    control(label, id)
+        .px_2()
+        .bg(AdaptiveColor::TRANSPARENT)
+        .border_color(AdaptiveColor::TRANSPARENT)
+        .text_color(SECONDARY_TEXT)
+        .on_press(move |_: &()| action())
+        .into_element()
+}
+
+fn action_button(label: &'static str, id: &'static str, action: impl Fn() + 'static) -> AnyElement {
+    control(label, id)
         .on_press(move |_: &()| action())
         .into_element()
 }
@@ -32,8 +108,8 @@ fn detail_pair(label: &'static str, value: String) -> AnyElement {
         .gap_3()
         .child(
             text(label)
-                .text_size(px(12.0))
-                .text_color(move || nsh_base::theme().muted_foreground)
+                .text_size(px(13.0))
+                .text_color(SECONDARY_TEXT)
                 .w(px(100.0)),
         )
         .child(text(value).text_size(px(13.0)).flex_1())
@@ -51,16 +127,21 @@ fn settings_group(
         .label(title)
         .test_id("settings-group")
         .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded_md()
+        .gap_4()
+        .p_5()
+        .rounded_lg()
         .border_1()
-        .border_color(move || nsh_base::theme().border)
-        .child(text(title).font_weight(FontWeight(600)))
+        .border_color(HAIRLINE)
+        .bg(PANEL)
         .child(
-            text(description)
-                .text_size(px(13.0))
-                .text_color(move || nsh_base::theme().muted_foreground),
+            view()
+                .gap_1()
+                .child(text(title).text_size(px(17.0)).font_weight(FontWeight(600)))
+                .child(
+                    text(description)
+                        .text_size(px(13.0))
+                        .text_color(SECONDARY_TEXT),
+                ),
         )
         .child(content)
         .into_element()
@@ -82,7 +163,7 @@ fn team_preferences_editor(
                 .gap_2()
                 .items_center()
                 .child(
-                    input()
+                    field()
                         .test_id("settings-team-search")
                         .label("Search Jira users by name or email")
                         .placeholder("Find a teammate")
@@ -105,17 +186,13 @@ fn team_preferences_editor(
                     },
                 )),
         )
-        .child(
-            text(move || {
-                if context.is_searching_users.get() {
-                    "Searching Jira users…".to_owned()
-                } else {
-                    String::new()
-                }
+        .child(dynamic(move || {
+            context.is_searching_users.get().then(|| {
+                text("Searching Jira users…")
+                    .text_size(px(13.0))
+                    .text_color(SECONDARY_TEXT)
             })
-            .text_size(px(12.0))
-            .text_color(move || nsh_base::theme().muted_foreground),
-        )
+        }))
         .child(dynamic(move || {
             // Jira can match private email addresses that aren't in the returned
             // display name. Keep its ranking and filter only inactive accounts.
@@ -141,8 +218,7 @@ fn team_preferences_editor(
                     .py_1()
                     .child(text(name).flex_1().min_w(px(0.0)))
                     .child(
-                        button()
-                            .test_id("settings-team-add")
+                        control("Add", "settings-team-add")
                             .disabled(move || {
                                 configured_member_count(&disabled) >= MAX_TEAM_MEMBERS
                                     || disabled
@@ -150,7 +226,6 @@ fn team_preferences_editor(
                                         .lines()
                                         .any(|line| line.trim() == disabled_identifier)
                             })
-                            .child(text("Add"))
                             .on_press(move |_: &()| {
                                 if configured_member_count(&members) >= MAX_TEAM_MEMBERS {
                                     return;
@@ -249,21 +324,20 @@ fn team_preferences_editor(
                 )
             })
             .text_size(px(12.0))
-            .text_color(move || nsh_base::theme().muted_foreground),
+            .text_color(SECONDARY_TEXT),
         )
         .child(
             view()
                 .flex_row()
+                .flex_wrap()
                 .gap_2()
                 .child(
-                    button()
-                        .test_id("settings-team-save")
+                    primary_control("Save team", "settings-team-save")
                         .disabled(move || {
                             !context.configured.get()
                                 || context.is_syncing.get()
                                 || configured_member_count(&members_input) > MAX_TEAM_MEMBERS
                         })
-                        .child(text("Save team"))
                         .on_press({
                             let actions = actions.clone();
                             move |_: &()| {
@@ -279,10 +353,8 @@ fn team_preferences_editor(
                         }),
                 )
                 .child(
-                    button()
-                        .test_id("settings-team-refresh")
+                    control("Refresh team", "settings-team-refresh")
                         .disabled(move || !context.configured.get() || context.is_syncing.get())
-                        .child(text("Refresh team"))
                         .on_press(move |_: &()| (actions.refresh_team)()),
                 ),
         )
@@ -290,7 +362,7 @@ fn team_preferences_editor(
             text(move || context.status.get())
                 .test_id("team-settings-feedback")
                 .text_size(px(12.0))
-                .text_color(move || nsh_base::theme().muted_foreground),
+                .text_color(SECONDARY_TEXT),
         )
         .into_element()
 }
@@ -305,7 +377,7 @@ fn configured_member_count(members: &Signal<String>) -> usize {
 }
 
 /// Preferences, notification diagnostics, account details, and logout.
-pub(crate) fn render_settings(context: WorkspaceContext) -> AnyElement {
+pub(crate) fn render_settings(context: WorkspaceContext, desktop_rail: Signal<bool>) -> AnyElement {
     let preferences = context.preferences.get();
     let initial_members = if preferences.team_members.is_empty() {
         context.team_members.get()
@@ -328,6 +400,7 @@ pub(crate) fn render_settings(context: WorkspaceContext) -> AnyElement {
     scroll()
         .bounces(|| !reduce_motion())
         .test_id("settings-screen")
+        .bg(SUBTLE)
         .flex_1()
         .min_h(px(0.0))
         .child(
@@ -335,10 +408,12 @@ pub(crate) fn render_settings(context: WorkspaceContext) -> AnyElement {
                 .flex_col()
                 .flex_1()
                 .min_h(px(0.0))
-                .gap_3()
+                .max_w(px(940.0))
+                .w_full()
+                .gap_4()
                 .px_5()
                 .py_4()
-                .child(text("Settings").text_size(px(20.0)).font_weight(FontWeight(600)))
+                .child(dynamic(move || (!desktop_rail.get()).then(|| text("Settings").role(AccessibilityRole::Header).text_size(px(16.0)).font_weight(FontWeight(600)))))
                 .child(
                     tabs()
                         .test_id("settings-category-navigation")
@@ -358,7 +433,7 @@ pub(crate) fn render_settings(context: WorkspaceContext) -> AnyElement {
                 .child(dynamic(move || match category.get().as_str() {
                     "scope" => settings_group(
                         "Issue scope",
-                        "Choose the Jira scope used for your assigned or watched account view.",
+                        "Filter issues assigned to you or watched by you.",
                         scope_preferences(context, scope),
                     ),
                     "team" => settings_group(
@@ -409,32 +484,34 @@ fn settings_category_button(
         .accessibility_label(label)
         .selected(move || current.get() == category)
         .px_3()
-        .py_1()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(move || {
-            if current.get() == category {
-                nsh_base::theme().primary
-            } else {
-                nsh_base::theme().border
-            }
-        })
+        .py_2()
+        .rounded_md()
         .bg(move || {
             if current.get() == category {
-                AdaptiveColor::rgb(0xE7F1FC, 0x1B3045)
+                SELECTED
             } else {
-                nsh_base::theme().background
+                AdaptiveColor::TRANSPARENT
             }
         })
         .text_color(move || {
             if current.get() == category {
-                AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)
+                ACCENT_TEXT
             } else {
-                nsh_base::theme().secondary_foreground
+                SECONDARY_TEXT
             }
         })
-        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-        .child(text(label))
+        .app_class(
+            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+        )
+        .child(dynamic(move || {
+            text(label)
+                .text_size(px(13.0))
+                .font_weight(if current.get() == category {
+                    FontWeight(600)
+                } else {
+                    FontWeight(500)
+                })
+        }))
         .on_press(move |_: &()| current.set(category.to_owned()))
         .into_element()
 }
@@ -476,18 +553,26 @@ fn scope_preferences(context: WorkspaceContext, scope: Signal<String>) -> AnyEle
     let syncing = context.is_syncing;
     let actions = context.actions.get();
     view().flex_col().gap_2()
-        .child(text("Jira Desk applies assigned-or-watched membership and incremental updated overlap to this expression. Do not include ORDER BY.").text_size(px(12.0)))
-        .child(input().test_id("settings-scope").label("JQL scope").multiline(true).value(move || scope.get()).on_change(move |value: &str| scope.set(value.to_owned())).h(px(88.0)))
-        .child(text(move || format!("{} characters · {} bytes · maximum {} bytes", scope.get().chars().count(), scope.get().len(), jira_application::MAX_JQL_SCOPE_LENGTH)).test_id("settings-scope-count").text_size(px(12.0)).text_color(move || if invalid() { nsh_base::theme().destructive } else { nsh_base::theme().muted_foreground }))
+        .child(text("Enter a JQL expression without ORDER BY. Jira Desk handles sorting and syncs recent changes.").text_size(px(12.0)))
+        .child(field().test_id("settings-scope").label("JQL scope").multiline(true).value(move || scope.get()).on_change(move |value: &str| scope.set(value.to_owned())).h(px(88.0)))
+        .child(text(move || {
+            let value = scope.get();
+            let max = jira_application::MAX_JQL_SCOPE_LENGTH;
+            if value.trim().len() > max {
+                format!("Shorten the expression to {max} bytes or fewer.")
+            } else if invalid() {
+                "Enter a JQL expression without ORDER BY, or use the default scope.".to_string()
+            } else {
+                format!("{} characters · {} bytes · maximum {max} bytes", value.chars().count(), value.len())
+            }
+        }).test_id("settings-scope-count").text_size(px(13.0)).text_color(move || if invalid() { DANGER_TEXT } else { SECONDARY_TEXT }))
         .child(view().flex_row().flex_wrap().gap_2()
-            .child(button().test_id("settings-scope-save").disabled(move || !live.get() || syncing.get() || invalid())
-                .child(text("Save and refresh"))
+            .child(primary_control("Save and refresh", "settings-scope-save").disabled(move || !live.get() || syncing.get() || invalid())
                 .on_press({ let actions = actions.clone(); move |_: &()| {
                     let value = scope.get();
                     (actions.save_scope)(if value.trim() == jira_application::DEFAULT_JQL_SCOPE { None } else { Some(value) });
                 }}))
-            .child(button().test_id("settings-scope-reset").disabled(move || !live.get() || syncing.get())
-                .child(text("Use default scope"))
+            .child(control("Use default scope", "settings-scope-reset").disabled(move || !live.get() || syncing.get())
                 .on_press({ let actions = actions.clone(); move |_: &()| {
                     scope.set(jira_application::DEFAULT_JQL_SCOPE.to_owned());
                     (actions.save_scope)(None);
@@ -499,10 +584,9 @@ fn notification_preferences(context: WorkspaceContext) -> AnyElement {
     let actions = context.actions.get();
     view().flex_col().gap_2()
         .child(text("Send a local test through the operating system notification service. This never calls Jira or changes the update feed.").text_size(px(13.0)))
-        .child(button().test_id("notification-test").disabled(move || !context.configured.get())
-            .child(text("Send test notification"))
+        .child(control("Send test notification", "notification-test").self_start().disabled(move || !context.configured.get())
             .on_press(move |_: &()| (actions.test_notification)()))
-        .child(text(move || context.status.get()).test_id("notification-test-result").text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
+        .child(text(move || context.status.get()).test_id("notification-test-result").text_size(px(12.0)).text_color(SECONDARY_TEXT))
         .into_element()
 }
 
@@ -510,12 +594,52 @@ fn account_preferences(context: WorkspaceContext) -> AnyElement {
     let actions = context.actions.get();
     view().flex_col().gap_2()
         .child(text(move || context.authenticated_user.get().map(|user| format!("{} · {}", user.display_name, user.account_id)).unwrap_or_else(|| "No Jira account connected".to_owned())))
-        .child(text(move || context.site_label.get()).text_size(px(13.0)).text_color(move || nsh_base::theme().muted_foreground))
-        .child(text("Credentials are stored only in the operating system keychain; Jira issue edits require their own explicit confirmation.").text_size(px(12.0)).text_color(move || nsh_base::theme().muted_foreground))
+        .child(text(move || context.site_label.get()).text_size(px(13.0)).text_color(SECONDARY_TEXT))
+        .child(text("Forgetting the saved login removes it from this device’s keychain. Jira edits always require confirmation.").text_size(px(12.0)).text_color(SECONDARY_TEXT))
         .child(view().flex_row().flex_wrap().gap_2()
             .child(action_button("Log out", "settings-logout", { let actions = actions.clone(); move || (actions.logout)() }))
-            .child(action_button("Forget saved Jira login", "settings-forget-login", move || (actions.forget_saved_login)())))
+            .child(control("Forget saved Jira login", "settings-forget-login").text_color(DANGER_TEXT).on_press(move |_: &()| (actions.forget_saved_login)())))
         .into_element()
+}
+
+// These miniature workspaces depict the target appearance even in the opposite theme.
+fn appearance_preview(preference: AppearancePreference) -> impl IntoElement {
+    let sidebar_dark = preference == AppearancePreference::Dark;
+    let reader_dark = preference != AppearancePreference::Light;
+    let line = |width, color| view().w(px(width)).h(px(4.0)).rounded_sm().bg(rgb(color));
+    let ink = if reader_dark { 0x778699 } else { 0xbac7d8 };
+    view()
+        .accessibility_elements_hidden(true)
+        .pointer_events(PointerEvents::None)
+        .flex_row()
+        .w(px(104.0))
+        .h(px(58.0))
+        .rounded_md()
+        .overflow_hidden()
+        .border_1()
+        .border_color(HAIRLINE)
+        .child(
+            view()
+                .w(px(32.0))
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .bg(rgb(if sidebar_dark { 0x141416 } else { 0xf4f4f3 }))
+                .child(line(20.0, 0x3382db))
+                .child(line(20.0, if sidebar_dark { 0x566880 } else { 0xbac7d8 }))
+                .child(line(20.0, if sidebar_dark { 0x566880 } else { 0xbac7d8 })),
+        )
+        .child(
+            view()
+                .flex_1()
+                .px_2()
+                .justify_center()
+                .gap_2()
+                .bg(rgb(if reader_dark { 0x1b1c1f } else { 0xffffff }))
+                .child(line(36.0, if reader_dark { 0xe3eaf3 } else { 0x34455d }))
+                .child(line(52.0, ink))
+                .child(line(44.0, ink)),
+        )
 }
 
 fn appearance_button(
@@ -532,20 +656,18 @@ fn appearance_button(
             AppearancePreference::Light => "appearance-light",
             AppearancePreference::Dark => "appearance-dark",
         })
-        .selected_style(|style| {
-            style
-                .border_2()
-                .border_color(AdaptiveColor::rgb(0x315E91, 0x91BCEB))
-                .bg(AdaptiveColor::rgb(0xE7F1FC, 0x1B3045))
-        })
+        .selected_style(|style| style.border_2().border_color(ACCENT_TEXT).bg(SELECTED))
         .accessibility_label(label)
+        .flex_col()
+        .gap_2()
+        .items_center()
         .border_2()
-        .px_3()
-        .py_1()
-        .rounded(px(6.0))
-        .border_color(move || nsh_base::theme().border)
-        .bg(move || nsh_base::theme().background)
-        .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+        .p_2()
+        .rounded_lg()
+        .border_color(AdaptiveColor::TRANSPARENT)
+        .bg(SUBTLE)
+        .app_class("hover:border-border focus-visible:ring-2 focus-visible:ring-primary")
+        .child(appearance_preview(preference))
         .child(
             view()
                 .flex_row()
@@ -559,9 +681,9 @@ fn appearance_button(
                             AppearancePreference::Dark => "appearance-dark-check",
                         })
                         .w(px(12.0))
-                        .text_color(AdaptiveColor::rgb(0x155A9C, 0xB9D9F8)),
+                        .text_color(ACCENT_TEXT),
                 )
-                .child(text(label)),
+                .child(text(label).text_size(px(13.0)).font_weight(FontWeight(500))),
         )
         .on_press(move |_: &()| (actions.get().set_appearance)(preference))
 }
@@ -612,7 +734,7 @@ mod tests {
         context.users.set(sample_users());
         context.configured.set(true);
         context.window_width.set(390.0);
-        render_updates(context)
+        render_updates(context, signal(false))
     }
 
     #[cfg(feature = "ui-automation")]
@@ -626,7 +748,7 @@ mod tests {
         context.team_members.set(vec!["fixture-member".to_owned()]);
         context.configured.set(true);
         context.window_width.set(1100.0);
-        render_team(context)
+        render_team(context, signal(false))
     }
 
     #[cfg(feature = "ui-automation")]
@@ -644,7 +766,7 @@ mod tests {
         context.team_selected_issue.set(Some(first_issue_id));
         context.configured.set(true);
         context.window_width.set(900.0);
-        render_team(context)
+        render_team(context, signal(false))
     }
 
     #[cfg(feature = "ui-automation")]
@@ -664,7 +786,7 @@ mod tests {
             .set(Some(missing_priority_issue_id));
         context.configured.set(true);
         context.window_width.set(900.0);
-        render_team(context)
+        render_team(context, signal(false))
     }
 
     #[cfg(feature = "ui-automation")]
@@ -680,7 +802,7 @@ mod tests {
             ..crate::workspace::WorkspaceActions::default()
         };
         context.actions.set(actions);
-        render_settings(context)
+        render_settings(context, signal(false))
     }
 
     #[cfg(feature = "ui-automation")]
@@ -696,13 +818,51 @@ mod tests {
         );
         context.users.set(users);
         context.configured.set(true);
-        render_settings(context)
+        render_settings(context, signal(false))
     }
 
     #[cfg(feature = "ui-automation")]
     mod fixture_ui {
         use super::*;
         use nsh_engine::{EngineConfig, Root};
+
+        #[test]
+        fn theme_previews_fit_the_group_and_preserve_selection_at_narrow_widths()
+        -> Result<(), String> {
+            for width in [320.0, 720.0, 1200.0] {
+                let mut config = EngineConfig::new(Root::of::<SettingsFixtureRoot>());
+                config.viewport = Size::new(px(width), px(760.0));
+                config.environment.window = config.viewport;
+                let mut app = crate::ui_test::start(config).expect("settings fixture starts");
+                app.wait_for("role:button[Dark]")?;
+                let nodes = app.screen().layout_nodes();
+                let bounds = |id| {
+                    nodes
+                        .iter()
+                        .find(|node| node.test_id.as_deref() == Some(id) && !node.hidden)
+                        .expect("visible appearance control")
+                        .bounds
+                };
+                let group = bounds("settings-group");
+                for id in ["appearance-system", "appearance-light", "appearance-dark"] {
+                    let choice = bounds(id);
+                    assert!(choice.size.width.0 >= 104.0 && choice.size.height.0 >= 58.0);
+                    assert!(choice.origin.x.0 >= group.origin.x.0);
+                    assert!(
+                        choice.origin.x.0 + choice.size.width.0
+                            <= width.min(group.origin.x.0 + group.size.width.0)
+                    );
+                    assert!(
+                        choice.origin.y.0 + choice.size.height.0
+                            <= group.origin.y.0 + group.size.height.0
+                    );
+                }
+                app.press("role:button[Dark]")?;
+                assert!(app.screen().selected("id:appearance-dark")?);
+                assert!(!app.screen().selected("id:appearance-system")?);
+            }
+            Ok(())
+        }
 
         #[test]
         fn activity_selection_opens_local_reader_and_back_restores_list() {
@@ -803,6 +963,23 @@ mod tests {
                 .iter()
                 .find(|node| node.test_id.as_deref() == Some("team-issue-detail"))
                 .expect("detail geometry is recorded");
+            let text_x = |label: &str| {
+                nodes
+                    .iter()
+                    .filter(|node| {
+                        !node.hidden
+                            && node
+                                .text
+                                .as_ref()
+                                .is_some_and(|text| text.text.text.as_str() == label)
+                    })
+                    .map(|node| node.bounds.origin.x.0)
+                    .min_by(f32::total_cmp)
+                    .expect("visible table text")
+            };
+            let ticket_header = text_x("Ticket");
+            assert!(ticket_header - table.bounds.origin.x.0 >= 5.0);
+            assert!((ticket_header - text_x("DESK-184")).abs() < 2.0);
             assert!(table.bounds.size.width.0 >= 280.0);
             assert!(detail.bounds.size.width.0 >= 320.0);
             assert!(!table.hidden && !detail.hidden);
@@ -903,9 +1080,13 @@ mod tests {
             assert!(default.contains(r#"createdDate >= "-365d""#));
             assert_eq!(app.screen().input_text(scope), Ok(Some(default)));
             app.clear(scope).expect("clear the fixture scope");
+            let recovery =
+                "text:Enter a JQL expression without ORDER BY, or use the default scope.";
+            assert!(app.screen().matches(recovery).expect("invalid scope hint"));
             app.type_text(scope, "project = DESK")
                 .expect("enter a custom scope");
             assert_eq!(app.screen().input_text(scope), Ok(Some("project = DESK")));
+            assert!(!app.screen().matches(recovery).expect("corrected scope"));
             app.press("id:settings-scope-reset")
                 .expect("restore the default scope locally");
             assert_eq!(app.screen().input_text(scope), Ok(Some(default)));

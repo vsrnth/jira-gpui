@@ -178,7 +178,7 @@ impl IssueViewModel {
                 .priority
                 .name
                 .clone()
-                .unwrap_or_else(|| "None".to_owned()),
+                .unwrap_or_else(|| "No priority".to_owned()),
             assignee: identities.display(issue.assignee.as_ref(), "Unassigned"),
             reporter: identities.display(issue.reporter.as_ref(), "Unassigned"),
             parent: issue.parent.clone(),

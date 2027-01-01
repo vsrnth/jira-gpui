@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn live_launch_restores_the_application_window_and_fixtures_are_isolated() {
     let (root, options) = launch(false);
+    assert_eq!(options.size, (1360, 800));
     assert_eq!(root.app_id_ref(), Some(options.app_id.as_str()));
     assert_eq!(root.url_schemes_ref(), &["jiradesk"]);
     let main = root.main_window_ref().expect("live window");
@@ -11,6 +12,7 @@ fn live_launch_restores_the_application_window_and_fixtures_are_isolated() {
     #[cfg(target_os = "linux")]
     assert!(options.single_instance);
     let (fixture, options) = launch(true);
+    assert_eq!(options.size, (1360, 800));
     assert!(fixture.main_window_ref().is_none());
     assert!(fixture.app_id_ref().is_none());
     assert!(!options.login_item);
@@ -55,7 +57,7 @@ mod headless {
     fn DesktopRoot() -> impl IntoElement {
         let context = WorkspaceContext::new();
         context.settings_category.set("desktop".into());
-        crate::secondary::render_settings(context)
+        crate::secondary::render_settings(context, signal(false))
     }
 
     #[test]

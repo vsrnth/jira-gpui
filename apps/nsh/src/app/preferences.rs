@@ -48,21 +48,8 @@ fn remember(key: &str, value: impl ToString, status: Signal<String>) {
 }
 
 pub(super) fn sidebar_controls(width: Signal<f32>) -> AnyElement {
-    let change = |id: &'static str, label: &'static str, symbol: &'static str, delta: f32| {
-        view()
-            .role(AccessibilityRole::Button)
-            .focusable(true)
-            .test_id(id)
-            .label(label)
-            .tooltip(crate::layout::hint(label))
-            .w(px(32.0))
-            .h(px(32.0))
-            .rounded_md()
-            .items_center()
-            .justify_center()
-            .app_class(
-                "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
-            )
+    let change = |id: &'static str, label: &'static str, delta: f32| {
+        crate::layout::width_button(id, label, delta > 0.0)
             .disabled(move || {
                 if delta < 0.0 {
                     width.get() <= SIDEBAR_MIN
@@ -70,22 +57,16 @@ pub(super) fn sidebar_controls(width: Signal<f32>) -> AnyElement {
                     width.get() >= SIDEBAR_MAX
                 }
             })
-            .child(text(symbol))
             .on_press(move |_: &()| {
                 width.update(|old| *old = (*old + delta).clamp(SIDEBAR_MIN, SIDEBAR_MAX))
             })
     };
     view()
+        .role(AccessibilityRole::Group)
+        .label("Sidebar width")
         .flex_row()
         .items_center()
-        .px_2()
-        .child(
-            text("Sidebar width")
-                .flex_1()
-                .text_size(px(12.0))
-                .text_color(move || nsh_base::theme().secondary_foreground),
-        )
-        .child(change("sidebar-narrow", "Narrow sidebar", "−", -20.0))
-        .child(change("sidebar-widen", "Widen sidebar", "+", 20.0))
+        .child(change("sidebar-narrow", "Narrow sidebar", -20.0))
+        .child(change("sidebar-widen", "Widen sidebar", 20.0))
         .into_element()
 }

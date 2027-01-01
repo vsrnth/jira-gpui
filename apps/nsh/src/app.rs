@@ -12,6 +12,7 @@ use jira_application::{
 };
 use jira_domain::{AccountId, EventId, IssueId};
 use nsh_base::{button, checkbox, input};
+use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 
 use crate::{
@@ -24,6 +25,7 @@ use crate::{
         save_credentials,
     },
     issues,
+    layout::{ACCENT_TEXT, HAIRLINE, PANEL, SECONDARY_TEXT, SELECTED, SIDEBAR, SUBTLE},
     live_workspace::{CachedWorkspace, LiveWorkspace},
     local_data::{
         PersistedTeamMember, load_preferences, normalize_issue_jql_scope, normalize_team_members,
@@ -47,6 +49,9 @@ enum ShellIcon {
     Activity,
     Team,
     Settings,
+    Account,
+    Search,
+    Refresh,
     SidebarExpanded,
     SidebarCollapsed,
 }
@@ -63,6 +68,25 @@ fn shell_icon(icon: ShellIcon) -> impl IntoElement {
             .stroke_style_from_view(stroke)
     };
     let drawing = match icon {
+        ShellIcon::Account => base()
+            .begin_path()
+            .move_to(6.0, 4.0)
+            .line_to(10.0, 8.0)
+            .line_to(6.0, 12.0)
+            .stroke(),
+        ShellIcon::Search => base()
+            .begin_path()
+            .arc(6.75, 6.75, 4.75, 0.0, std::f32::consts::TAU)
+            .move_to(10.25, 10.25)
+            .line_to(14.0, 14.0)
+            .stroke(),
+        ShellIcon::Refresh => base()
+            .begin_path()
+            .arc(8.0, 8.0, 5.5, 0.25, 5.8)
+            .line_to(13.0, 1.75)
+            .move_to(13.0, 5.45)
+            .line_to(9.25, 5.45)
+            .stroke(),
         ShellIcon::Issues => base()
             .begin_path()
             .round_rect(
@@ -145,7 +169,22 @@ fn shell_icon(icon: ShellIcon) -> impl IntoElement {
             painter.stroke()
         }
     };
-    canvas(drawing).w(px(16.0)).h(px(16.0))
+    canvas(drawing)
+        .w(px(16.0))
+        .h(px(16.0))
+        .flex_shrink_0()
+        .accessibility_elements_hidden(true)
+}
+
+fn app_mark(size: f32) -> impl IntoElement {
+    svg(ImageSrc::svg_markup(include_str!(
+        "../../../assets/app-icon/dev.jiradesk.JiraDesk.svg"
+    )))
+    .test_id("jira-desk-mark")
+    .w(px(size))
+    .h(px(size))
+    .flex_shrink_0()
+    .accessibility_elements_hidden(true)
 }
 
 #[component]
@@ -370,82 +409,197 @@ fn onboarding(
             "Connect to Jira"
         }
     };
+    let field = |label: &'static str, field: Input| {
+        view()
+            .flex_col()
+            .gap_1()
+            .child(text(label).text_size(px(13.0)).font_weight(FontWeight(600)))
+            .child(
+                field
+                    .label(label)
+                    .w_full()
+                    .min_h(px(38.0))
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(crate::layout::CONTROL_OUTLINE)
+                    .bg(SUBTLE)
+                    .text_color(move || nsh_base::theme().foreground)
+                    .app_class("focus-visible:ring-2 focus-visible:ring-primary"),
+            )
+    };
+    let form = view()
+        .test_id("onboarding-card")
+        .flex_col()
+        .gap_4()
+        .w_full()
+        .max_w(px(480.0))
+        .p_6()
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(HAIRLINE)
+        .bg(PANEL)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(app_mark(40.0))
+                .child(text("Jira Desk").role(AccessibilityRole::Header).text_size(px(24.0)).font_weight(FontWeight::BOLD)),
+        )
+        .child(
+            text("Connect your Jira Cloud account to follow assigned and watched issues and track your team’s work.")
+                .text_color(SECONDARY_TEXT)
+                .text_size(px(14.0)),
+        )
+        .child(field("Jira site", input()
+            .test_id("onboarding-site")
+            .placeholder("your-team.atlassian.net")
+            .value(move || base_url.get())
+            .on_change(move |value: &str| base_url.set(value.to_owned()))
+            .on_submit(move |_: &str| { email_field.focus(); })))
+        .child(field("Atlassian email", input()
+            .element_ref(&email_field)
+            .test_id("onboarding-email")
+            .placeholder("you@example.com")
+            .value(move || email.get())
+            .on_change(move |value: &str| email.set(value.to_owned()))
+            .on_submit(move |_: &str| { token_field.focus(); })))
+        .child(field("Scoped API token", input()
+            .element_ref(&token_field)
+            .test_id("onboarding-token")
+            .placeholder("Paste your API token")
+            .masked(true)
+            .value(move || api_token.get())
+            .on_change(move |value: &str| api_token.set(value.to_owned()))
+            .on_submit(move |_: &str| { if connection_enabled { submit_token(); } }))
+            .child(text("Include read:jira-user, read:jira-work and write:jira-work scopes.")
+                .text_size(px(12.0))
+                .text_color(SECONDARY_TEXT)))
+        .child(
+            checkbox()
+                .test_id("remember-credentials")
+                .accessibility_label("Remember login in the system keyring")
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .min_h(px(28.0))
+                .indicator_class(Some(
+                    "h-4 w-4 rounded-sm border border-slate-500 bg-background checked:bg-blue-700 checked:border-blue-700 flex items-center justify-center".into(),
+                ))
+                .indicator(
+                    text(move || if remember.get() { "✓" } else { "" })
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight(700))
+                        .accessibility_elements_hidden(true)
+                        .text_color(rgb(0xffffff)),
+                )
+                .checked(move || remember.get())
+                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
+                .child(text("Remember login in the system keyring").flex_1().min_w(px(0.0)).text_size(px(13.0)))
+                .on_change(move |checked: &bool| remember.set(*checked)),
+        )
+        .child(button()
+            .test_id("connect-to-jira")
+            .disabled(move || busy.get() || !connection_enabled)
+            .disabled_style(|style| style.bg(AdaptiveColor::rgb(0xdde6f3, 0x2b3a52)).text_color(SECONDARY_TEXT))
+            .w_full()
+            .min_h(px(40.0))
+            .px_4()
+            .py_2()
+            .rounded_md()
+            .bg(rgb(0x155fbd))
+            .text_color(rgb(0xffffff))
+            .items_center()
+            .justify_center()
+            .app_class("hover:bg-blue-700 active:bg-blue-800 focus-visible:ring-2 focus-visible:ring-primary")
+            .child(text(busy_copy).font_weight(FontWeight(600)))
+            .on_press(move |_: &()| connect()))
+        .child(text("You’ll confirm each change before it’s sent to Jira.")
+            .text_color(SECONDARY_TEXT)
+            .text_size(px(12.0)))
+        .child(dynamic(move || {
+            let message = error.get();
+            let status = context.status.get();
+            if message.is_empty() && status.is_empty() {
+                return None;
+            }
+            let mut feedback = view().flex_col().gap_2();
+            if !message.is_empty() {
+                feedback = feedback.child(view().test_id("onboarding-error-region")
+                    .child(text(message.clone()).test_id("onboarding-error").role(AccessibilityRole::Alert)
+                    .text_color(AdaptiveColor::rgb(0x9f1d16, 0xff8a80))));
+            }
+            if !status.is_empty() && status != message {
+                feedback = feedback.child(view().test_id("onboarding-status-region")
+                    .child(text(status).test_id("onboarding-status").text_size(px(13.0)).text_color(SECONDARY_TEXT)));
+            }
+            Some(feedback)
+        }));
     view()
         .test_id("onboarding-screen")
         .flex_1()
         .min_h(px(0.0))
-        .child(scroll().bounces(|| !reduce_motion()).flex_1().child(
-            view()
-                .min_h(px(700.0))
-                .flex_col()
-                .items_center()
-                .justify_start()
-                .p_6()
-                .pt(px(80.0))
-                .child(
-            view()
-                .test_id("onboarding-card")
-                .flex_col()
-                .gap_3()
-                .w_full()
-                .max_w(px(520.0))
-                .p_6()
-                .rounded_lg()
-                .border_1()
-                .border_color(move || nsh_base::theme().border)
-                .child(text("Jira Desk").text_size(px(28.0)).font_weight(FontWeight::BOLD))
-                .child(text("Your assigned and watched Jira issues, with local updates and team tracking."))
-                .child(text("Have your Jira Cloud site, Atlassian email, and scoped API token ready.").text_size(px(13.0)))
-                .child(view().flex_col().gap_1().child(text("Jira site").text_size(px(12.0)).font_weight(FontWeight(600))).child(input().test_id("onboarding-site").label("Jira site").placeholder("your-team or https://your-team.atlassian.net").w_full().px_3().py_2().rounded_md().border_1().border_color(crate::layout::CONTROL_OUTLINE).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).app_class("focus-visible:ring-2 focus-visible:ring-primary").value(move || base_url.get()).on_change(move |value: &str| base_url.set(value.to_owned())).on_submit(move |_: &str| { email_field.focus(); })))
-                .child(view().flex_col().gap_1().child(text("Atlassian email").text_size(px(12.0)).font_weight(FontWeight(600))).child(input().element_ref(&email_field).test_id("onboarding-email").label("Atlassian email").placeholder("you@example.com").w_full().px_3().py_2().rounded_md().border_1().border_color(crate::layout::CONTROL_OUTLINE).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).app_class("focus-visible:ring-2 focus-visible:ring-primary").value(move || email.get()).on_change(move |value: &str| email.set(value.to_owned())).on_submit(move |_: &str| { token_field.focus(); })))
-                .child(view().flex_col().gap_1().child(text("Scoped API token").text_size(px(12.0)).font_weight(FontWeight(600))).child(input().element_ref(&token_field).test_id("onboarding-token").label("Scoped API token").placeholder("Paste your scoped Jira API token").masked(true).w_full().px_3().py_2().rounded_md().border_1().border_color(crate::layout::CONTROL_OUTLINE).bg(move || nsh_base::theme().background).text_color(move || nsh_base::theme().foreground).app_class("focus-visible:ring-2 focus-visible:ring-primary").value(move || api_token.get()).on_change(move |value: &str| api_token.set(value.to_owned())).on_submit(move |_: &str| { if connection_enabled { submit_token(); } })))
-                .child(text("Needs read:jira-user, read:jira-work, and write:jira-work scopes.").text_size(px(12.0)))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            checkbox()
-                                .test_id("remember-credentials")
-                                .accessibility_label("Remember securely in system keyring")
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .indicator_class(Some(
-                                    "h-4 w-4 rounded-sm border border-input bg-background checked:bg-primary checked:border-primary flex items-center justify-center".into(),
-                                ))
-                                .indicator(
-                                    text(move || if remember.get() { "✓" } else { "" })
-                                        .text_size(px(12.0))
-                                        .font_weight(FontWeight(700))
-                                        .accessibility_elements_hidden(true)
-                                        .text_color(move || nsh_base::theme().primary_foreground),
-                                )
-                                .checked(move || remember.get())
-                                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-                                .child(text("Remember securely in system keyring"))
-                                .on_change(move |checked: &bool| remember.set(*checked)),
-                        ),
-                )
-                .child(text("Credentials stay in the system keyring, never in app data. Jira writes always require explicit confirmation.").text_size(px(12.0)))
-                .child(button().test_id("connect-to-jira").disabled(move || busy.get() || !connection_enabled).disabled_style(|style| style.bg(rgb(0x9ca3af)).text_color(rgb(0xffffff))).w_full().px_4().py_2().rounded_md().bg(move || nsh_base::theme().primary).text_color(move || nsh_base::theme().primary_foreground).items_center().justify_center().app_class("focus-visible:ring-2 focus-visible:ring-primary").child(text(busy_copy)).on_press(move |_: &()| connect()))
-                .child(
-                    view()
-                        .test_id("onboarding-error-region")
-                        .w_full()
-                        .min_h(px(48.0))
-                        .child(text(move || error.get()).test_id("onboarding-error").text_color(AdaptiveColor::rgb(0x9f1d16, 0xff8a80))),
-                )
-                .child(
-                    view()
-                        .test_id("onboarding-status-region")
-                        .w_full()
-                        .min_h(px(36.0))
-                        .child(text(move || context.status.get()).test_id("onboarding-status").text_size(px(12.0))),
-                ),
-                ),
-        ))
+        .bg(SIDEBAR)
+        .child(
+            scroll().bounces(|| !reduce_motion()).flex_1().child(
+                view()
+                    .flex_col()
+                    .items_center()
+                    .p_4()
+                    .pt(move || px((nsh_core::element::window().height.0 * 0.12).clamp(24.0, 112.0)))
+                    .child(form),
+            ),
+        )
+}
+
+pub(crate) fn cached_issue_count(context: WorkspaceContext, desktop: bool) -> impl IntoElement {
+    let count = computed(move || context.cached.with(|cache| cache.issues.len()));
+    dynamic(move || {
+        let count = count.get();
+        let label = format!("{count} cached issue{}", if count == 1 { "" } else { "s" });
+        text(if desktop {
+            format!("{count} cached")
+        } else {
+            label.clone()
+        })
+        .test_id("cached-issue-count")
+        .label(label)
+        .text_size(px(12.0))
+        .tabular_nums()
+        .text_color(SECONDARY_TEXT)
+    })
+}
+
+fn desktop_issue_header(context: WorkspaceContext) -> AnyElement {
+    let split = computed(move || !crate::layout::compact(context.window_width.get()));
+    view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            text("Issues")
+                .test_id("issues-workspace-title")
+                .role(AccessibilityRole::Header)
+                .text_size(px(16.0))
+                .font_weight(FontWeight(600)),
+        )
+        .child(cached_issue_count(context, true))
+        .child(dynamic(move || {
+            split.get().then(|| {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(view().w(px(1.0)).h(px(14.0)).bg(HAIRLINE))
+                    .child(crate::layout::split_pane_controls(
+                        context.issue_width,
+                        context.window_width,
+                    ))
+            })
+        }))
+        .into_element()
 }
 
 fn workspace_shell(
@@ -457,82 +611,46 @@ fn workspace_shell(
 ) -> impl IntoElement {
     let site_label = context.site_label;
     let user = context.authenticated_user;
-    let nav_button = |label: &'static str,
-                      selected_section: Section,
-                      section: Signal<Section>,
-                      id: &'static str| {
-        let pressed = signal(false);
-        button()
+    let nav_button =
+        |label: &'static str,
+         selected_section: Section,
+         section: Signal<Section>,
+         id: &'static str| {
+            let selected = move || section.get() == selected_section;
+            button()
             .test_id(id)
             .accessibility_label(label)
-            .selected(move || section.get() == selected_section)
+            .selected(selected)
             .min_h(px(44.0))
             .min_w(px(44.0))
             .items_center()
             .justify_center()
-            .px_3()
+            .px(move || px(if nsh_core::element::window().width.0 < 360.0 { 4.0 } else { 8.0 }))
             .rounded_md()
             .bg(move || {
-                if pressed.get() {
-                    AdaptiveColor::rgb(0xd5e5f5, 0x2b4a6d)
-                } else if section.get() == selected_section {
-                    AdaptiveColor::rgb(0xe6f0fb, 0x203a58)
+                if selected() {
+                    SELECTED
                 } else {
                     AdaptiveColor::TRANSPARENT
                 }
             })
             .text_color(move || {
-                if section.get() == selected_section {
-                    AdaptiveColor::rgb(0x145b9e, 0xf4f8ff)
+                if selected() {
+                    ACCENT_TEXT
                 } else {
-                    nsh_base::theme().sidebar_foreground
+                    SECONDARY_TEXT
                 }
             })
-            .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-            .child(text(label))
-            .on_press_down(move |_: &()| pressed.set(true))
-            .on_press_up(move |_: &()| pressed.set(false))
+            .app_class(
+                "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+            )
+            .child(dynamic(move || {
+                text(label)
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight(if selected() { 600 } else { 400 }))
+            }))
             .on_press(move |_: &()| section.set(selected_section))
-    };
-    let header_button = |id: &'static str,
-                         accessibility_label: &'static str,
-                         compact: bool,
-                         label: AnyElement,
-                         disabled: Option<Signal<bool>>,
-                         action: Rc<dyn Fn()>| {
-        let button = button()
-            .test_id(id)
-            .accessibility_label(accessibility_label)
-            .min_h(px(if compact { 44.0 } else { 0.0 }))
-            .px_3()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(AdaptiveColor::rgb(0x8c97a6, 0x687486))
-            .bg(AdaptiveColor::rgb(0xf9fbfd, 0x171d28))
-            .text_color(move || nsh_base::theme().sidebar_foreground)
-            .text_size(px(13.0))
-            .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-            .child(label)
-            .on_press(move |_: &()| action());
-        let button = if compact {
-            button.items_center().justify_center()
-        } else {
-            button
         };
-        if let Some(disabled) = disabled {
-            button
-                .disabled(move || disabled.get())
-                .disabled_style(|style| {
-                    style
-                        .bg(AdaptiveColor::rgb(0xe7ecf2, 0x293647))
-                        .text_color(AdaptiveColor::rgb(0x586577, 0xaeb9c8))
-                })
-                .into_element()
-        } else {
-            button.into_element()
-        }
-    };
     let palette_open = signal(false);
     on_key("mod+k", move |_| palette_open.set(true));
     view()
@@ -550,6 +668,7 @@ fn workspace_shell(
         .child(
             view()
                 .test_id("workspace-content")
+                .bg(PANEL)
                 .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
@@ -560,27 +679,33 @@ fn workspace_shell(
                 .child(
                     view()
                         .test_id("shell-header")
-                        .h(px(52.0))
+                        .h(move || px(if desktop_rail.get() { 48.0 } else { 52.0 }))
                         .flex_row()
                         .items_center()
                         .gap_2()
                         .px_4()
                         .border_b_1()
-                        .border_color(move || nsh_base::theme().sidebar_border)
-                        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923))
+                        .border_color(HAIRLINE)
+                        .bg(PANEL)
                         .child(dynamic(move || {
                             if !desktop_rail.get() {
-                                text("Jira Desk")
-                                    .font_weight(FontWeight::BOLD)
-                                    .into_element()
-                            } else if section.get() == Section::Issues {
-                                text("Issues")
-                                    .test_id("issues-workspace-title")
-                                    .text_size(px(18.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .into_element()
-                            } else {
-                                view().into_element()
+                                return view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(app_mark(24.0))
+                                    .child(text("Jira Desk").font_weight(FontWeight::BOLD))
+                                    .into_element();
+                            }
+                            match section.get() {
+                                Section::Issues => desktop_issue_header(context),
+                                Section::Updates => secondary::activity_header(context),
+                                Section::Team => secondary::team_header(context),
+                                Section::Settings => text("Settings")
+                                    .role(AccessibilityRole::Header)
+                                    .text_size(px(16.0))
+                                    .font_weight(FontWeight(600))
+                                    .into_element(),
                             }
                         }))
                         .child(dynamic(move || {
@@ -595,7 +720,7 @@ fn workspace_shell(
                                     .w_full()
                                     .truncate()
                                     .text_size(px(12.0))
-                                    .text_color(move || nsh_base::theme().secondary_foreground)
+                                    .text_color(SECONDARY_TEXT)
                             };
                             view()
                                 .flex_col()
@@ -612,45 +737,46 @@ fn workspace_shell(
                             commands::trigger(palette_open, desktop_rail.get())
                         }))
                         .child(dynamic(move || {
-                            header_button(
-                                "refresh-jira",
-                                "Refresh Jira",
-                                !desktop_rail.get(),
-                                text("Refresh Jira").into_element(),
-                                Some(context.is_syncing),
-                                Rc::new(move || (context.actions.get().refresh)()),
-                            )
-                        }))
-                        .child(dynamic(move || {
-                            if desktop_rail.get() {
-                                header_button(
-                                    "shell-account",
-                                    "Account",
-                                    false,
-                                    text("Account").into_element(),
-                                    None,
-                                    Rc::new(move || {
-                                        context.settings_category.set("account".to_owned());
-                                        (context.actions.get().open_settings)();
-                                    }),
-                                )
-                            } else {
-                                view().into_element()
-                            }
+                            let desktop = desktop_rail.get();
+                            view()
+                                .test_id("refresh-jira")
+                                .role(AccessibilityRole::Button)
+                                .focusable(true)
+                                .label("Refresh Jira")
+                                .tooltip(crate::layout::hint("Refresh Jira"))
+                                .disabled(move || context.is_syncing.get())
+                                .text_color(SECONDARY_TEXT)
+                                .min_h(px(if desktop { 32.0 } else { 44.0 }))
+                                .min_w(px(if desktop { 32.0 } else { 44.0 }))
+                                .px_2()
+                                .flex_row()
+                                .gap_2()
+                                .items_center()
+                                .justify_center()
+                                .rounded_md()
+                                .app_class("hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary")
+                                .child(shell_icon(ShellIcon::Refresh))
+                                .child(dynamic(move || {
+                                    (desktop && context.is_syncing.get())
+                                        .then(|| text("Syncing…").text_size(px(12.0)))
+                                }))
+                                .on_press(move |_: &()| (context.actions.get().refresh)())
                         })),
                 )
                 .child(dynamic(move || {
                     if !desktop_rail.get() {
                         view()
                             .test_id("shell-nav")
+                            .role(AccessibilityRole::Navigation)
+                            .label("Main navigation")
                             .flex_row()
                             .flex_wrap()
-                            .gap_2()
-                            .px_4()
-                            .py_2()
+                            .gap_1()
+                            .px_2()
+                            .py_1()
                             .border_b_1()
-                            .border_color(move || nsh_base::theme().sidebar_border)
-                            .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923))
+                            .border_color(HAIRLINE)
+                            .bg(PANEL)
                             .children([
                                 nav_button("Issues", Section::Issues, section, "nav-issues")
                                     .into_element(),
@@ -682,24 +808,35 @@ fn workspace_shell(
                             Section::Issues => {
                                 issues::issues_screen(context, desktop_rail).into_element()
                             }
-                            Section::Updates => secondary::render_updates(context),
-                            Section::Team => secondary::render_team(context),
-                            Section::Settings => secondary::render_settings(context),
+                            Section::Updates => secondary::render_updates(context, desktop_rail),
+                            Section::Team => secondary::render_team(context, desktop_rail),
+                            Section::Settings => secondary::render_settings(context, desktop_rail),
                         })
                 }))
                 .child(dynamic(move || {
                     let status = context.status.get();
                     if let Some(selection) = fixture_data {
-                        let mut footer = view()
+                        let desktop = desktop_rail.get();
+                        let footer = view()
                             .test_id("fixture-status-footer")
-                            .flex_col()
-                            .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923));
-                        footer = footer.child(workspace_status_region(status));
-                        return footer
-                            .child(fixture_data_switch(context, selection))
+                            .border_t_1()
+                            .border_color(HAIRLINE)
+                            .bg(SUBTLE);
+                        let switch = fixture_data_switch(context, selection);
+                        if desktop {
+                            return footer
+                                .flex_row()
+                                .items_center()
+                                .child(view().flex_1().min_w(px(0.0)).child(workspace_status_region(status)))
+                                .child(switch)
+                                .into_element();
+                        }
+                        return footer.flex_col()
+                            .child(workspace_status_region(status))
+                            .child(switch.pb_2())
                             .into_element();
                     }
-                    workspace_status_region(status).into_element()
+                    view().border_t_1().border_color(HAIRLINE).child(workspace_status_region(status)).into_element()
                 })),
         )
         .child(commands::palette(context, section, palette_open))
@@ -709,51 +846,51 @@ fn workspace_status_region(status: String) -> impl IntoElement {
     scroll()
         .test_id("workspace-status-region")
         .bounces(|| !reduce_motion())
-        .h(px(48.0))
-        .min_h(px(48.0))
+        .h(px(32.0))
+        .min_h(px(32.0))
         .flex_none()
-        .border_t_1()
-        .border_color(move || nsh_base::theme().sidebar_border)
-        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x131923))
+        .bg(SUBTLE)
         .child(
             text(status)
                 .test_id("workspace-status")
                 .text_size(px(12.0))
                 .px_4()
                 .py_2()
-                .text_color(move || nsh_base::theme().secondary_foreground),
+                .text_color(SECONDARY_TEXT),
         )
 }
 
 fn fixture_data_switch(
     context: WorkspaceContext,
     selection: Signal<sample_data::FixtureData>,
-) -> impl IntoElement {
+) -> View {
     view()
         .test_id("fixture-data-switch")
         .flex_row()
+        .flex_wrap()
         .items_center()
         .gap_1()
         .px_3()
-        .pb_2()
         .children(sample_data::FixtureData::ALL.into_iter().map(|candidate| {
             let label = candidate.name();
             button()
                 .test_id(candidate.control_id())
+                .min_h(px(24.0))
+                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                 .accessibility_label(format!("Fixture data: {label}"))
                 .selected(move || selection.get() == candidate)
-                .px_2()
+                .px(px(6.0))
                 .py_1()
                 .rounded_md()
-                .text_size(px(11.0))
+                .text_size(px(12.0))
                 .bg(move || {
                     if selection.get() == candidate {
-                        AdaptiveColor::rgb(0xe1e6ee, 0x35445a)
+                        AdaptiveColor::rgb(0xe6e6e5, 0x343538)
                     } else {
                         AdaptiveColor::TRANSPARENT
                     }
                 })
-                .text_color(move || nsh_base::theme().sidebar_foreground)
+                .text_color(SECONDARY_TEXT)
                 .child(text(label))
                 .on_press(move |_: &()| {
                     selection.set(candidate);
@@ -775,98 +912,79 @@ fn navigation_rail(
                 "nav-team" => "nav-team-count",
                 _ => "nav-count",
             };
+            let selected = move || section.get() == target;
             view()
-                .role(AccessibilityRole::Button)
-                .focusable(true)
-                .test_id(id)
-                .label(label)
-                .tooltip(crate::layout::hint(label).disabled(move || !collapsed.get()))
-                .accessibility_state(move || nsh_core::AccessibilityState {
-                    selected: section.get() == target,
-                    ..Default::default()
-                })
-                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-                .w_full()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .justify_start()
-                .bg(move || {
-                    if section.get() == target {
-                        AdaptiveColor::rgb(0xe6f0fb, 0x203a58)
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    }
-                })
-                .text_color(move || {
-                    if section.get() == target {
-                        AdaptiveColor::rgb(0x145b9e, 0xf4f8ff)
-                    } else {
-                        nsh_base::theme().sidebar_foreground
-                    }
-                })
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .w_full()
-                        .child(shell_icon(match target {
-                            Section::Issues => ShellIcon::Issues,
-                            Section::Updates => ShellIcon::Activity,
-                            Section::Team => ShellIcon::Team,
-                            Section::Settings => ShellIcon::Settings,
-                        }))
-                        .child(
-                            text(move || {
-                                if collapsed.get() {
-                                    String::new()
-                                } else {
-                                    label.to_owned()
-                                }
-                            })
-                            .flex_1(),
-                        )
-                        .child(dynamic(move || {
-                            let badge = count();
-                            if collapsed.get() || badge.is_empty() {
-                                view().into_element()
-                            } else {
-                                let badge_label = badge.clone();
-                                text(badge)
-                                    .test_id(count_id)
-                                    .label(match target {
-                                        Section::Updates => {
-                                            format!("{badge_label} unread issues")
-                                        }
-                                        Section::Team => {
-                                            format!("{badge_label} issues in progress")
-                                        }
-                                        _ => badge_label,
-                                    })
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(move || {
-                                        if section.get() == target {
-                                            AdaptiveColor::rgb(0x075fca, 0x0862cc)
-                                        } else {
-                                            AdaptiveColor::rgb(0xe1e6ee, 0x506078)
-                                        }
-                                    })
-                                    .text_color(move || {
-                                        if section.get() == target {
-                                            AdaptiveColor::rgb(0xffffff, 0xffffff)
-                                        } else {
-                                            AdaptiveColor::rgb(0x31435f, 0xffffff)
-                                        }
-                                    })
-                                    .text_size(px(11.0))
-                                    .into_element()
-                            }
-                        })),
+            .role(AccessibilityRole::Button)
+            .focusable(true)
+            .test_id(id)
+            .label(label)
+            .tooltip(crate::layout::hint(label).disabled(move || !collapsed.get()))
+            .accessibility_state(move || AccessibilityState {
+                selected: selected(),
+                ..Default::default()
+            })
+            .app_class(
+                "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+            )
+            .w_full()
+            .min_h(px(33.0))
+            .px(move || px(if collapsed.get() { 15.0 } else { 10.0 }))
+            .py_1()
+            .rounded_md()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .bg(move || {
+                if selected() {
+                    AdaptiveColor::rgb(0xe3e3e1, 0x303135)
+                } else {
+                    AdaptiveColor::TRANSPARENT
+                }
+            })
+            .text_color(SECONDARY_TEXT)
+            .child(shell_icon(match target {
+                Section::Issues => ShellIcon::Issues,
+                Section::Updates => ShellIcon::Activity,
+                Section::Team => ShellIcon::Team,
+                Section::Settings => ShellIcon::Settings,
+            }))
+            .child(dynamic(move || {
+                if collapsed.get() {
+                    return None;
+                }
+                Some(
+                    text(label)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(13.0))
+                        .text_color(move || nsh_base::theme().sidebar_foreground)
+                        .font_weight(FontWeight(if selected() { 600 } else { 400 })),
                 )
-                .on_press(move |_: &()| section.set(target))
+            }))
+            .child(dynamic(move || {
+                if collapsed.get() {
+                    return None;
+                }
+                let badge = count();
+                if badge.is_empty() {
+                    return None;
+                }
+                let noun = if badge == "1" { "issue" } else { "issues" };
+                let description = match target {
+                    Section::Updates => format!("{badge} unread {noun}"),
+                    Section::Team => format!("{badge} {noun} in progress"),
+                    _ => format!("{badge} {noun}"),
+                };
+                Some(
+                    text(badge)
+                        .test_id(count_id)
+                        .label(description)
+                        .tabular_nums()
+                        .text_color(SECONDARY_TEXT)
+                        .text_size(px(12.0)),
+                )
+            }))
+            .on_press(move |_: &()| section.set(target))
         };
     let issue_count: Rc<dyn Fn() -> String> =
         Rc::new(move || context.cached.with(|cache| cache.issues.len().to_string()));
@@ -906,121 +1024,72 @@ fn navigation_rail(
         })
         .flex_shrink_0()
         .min_h(px(0.0))
-        .px_3()
-        .py_3()
-        .gap_2()
+        .px_2()
+        .py_2()
+        .gap(px(2.0))
         .border_r_1()
-        .border_color(move || nsh_base::theme().sidebar_border)
-        .bg(AdaptiveColor::rgb(0xf4f7fb, 0x171d28))
+        .border_color(HAIRLINE)
+        .bg(SIDEBAR)
         .text_color(move || nsh_base::theme().sidebar_foreground)
         .child(
             view()
-                .flex_col()
-                .gap_1()
-                .px_2()
-                .pb_4()
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(dynamic(move || {
-                            if collapsed.get() {
-                                view().into_element()
-                            } else {
-                                text("Jira Desk")
-                                    .font_weight(FontWeight::BOLD)
-                                    .into_element()
-                            }
-                        }))
-                        .child(dynamic(move || {
-                            let (label, icon) = if collapsed.get() {
-                                ("Show navigation", ShellIcon::SidebarCollapsed)
-                            } else {
-                                ("Hide navigation", ShellIcon::SidebarExpanded)
-                            };
-                            view()
-                                .role(AccessibilityRole::Button)
-                                .focusable(true)
-                                .test_id("toggle-sidebar")
-                                .label(label)
-                                .tooltip(crate::layout::hint(label))
-                                .w(px(24.0))
-                                .h(px(24.0))
-                                .rounded_md()
-                                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-                                .items_center()
-                                .justify_center()
-                                .text_color(move || nsh_base::theme().secondary_foreground)
-                                .child(shell_icon(icon))
-                                .on_press(move |_: &()| collapsed.update(|value| *value = !*value))
-                                .into_element()
-                        })),
-                )
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .pl_2()
+                .pr_1()
                 .child(dynamic(move || {
                     if collapsed.get() {
-                        return view().into_element();
+                        return None;
                     }
-                    let site = context.site_label.get();
-                    text(site.clone())
-                        .tooltip(crate::layout::hint(site))
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(move || nsh_base::theme().secondary_foreground)
-                        .into_element()
-                }))
-                .child(view().h(px(10.0)))
-                .child(
-                    view()
+                    Some(view()
+                        .flex_1()
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(
-                            view()
-                                .w(px(32.0))
-                                .h(px(32.0))
-                                .rounded_full()
-                                .items_center()
-                                .justify_center()
-                                .flex_shrink_0()
-                                .bg(AdaptiveColor::rgb(0x2d76c7, 0x1769d2))
-                                .text_color(rgb(0xffffff))
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::BOLD)
-                                .child(text(move || {
-                                    context
-                                        .authenticated_user
-                                        .get()
-                                        .map(|user| {
-                                            user.display_name
-                                                .split_whitespace()
-                                                .filter_map(|part| part.chars().next())
-                                                .take(2)
-                                                .collect::<String>()
-                                                .to_ascii_uppercase()
-                                        })
-                                        .unwrap_or_else(|| "LP".to_owned())
-                                })),
-                        )
-                        .child(dynamic(move || {
-                            if collapsed.get() {
-                                return view().into_element();
-                            }
-                            let name = context
-                                .authenticated_user
-                                .get()
-                                .map(|user| user.display_name)
-                                .unwrap_or_else(|| "Local preview".to_owned());
-                            text(name.clone())
-                                .tooltip(crate::layout::hint(name))
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .text_size(px(13.0))
-                                .into_element()
-                        })),
-                ),
+                        .child(app_mark(22.0))
+                        .child(text("Jira Desk").font_weight(FontWeight(600)).text_size(px(15.0))))
+                }))
+                .child(dynamic(move || {
+                    let (label, icon) = if collapsed.get() {
+                        ("Show navigation", ShellIcon::SidebarCollapsed)
+                    } else {
+                        ("Hide navigation", ShellIcon::SidebarExpanded)
+                    };
+                    view()
+                        .role(AccessibilityRole::Button)
+                        .focusable(true)
+                        .test_id("toggle-sidebar")
+                        .label(label)
+                        .tooltip(crate::layout::hint(label))
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .rounded_md()
+                        .app_class("hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary")
+                        .items_center()
+                        .justify_center()
+                        .text_color(SECONDARY_TEXT)
+                        .child(shell_icon(icon))
+                        .on_press(move |_: &()| collapsed.update(|value| *value = !*value))
+                })),
         )
+        .child(dynamic(move || {
+            if collapsed.get() {
+                return None;
+            }
+            let site = context.site_label.get();
+            let domain = site.split_once(" · ").map_or(site.as_str(), |(domain, _)| domain);
+            Some(text(domain.to_owned())
+                .test_id("shell-site")
+                .label(site.clone())
+                .tooltip(crate::layout::hint(site))
+                .px_2()
+                .truncate()
+                .pb_4()
+                .text_size(px(12.0))
+                .text_color(SECONDARY_TEXT))
+        }))
         .child(nav_item(
             "Issues",
             issue_count,
@@ -1039,33 +1108,80 @@ fn navigation_rail(
             Section::Team,
             "nav-team",
         ))
-        .child(nav_item(
-            "Settings",
-            Rc::new(String::new),
-            Section::Settings,
-            "nav-settings",
-        ))
         .child(view().flex_1())
-        .child(dynamic(move || {
-            if collapsed.get() {
-                view().into_element()
-            } else {
-                preferences::sidebar_controls(context.sidebar_width)
-            }
-        }))
         .child(
-            text(move || {
-                if collapsed.get() {
-                    String::new()
-                } else if context.is_syncing.get() {
-                    "Syncing…".to_owned()
-                } else {
-                    "Connected".to_owned()
-                }
-            })
-            .text_size(px(12.0))
-            .px_2(),
+            view()
+                .flex_row()
+                .items_center()
+                .child(
+                    view().flex_1().min_w(px(0.0)).child(nav_item(
+                        "Settings",
+                        Rc::new(String::new),
+                        Section::Settings,
+                        "nav-settings",
+                    )),
+                )
+                .child(dynamic(move || {
+                    (!collapsed.get()).then(|| preferences::sidebar_controls(context.sidebar_width))
+                })),
         )
+        .child(view().h(px(1.0)).bg(HAIRLINE).my_1())
+        .child(dynamic(move || {
+            let name = context.authenticated_user.with(|user| {
+                user.as_ref().map(|user| user.display_name.clone())
+                    .unwrap_or_else(|| "Account".to_owned())
+            });
+            let initials = crate::layout::initials(&name);
+            let site = context.site_label.get();
+            let mut account = view()
+                .test_id("shell-account")
+                .role(AccessibilityRole::Button)
+                .focusable(true)
+                .label(format!("Account · {name}"))
+                .tooltip(crate::layout::hint(format!("Account · {name}\n{site}")))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .min_h(px(44.0))
+                .rounded_md()
+                .app_class("hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary")
+                .child(
+                    view()
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_full()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .bg(AdaptiveColor::rgb(0xdce5f5, 0x283957))
+                        .text_color(ACCENT_TEXT)
+                        .child(text(initials).text_size(px(12.0)).font_weight(FontWeight(600))),
+                )
+                .on_press(move |_: &()| {
+                    context.settings_category.set("account".to_owned());
+                    (context.actions.get().open_settings)();
+                });
+            if !collapsed.get() {
+                account = account.px_2()
+                    .child(view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap_1()
+                        .child(text(name).test_id("shell-user").truncate().font_weight(FontWeight(600)).text_size(px(13.0)))
+                        .child(text(move || {
+                            if context.is_syncing.get() {
+                                "Syncing…"
+                            } else if context.workspace.with(Option::is_some) {
+                                "Connected"
+                            } else {
+                                "Local preview"
+                            }
+                        }).text_color(SECONDARY_TEXT).text_size(px(12.0))))
+                    .child(shell_icon(ShellIcon::Account));
+            }
+            account
+        }))
 }
 
 fn load_workspace_fixture(context: WorkspaceContext, data: sample_data::FixtureData) {
@@ -1128,7 +1244,7 @@ fn load_workspace_fixture(context: WorkspaceContext, data: sample_data::FixtureD
     context.configured.set(true);
     context
         .status
-        .set("Fixture workspace · no network or Jira credentials".to_owned());
+        .set("Local fixture · no network or credentials".to_owned());
 }
 
 fn check_saved_login(

@@ -5,6 +5,14 @@ use nsh_core::prelude::*;
 
 /// Below this content width, issue and team details use a single-pane flow.
 pub const COMPACT_BREAKPOINT: f32 = 760.0;
+// Shared surfaces, foregrounds and separators for the workspace and setup.
+pub(crate) const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x1b1c1f);
+pub(crate) const SIDEBAR: AdaptiveColor = AdaptiveColor::rgb(0xf4f4f3, 0x141416);
+pub(crate) const SUBTLE: AdaptiveColor = AdaptiveColor::rgb(0xfafafa, 0x18191c);
+pub(crate) const SECONDARY_TEXT: AdaptiveColor = AdaptiveColor::rgb(0x5c6068, 0xb1b4bd);
+pub(crate) const ACCENT_TEXT: AdaptiveColor = AdaptiveColor::rgb(0x2858a3, 0xa2c4ff);
+pub(crate) const SELECTED: AdaptiveColor = AdaptiveColor::rgb(0xeaf1ff, 0x25344c);
+pub(crate) const HAIRLINE: AdaptiveColor = AdaptiveColor::rgb(0xe5e5e5, 0x333438);
 /// Adaptive outline for functional controls on both supported appearances.
 pub(crate) const CONTROL_OUTLINE: AdaptiveColor = AdaptiveColor::rgb(0x758191, 0x657387);
 /// Shared ease-out curve for small native UI transitions.
@@ -12,6 +20,21 @@ pub(crate) const UI_EASE_OUT: nsh_core::animation::Easing =
     nsh_core::animation::Easing::Bezier(0.23, 1.0, 0.32, 1.0);
 const MIN_FIRST_PANE: f32 = 280.0;
 const MIN_SECOND_PANE: f32 = 320.0;
+
+/// Compact identity for an avatar without a profile image.
+pub(crate) fn initials(name: &str) -> String {
+    let letters = name
+        .split_whitespace()
+        .filter_map(|part| part.chars().next())
+        .flat_map(char::to_uppercase)
+        .take(2)
+        .collect::<String>();
+    if letters.is_empty() {
+        "?".to_owned()
+    } else {
+        letters
+    }
+}
 
 /// A compact, keyboard-accessible hint for truncated content and icon actions.
 pub(crate) fn hint(label: impl Into<String>) -> nsh_base::TooltipElement {
@@ -21,8 +44,8 @@ pub(crate) fn hint(label: impl Into<String>) -> nsh_base::TooltipElement {
         .py_1()
         .rounded_md()
         .border_1()
-        .border_color(move || nsh_base::theme().border)
-        .bg(move || nsh_base::theme().background)
+        .border_color(HAIRLINE)
+        .bg(PANEL)
         .text_color(move || nsh_base::theme().foreground)
         .child(text(label.into()).text_size(px(12.0)))
 }
@@ -52,13 +75,30 @@ pub(crate) fn compact_back_button(
         .py_2()
         .rounded_md()
         .border_1()
-        .border_color(CONTROL_OUTLINE)
-        .bg(move || nsh_base::theme().background)
+        .border_color(HAIRLINE)
+        .bg(PANEL)
+        .text_color(ACCENT_TEXT)
         .app_class(
             "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
         )
-        .child(text("←").text_size(px(14.0)))
-        .child(text(label))
+        .child(
+            canvas(
+                Painter::new()
+                    .line_width(1.5)
+                    .line_cap(nsh_core::canvas::LineCap::Round)
+                    .line_join(nsh_core::canvas::LineJoin::Round)
+                    .stroke_style_from_view(nsh_core::SvgPaint::CurrentColor)
+                    .begin_path()
+                    .move_to(10.0, 3.0)
+                    .line_to(5.0, 8.0)
+                    .line_to(10.0, 13.0)
+                    .stroke(),
+            )
+            .w(px(16.0))
+            .h(px(16.0))
+            .accessibility_elements_hidden(true),
+        )
+        .child(text(label).text_size(px(13.0)).font_weight(FontWeight(600)))
         .on_press(move |_: &()| action())
         .into_element()
 }
@@ -69,62 +109,71 @@ pub fn clamp_split_width(requested: f32, available: f32) -> f32 {
     requested.clamp(MIN_FIRST_PANE.min(max), max)
 }
 
+/// Paired width controls share the same size, hover and keyboard affordances.
+pub(crate) fn width_button(id: &'static str, label: &'static str, widen: bool) -> View {
+    let (tail, tip, wing) = if widen {
+        (5.5, 13.0, 10.0)
+    } else {
+        (13.0, 5.5, 8.5)
+    };
+    let arrow = Painter::new()
+        .line_width(1.4)
+        .line_cap(nsh_core::canvas::LineCap::Round)
+        .line_join(nsh_core::canvas::LineJoin::Round)
+        .stroke_style_from_view(nsh_core::SvgPaint::CurrentColor)
+        .begin_path()
+        .move_to(2.0, 2.5)
+        .line_to(2.0, 13.5)
+        .move_to(tail, 8.0)
+        .line_to(tip, 8.0)
+        .move_to(wing, 5.0)
+        .line_to(tip, 8.0)
+        .line_to(wing, 11.0)
+        .stroke();
+    view()
+        .role(AccessibilityRole::Button)
+        .focusable(true)
+        .test_id(id)
+        .label(label)
+        .tooltip(hint(label))
+        .w(px(26.0))
+        .h(px(26.0))
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .text_color(SECONDARY_TEXT)
+        .app_class(
+            "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary",
+        )
+        .child(
+            canvas(arrow)
+                .w(px(16.0))
+                .h(px(16.0))
+                .accessibility_elements_hidden(true),
+        )
+}
+
 /// Render keyboard-accessible controls for adjusting the list pane width.
 pub fn split_pane_controls(
     first_width: Signal<f32>,
     available_width: Signal<f32>,
 ) -> impl IntoElement {
-    let narrow_width = first_width;
-    let narrow_available = available_width;
-    let widen_width = first_width;
-    let widen_available = available_width;
     view()
         .flex_row()
         .justify_end()
-        .gap_1()
         .child(
-            view()
-                .role(AccessibilityRole::Button)
-                .focusable(true)
-                .test_id("split-pane-narrow")
-                .label("Narrow list pane")
-                .tooltip(hint("Narrow list pane"))
-                .w(px(32.0))
-                .h(px(32.0))
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .border_1()
-                .border_color(CONTROL_OUTLINE)
-                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-                .child(text("−"))
-                .on_press(move |_: &()| {
-                    narrow_width.update(|width| {
-                        *width = clamp_split_width(*width - 24.0, narrow_available.get());
-                    });
-                }),
+            width_button("split-pane-narrow", "Narrow list pane", false).on_press(move |_: &()| {
+                first_width.update(|width| {
+                    *width = clamp_split_width(*width - 24.0, available_width.get());
+                });
+            }),
         )
         .child(
-            view()
-                .role(AccessibilityRole::Button)
-                .focusable(true)
-                .test_id("split-pane-widen")
-                .label("Widen list pane")
-                .tooltip(hint("Widen list pane"))
-                .w(px(32.0))
-                .h(px(32.0))
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .border_1()
-                .border_color(CONTROL_OUTLINE)
-                .app_class("focus-visible:ring-2 focus-visible:ring-primary")
-                .child(text("+"))
-                .on_press(move |_: &()| {
-                    widen_width.update(|width| {
-                        *width = clamp_split_width(*width + 24.0, widen_available.get());
-                    });
-                }),
+            width_button("split-pane-widen", "Widen list pane", true).on_press(move |_: &()| {
+                first_width.update(|width| {
+                    *width = clamp_split_width(*width + 24.0, available_width.get());
+                });
+            }),
         )
 }
 

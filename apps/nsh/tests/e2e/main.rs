@@ -211,6 +211,81 @@ fn desktop_search_filter_split_sidebar_and_appearance_on(os: Os) -> Result<(), S
 }
 
 #[test]
+fn desktop_reader_reflows_without_losing_the_selected_issue() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        const ISSUE: &str =
+            "label:Open DESK-184: Surface Jira update notifications in the desktop feed";
+        let (mut app, network, storage) = ui_test::start_isolated(desktop_config(
+            Root::of::<WorkspaceRoot>(),
+            1366.0,
+            768.0,
+            os,
+        ))
+        .map_err(|error| error.to_string())?;
+        app.wait_for(ISSUE)?;
+        app.press(ISSUE)?;
+        app.wait_for("id:issue-detail-description")?;
+
+        // Widening the list takes room from the reader without resizing the window.
+        for (width, height, widen, columns) in [
+            (1366.0, 768.0, false, true),
+            (1440.0, 900.0, false, true),
+            (1920.0, 1080.0, false, true),
+            (1366.0, 768.0, false, true),
+            (1366.0, 768.0, true, false),
+            (1240.0, 800.0, false, false),
+            (1920.0, 1080.0, false, true),
+        ] {
+            app.set_viewport(Size::new(px(width), px(height)))?;
+            if widen {
+                let before = bounds(&app, "issues-list-toolbar").size.width.0;
+                for _ in 0..6 {
+                    app.press("id:split-pane-widen")?;
+                }
+                assert!(bounds(&app, "issues-list-toolbar").size.width.0 > before + 120.0);
+            }
+            assert!(app.screen().selected("id:nav-issues")?);
+            assert!(app.screen().selected(ISSUE)?);
+            assert!(
+                app.screen()
+                    .matches("text:Developer Experience  /  DESK-184")?
+            );
+            assert!(app.screen().matches("label:Description")?);
+            assert!(app.screen().matches("label:Issue details")?);
+            for id in [
+                "shell-sidebar",
+                "issues-list-toolbar",
+                "issue-row-DESK-184",
+                "issue-detail-heading",
+                "issue-detail-description",
+                "issue-detail-properties",
+            ] {
+                inside(&app, id, width, height);
+            }
+            let sidebar = bounds(&app, "shell-sidebar");
+            let row = bounds(&app, "issue-row-DESK-184");
+            let heading = bounds(&app, "issue-detail-heading");
+            let description = bounds(&app, "issue-detail-description");
+            let details = bounds(&app, "issue-detail-properties");
+            assert!(sidebar.origin.x.0 + sidebar.size.width.0 <= row.origin.x.0 + 0.5);
+            for region in [heading, description, details] {
+                assert!(row.origin.x.0 + row.size.width.0 <= region.origin.x.0 + 0.5);
+            }
+            if columns {
+                assert!((description.origin.y.0 - details.origin.y.0).abs() <= 1.0);
+                assert!(description.origin.x.0 + description.size.width.0 <= details.origin.x.0);
+            } else {
+                assert!(description.origin.y.0 + description.size.height.0 <= details.origin.y.0);
+            }
+        }
+        drop(app);
+        assert!(network.requests().is_empty());
+        assert!(storage.entries().is_empty());
+        Ok(())
+    })
+}
+
+#[test]
 fn wide_issue_detail_uses_distinct_columns() -> Result<(), String> {
     both_desktop_profiles(wide_issue_detail_uses_distinct_columns_on)
 }
