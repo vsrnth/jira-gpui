@@ -83,6 +83,18 @@ fn maps_the_same_fixture_into_the_domain_model() {
 }
 
 #[test]
+fn recognizes_renamed_epics_from_jira_issue_type_hierarchy() {
+    let mut payload: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/issue-detail.json")).expect("fixture");
+    payload["fields"]["issuetype"] = serde_json::json!({"name": "Feature", "hierarchyLevel": 1});
+    let issue: JiraIssue = serde_json::from_value(payload).expect("renamed epic");
+    let detail = IssueMapper
+        .map_domain_issue_detail(JiraSiteId::new("site").expect("site"), issue)
+        .expect("mapped detail");
+    assert!(detail.issue.is_epic());
+}
+
+#[test]
 fn maps_inward_and_outward_links_and_skips_malformed_members() {
     let mut payload: serde_json::Value =
         serde_json::from_str(include_str!("../tests/fixtures/issue-detail.json")).unwrap();
