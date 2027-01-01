@@ -281,6 +281,18 @@ fn section_tools_move_between_headers_and_account_survives_collapse() -> Result<
     assert!(account.origin.x.0 + account.size.width.0 <= 64.5);
     app.press("label:Account · Amina Yusuf")?;
     app.wait_for("id:settings-logout")?;
+    app.wait_for("role:button[Forget saved Jira login]")?;
+    assert!(app.screen().texts().iter().any(|text| {
+        text.contains("To stay signed out, choose Forget saved Jira login before logging out.")
+    }));
+    let guidance = bounds(&app, "settings-login-guidance");
+    let group = bounds(&app, "settings-group");
+    assert!(
+        guidance.origin.x.0 + guidance.size.width.0 <= group.origin.x.0 + group.size.width.0 + 0.5
+    );
+    assert!(
+        guidance.origin.y.0 + guidance.size.height.0 <= bounds(&app, "settings-logout").origin.y.0
+    );
     Ok(())
 }
 
@@ -555,6 +567,22 @@ fn team_search_preserves_email_matches_and_rejects_out_of_order_completion() -> 
     assert!(!app.screen().matches("id:team-settings-feedback")?);
     app.clear("id:settings-team-search")?;
     assert!(!app.screen().matches("id:team-search-feedback")?);
+    Ok(())
+}
+
+#[component]
+fn FullPreferencesRoot() -> impl IntoElement {
+    let context = WorkspaceContext::new();
+    Storage::set_item("x", "x".repeat(nsh_core::storage::QUOTA - 1)).expect("fill fixture storage");
+    preferences::install(context, signal(false));
+    dynamic(move || workspace_status_region(context.status.get()))
+}
+
+#[test]
+fn full_preferences_explain_why_layout_changes_are_temporary() -> Result<(), String> {
+    let mut app = crate::ui_test::start(config(Root::of::<FullPreferencesRoot>(), Os::MacOs))
+        .expect("fixture");
+    app.wait_for("text:Layout applies to this session only. Settings storage is full. Report this at github.com/vsrnth/jira-gpui/issues")?;
     Ok(())
 }
 

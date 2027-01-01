@@ -926,6 +926,7 @@ fn workspace_status_region(status: String) -> impl IntoElement {
         .child(
             text(status)
                 .test_id("workspace-status")
+                .select_text()
                 .text_size(px(12.0))
                 .px_4()
                 .py_2()
@@ -2035,15 +2036,22 @@ fn notification_error_category(error: crate::diagnostics::DiagnosticErrorKind) -
 }
 
 fn forget_saved_login(context: WorkspaceContext, owner: Owner) {
+    let generation = context.generation.get();
     context.status.set("Removing saved Jira login…".to_owned());
     spawn_owned(owner, async move {
         let copy = match delete_saved_credentials().await {
-            Ok(DeleteOutcome::Deleted) => "Saved Jira login removed".to_owned(),
-            Ok(DeleteOutcome::Absent) => "No saved Jira login was present".to_owned(),
+            Ok(DeleteOutcome::Deleted) => {
+                "Saved Jira login removed from this device. You’re still signed in.".to_owned()
+            }
+            Ok(DeleteOutcome::Absent) => {
+                "No saved Jira login on this device. You’re still signed in.".to_owned()
+            }
             Err(_) => "Couldn’t remove the saved login. Unlock the system keyring and try again."
                 .to_owned(),
         };
-        context.status.set(copy);
+        if context.generation.get() == generation {
+            context.status.set(copy);
+        }
     });
 }
 
