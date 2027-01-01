@@ -99,7 +99,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
-          key: cargo-release-v3-${{ runner.os }}-${{ runner.arch }}-min-${{ env.MACOSX_DEPLOYMENT_TARGET }}-rust-${{ steps.rust-toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-release-v3-${{ runner.os }}-${{ runner.arch }}-min-${{ env.MACOSX_DEPLOYMENT_TARGET }}-rust-${{ steps.rust-toolchain.outputs.version }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'apps/**/Cargo.toml', 'crates/**/Cargo.toml', '.cargo/config.toml') }}
           restore-keys: |
             cargo-release-v3-${{ runner.os }}-${{ runner.arch }}-min-${{ env.MACOSX_DEPLOYMENT_TARGET }}-rust-${{ steps.rust-toolchain.outputs.version }}-
 
