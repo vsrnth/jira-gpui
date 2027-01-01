@@ -1,4 +1,8 @@
-# UI component audit
+# UI component audit (historical GPUI shell)
+
+This is a historical inventory for the retired GPUI shell, retained as a
+reference for past component decisions. It does not describe the current
+Native Shell implementation or prescribe its controls.
 
 This is the concise inventory for `gpui-component` adoption in the supported
 native GPUI shells: Linux x86_64 on Wayland and native macOS arm64/x86_64. The

@@ -9,12 +9,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[cfg(target_os = "linux")]
+use std::task::Poll;
+
+#[cfg(target_os = "linux")]
+mod linux;
+
 use jira_application::{
     ApplicationError, ErrorKind, NotificationPort, NotificationRequest, PortFuture,
 };
-use jira_domain::UpdateEvent;
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 use jira_domain::UpdateKind;
+use jira_domain::{IssueId, UpdateEvent};
 
 #[cfg(target_os = "linux")]
 const APP_NAME: &str = "Jira Desk";
@@ -49,19 +55,47 @@ impl DesktopNotificationReceipt {
 /// A private handle abstraction lets deterministic tests exercise retention
 /// without constructing a live desktop-service handle.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-trait RetainedNotificationHandle: Send + std::fmt::Debug {}
+trait RetainedNotificationHandle: Send + std::fmt::Debug {
+    #[cfg(target_os = "linux")]
+    fn poll_activation(&mut self) -> Poll<linux::Response> {
+        Poll::Pending
+    }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[derive(Debug)]
-struct NotifyRustHandle {
-    // The handle is intentionally held for its Drop/lifetime behavior; callers
-    // only need the daemon ID, not access to this private backend value.
-    #[allow(dead_code)]
-    handle: notify_rust::NotificationHandle,
+    #[cfg(target_os = "macos")]
+    fn matches_press(&self, request_id: &str) -> bool;
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-impl RetainedNotificationHandle for NotifyRustHandle {}
+impl RetainedNotificationHandle for notify_rust::NotificationHandle {
+    #[cfg(target_os = "macos")]
+    fn matches_press(&self, request_id: &str) -> bool {
+        matches!(self.id(), notify_rust::NotificationId::Mac(id) if id == request_id)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct RetainedNotification {
+    handle: Box<dyn RetainedNotificationHandle>,
+    issue_id: Option<IssueId>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct NotificationState {
+    retained: BoundedRetention<RetainedNotification>,
+    #[cfg(target_os = "macos")]
+    activated: BoundedRetention<IssueId>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Default for NotificationState {
+    fn default() -> Self {
+        Self {
+            retained: BoundedRetention::new(MAX_RETAINED_HANDLES),
+            #[cfg(target_os = "macos")]
+            activated: BoundedRetention::new(MAX_RETAINED_HANDLES),
+        }
+    }
+}
 
 /// A strictly bounded FIFO retention queue. Retaining notification handles is
 /// required by some desktop environments to keep the D-Bus connection alive;
@@ -133,11 +167,17 @@ struct NotifyRustBackend;
 impl NotificationBackend for NotifyRustBackend {
     fn show<'a>(&'a self, notification: notify_rust::Notification) -> BackendFuture<'a> {
         Box::pin(async move {
+            #[cfg(target_os = "linux")]
+            if !notification.actions.is_empty() {
+                return linux::show_actionable(notification)
+                    .await
+                    .map_err(|_| BackendError);
+            }
             let handle = notification.show_async().await.map_err(|_| BackendError)?;
             Ok(BackendNotification {
                 #[cfg(target_os = "linux")]
                 notification_id: handle.id(),
-                handle: Box::new(NotifyRustHandle { handle }),
+                handle: Box::new(handle),
             })
         })
     }
@@ -161,10 +201,39 @@ trait MacAuthorization: Send + Sync + std::fmt::Debug {
 #[derive(Debug, Default)]
 struct NotifyRustAuthorization;
 
+/// mac-usernotifications installs a process-wide delegate when its worker
+/// starts. Preserve NSH's launch-time delegate so NSH continues receiving
+/// presses. Never start the worker (or touch the center) in an unbundled app.
+/// The delegate is thread-local to this operation and cannot cross an await.
+#[cfg(target_os = "macos")]
+async fn initialize_mac_notifications()
+-> Result<Option<mac_usernotifications::NotificationSettings>, MacAuthorizationError> {
+    use objc2_user_notifications::UNUserNotificationCenter;
+    static INITIALIZED: std::sync::Once = std::sync::Once::new();
+    if INITIALIZED.is_completed() {
+        return Ok(None);
+    }
+    mac_usernotifications::check_bundle().map_err(|_| MacAuthorizationError)?;
+    blocking::unblock(|| {
+        let mut initial = None;
+        INITIALIZED.call_once(|| {
+            let center = UNUserNotificationCenter::currentNotificationCenter();
+            let delegate = center.delegate();
+            initial = Some(mac_usernotifications::blocking::get_notification_settings());
+            if let Some(delegate) = delegate {
+                center.setDelegate(Some(&delegate));
+            }
+        });
+        initial.transpose().map_err(|_| MacAuthorizationError)
+    })
+    .await
+}
+
 #[cfg(target_os = "macos")]
 impl MacAuthorization for NotifyRustAuthorization {
     fn request<'a>(&'a self) -> MacAuthorizationFuture<'a> {
         Box::pin(async {
+            initialize_mac_notifications().await?;
             notify_rust::request_auth()
                 .await
                 .map_err(|_| MacAuthorizationError)
@@ -173,9 +242,12 @@ impl MacAuthorization for NotifyRustAuthorization {
 
     fn is_authorized<'a>(&'a self) -> MacAuthorizationFuture<'a> {
         Box::pin(async {
-            let settings = notify_rust::get_notification_settings()
-                .await
-                .map_err(|_| MacAuthorizationError)?;
+            let settings = match initialize_mac_notifications().await? {
+                Some(settings) => settings,
+                None => notify_rust::get_notification_settings()
+                    .await
+                    .map_err(|_| MacAuthorizationError)?,
+            };
             Ok(matches!(
                 settings.authorization_status,
                 mac_usernotifications::AuthorizationStatus::Authorized
@@ -187,21 +259,28 @@ impl MacAuthorization for NotifyRustAuthorization {
 }
 
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), derive(Default))]
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct FreedesktopNotificationPort {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    retained_handles: Arc<Mutex<BoundedRetention<Box<dyn RetainedNotificationHandle>>>>,
+    state: Arc<Mutex<NotificationState>>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     backend: Arc<dyn NotificationBackend>,
     #[cfg(target_os = "macos")]
     authorization: Arc<dyn MacAuthorization>,
 }
 
+impl std::fmt::Debug for FreedesktopNotificationPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FreedesktopNotificationPort")
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Default for FreedesktopNotificationPort {
     fn default() -> Self {
         Self {
-            retained_handles: Arc::new(Mutex::new(BoundedRetention::new(MAX_RETAINED_HANDLES))),
+            state: Arc::default(),
             backend: Arc::new(NotifyRustBackend),
             #[cfg(target_os = "macos")]
             authorization: Arc::new(NotifyRustAuthorization),
@@ -220,6 +299,60 @@ impl FreedesktopNotificationPort {
         Self::default()
     }
 
+    /// Poll from the active session. Use the optional, single-use Wayland
+    /// activation token as the window startup ID immediately before presenting.
+    #[cfg(target_os = "linux")]
+    pub fn take_linux_activation(&self) -> Option<(IssueId, Option<String>)> {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        let mut activation = None;
+        state.retained.items.retain_mut(|entry| {
+            let Some(issue_id) = &entry.issue_id else {
+                return true; // Diagnostics never participate in activation.
+            };
+            if activation.is_some() {
+                return true;
+            }
+            match entry.handle.poll_activation() {
+                Poll::Pending => true,
+                Poll::Ready(linux::Response::Closed) => false,
+                Poll::Ready(linux::Response::Activated(token)) => {
+                    activation = Some((issue_id.clone(), token));
+                    false
+                }
+            }
+        });
+        activation
+    }
+
+    /// Poll from the shell while this session is active. Clones share the same
+    /// single-consumer queue. A newly constructed port never sees prior clicks.
+    /// On macOS also forward native presses through `record_notification_press`.
+    #[cfg(not(target_os = "linux"))]
+    pub fn take_activated_issue(&self) -> Option<IssueId> {
+        #[cfg(target_os = "macos")]
+        {
+            let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+            state.activated.items.pop_front()
+        }
+        #[cfg(not(target_os = "macos"))]
+        None
+    }
+
+    /// Forward each opaque ID from NSH's `next_notification_press().await`
+    /// to the current session. No user data is parsed from the OS response.
+    #[cfg(target_os = "macos")]
+    pub fn record_notification_press(&self, request_id: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        let retained = &mut state.retained.items;
+        if let Some(index) = retained
+            .iter()
+            .position(|entry| entry.issue_id.is_some() && entry.handle.matches_press(request_id))
+            && let Some(issue_id) = retained.remove(index).and_then(|entry| entry.issue_id)
+        {
+            state.activated.retain(issue_id);
+        }
+    }
+
     /// Send a fixed local diagnostic notification without contacting Jira or
     /// mutating the local cache. The receipt is returned only after the
     /// desktop service accepts the request.
@@ -228,18 +361,22 @@ impl FreedesktopNotificationPort {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn retain_handle(&self, handle: Box<dyn RetainedNotificationHandle>) {
-        let mut retained_handles = match self.retained_handles.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        retained_handles.retain(handle);
+    fn retain_handle(
+        &self,
+        handle: Box<dyn RetainedNotificationHandle>,
+        issue_id: Option<IssueId>,
+    ) {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        state
+            .retained
+            .retain(RetainedNotification { handle, issue_id });
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     async fn show_and_retain(
         &self,
         notification: notify_rust::Notification,
+        issue_id: Option<IssueId>,
     ) -> Result<BackendReceipt, ApplicationError> {
         let result = self
             .backend
@@ -252,14 +389,14 @@ impl FreedesktopNotificationPort {
         };
         #[cfg(target_os = "macos")]
         let receipt = BackendReceipt {};
-        self.retain_handle(result.handle);
+        self.retain_handle(result.handle, issue_id);
         Ok(receipt)
     }
 
     #[cfg(all(test, target_os = "linux"))]
     fn with_backend(backend: Arc<dyn NotificationBackend>) -> Self {
         Self {
-            retained_handles: Arc::new(Mutex::new(BoundedRetention::new(MAX_RETAINED_HANDLES))),
+            state: Arc::default(),
             backend,
         }
     }
@@ -270,7 +407,7 @@ impl FreedesktopNotificationPort {
         authorization: Arc<dyn MacAuthorization>,
     ) -> Self {
         Self {
-            retained_handles: Arc::new(Mutex::new(BoundedRetention::new(MAX_RETAINED_HANDLES))),
+            state: Arc::default(),
             backend,
             authorization,
         }
@@ -278,11 +415,11 @@ impl FreedesktopNotificationPort {
 
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     fn retained_handle_count(&self) -> usize {
-        let retained_handles = match self.retained_handles.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        retained_handles.len()
+        self.state
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .retained
+            .len()
     }
 }
 
@@ -326,6 +463,7 @@ fn event_notification(event: &UpdateEvent) -> notify_rust::Notification {
         .appname(APP_NAME)
         .summary(&summary)
         .body(&body)
+        .action("default", "")
         .icon(APP_ICON)
         .hint(notify_rust::Hint::DesktopEntry(
             APP_DESKTOP_ENTRY.to_owned(),
@@ -396,7 +534,8 @@ impl FreedesktopNotificationPort {
     async fn deliver_notification(&self, event: UpdateEvent) -> Result<(), ApplicationError> {
         #[cfg(target_os = "linux")]
         {
-            self.show_and_retain(event_notification(&event)).await?;
+            self.show_and_retain(event_notification(&event), Some(event.issue_id))
+                .await?;
             Ok(())
         }
 
@@ -410,7 +549,8 @@ impl FreedesktopNotificationPort {
             {
                 return Err(notification_error());
             }
-            self.show_and_retain(event_notification(&event)).await?;
+            self.show_and_retain(event_notification(&event), Some(event.issue_id))
+                .await?;
             Ok(())
         }
 
@@ -424,7 +564,7 @@ impl FreedesktopNotificationPort {
     async fn send_test_notification(&self) -> Result<DesktopNotificationReceipt, ApplicationError> {
         #[cfg(target_os = "linux")]
         {
-            let backend_receipt = self.show_and_retain(test_notification()).await?;
+            let backend_receipt = self.show_and_retain(test_notification(), None).await?;
             let receipt = DesktopNotificationReceipt {
                 notification_id: backend_receipt.notification_id,
             };
@@ -441,7 +581,7 @@ impl FreedesktopNotificationPort {
             {
                 return Err(notification_error());
             }
-            self.show_and_retain(test_notification()).await?;
+            self.show_and_retain(test_notification(), None).await?;
             let receipt = DesktopNotificationReceipt {
                 notification_id: allocate_nonzero_receipt(&NEXT_MAC_RECEIPT),
             };

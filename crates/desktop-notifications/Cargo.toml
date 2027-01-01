@@ -14,7 +14,13 @@ jira-domain = { path = "../domain" }
 notify-rust.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+blocking = "1.6.2"
 mac-usernotifications.workspace = true
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "UNUserNotificationCenter"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-lite.workspace = true
+zbus = "5.19.0"
 
 [dev-dependencies]
 futures-lite.workspace = true

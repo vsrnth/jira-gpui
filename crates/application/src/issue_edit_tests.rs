@@ -14,9 +14,9 @@ struct FakeEditor {
     result: Result<(), ApplicationError>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Calls {
-    searches: usize,
+    searches: Vec<AssignableUserSearchRequest>,
     transition_reads: usize,
     assignments: usize,
     transitions: usize,
@@ -120,23 +120,21 @@ impl FakeEditor {
     }
 
     fn count(&self) -> Calls {
-        let calls = self.calls.lock().expect("calls lock");
-        Calls {
-            searches: calls.searches,
-            transition_reads: calls.transition_reads,
-            assignments: calls.assignments,
-            transitions: calls.transitions,
-        }
+        self.calls.lock().expect("calls lock").clone()
     }
 }
 
 impl JiraIssueEditPort for FakeEditor {
     fn search_assignable_users<'a>(
         &'a self,
-        _request: &'a AssignableUserSearchRequest,
+        request: &'a AssignableUserSearchRequest,
         _cancellation: &'a CancellationToken,
     ) -> crate::PortFuture<'a, Vec<User>> {
-        self.calls.lock().expect("calls lock").searches += 1;
+        self.calls
+            .lock()
+            .expect("calls lock")
+            .searches
+            .push(request.clone());
         let users = self.users.clone();
         Box::pin(async move { Ok(users) })
     }
@@ -211,50 +209,105 @@ fn validates_search_limit_but_allows_empty_initial_query() {
         .expect_err("invalid limit");
         assert_eq!(error.kind(), crate::ErrorKind::InvalidInput);
     }
-    assert_eq!(editor.count().searches, 1);
+    assert_eq!(editor.count().searches, [search("", 1)]);
+}
+
+fn candidate(id: &str, display_name: &str) -> User {
+    User::new(
+        site(),
+        AccountId::new(id).expect("account"),
+        display_name,
+        None,
+        true,
+    )
+}
+
+fn cached_service(editor: &FakeEditor, cache: FakeCache) -> IssueEditService {
+    IssueEditService::new_with_cache(
+        Arc::new(editor.clone()),
+        Arc::new(cache),
+        Arc::new(FixedClock(Arc::new(Mutex::new(datetime!(
+            2026-01-01 00:01 UTC
+        ))))),
+    )
 }
 
 #[test]
-fn cached_empty_user_query_is_filtered_locally_case_insensitively() {
+fn empty_search_caches_the_full_bounded_page_and_respects_each_limit() {
     let mut editor = FakeEditor::new();
-    editor.users = vec![
-        User::new(
-            site(),
-            AccountId::new("alice-id").expect("account"),
-            "Alice Example",
-            None,
-            true,
-        ),
-        User::new(
-            site(),
-            AccountId::new("bob-id").expect("account"),
-            "Bob Example",
-            None,
-            true,
-        ),
-    ];
-    let editor = editor;
-    let calls = editor.clone();
-    let cache = FakeCache::default();
-    let service = IssueEditService::new_with_cache(
-        Arc::new(editor),
-        Arc::new(cache),
-        Arc::new(FixedClock(Arc::new(Mutex::new(datetime!(
-            2026-01-01 00:00 UTC
-        ))))),
-    );
+    editor.users = vec![candidate("a", "Alice"), candidate("b", "Bob")];
+    let service = cached_service(&editor, FakeCache::default());
+    let cancellation = CancellationToken::new();
+
+    for limit in [1, 2, 1] {
+        let users = block_on(service.search_assignable_users(search("", limit), &cancellation))
+            .expect("initial candidates");
+        assert_eq!(users, editor.users[..limit]);
+    }
     assert_eq!(
-        block_on(service.search_assignable_users(search("", 100), &CancellationToken::new()))
-            .expect("initial users")
-            .len(),
-        2
+        editor.count().searches,
+        [search("", MAX_ASSIGNABLE_USER_SEARCH_LIMIT)]
     );
-    let filtered =
-        block_on(service.search_assignable_users(search("ALICE", 100), &CancellationToken::new()))
-            .expect("filtered users");
-    assert_eq!(filtered.len(), 1);
-    assert_eq!(filtered[0].display_name, "Alice Example");
-    assert_eq!(calls.count().searches, 1);
+}
+
+#[test]
+fn typed_search_returns_jira_matches_outside_the_fresh_initial_page_without_replacing_it() {
+    let initial = CachedAssignableUsers {
+        users: (0..MAX_ASSIGNABLE_USER_SEARCH_LIMIT)
+            .map(|index| candidate(&format!("id-{index}"), &format!("User {index}")))
+            .collect(),
+        fetched_at: datetime!(2026-01-01 00:00 UTC),
+    };
+    let cache = FakeCache::default();
+    *cache.users.lock().expect("users lock") = Some(initial.clone());
+    let mut editor = FakeEditor::new();
+    editor.users = vec![candidate("remote-id", "Alice Example")];
+    let service = cached_service(&editor, cache.clone());
+    let request = search("Alias+Private@example.com", 7);
+
+    let users =
+        block_on(service.search_assignable_users(request.clone(), &CancellationToken::new()))
+            .expect("email match");
+    assert_eq!(users, editor.users);
+    assert_eq!(editor.count().searches, [request]);
+    assert_eq!(*cache.users.lock().expect("users lock"), Some(initial));
+}
+
+#[test]
+fn cancelled_searches_never_dispatch_or_populate_the_cache() {
+    let editor = FakeEditor::new();
+    let cache = FakeCache::default();
+    let service = cached_service(&editor, cache.clone());
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+
+    for query in ["", "Alice"] {
+        let error = block_on(service.search_assignable_users(search(query, 1), &cancellation))
+            .expect_err("cancelled search");
+        assert_eq!(error.kind(), crate::ErrorKind::Cancelled);
+    }
+    assert!(editor.count().searches.is_empty());
+    assert!(cache.users.lock().expect("users lock").is_none());
+}
+
+#[test]
+fn typed_search_with_cache_rejects_cross_site_and_oversized_responses() {
+    let mut other_site = candidate("a", "Alice");
+    other_site.site_id = JiraSiteId::new("other-site").expect("site");
+    for users in [
+        vec![other_site],
+        vec![candidate("a", "Alice"), candidate("b", "Bob")],
+    ] {
+        let mut editor = FakeEditor::new();
+        editor.users = users;
+        let cache = FakeCache::default();
+        let service = cached_service(&editor, cache.clone());
+        let error =
+            block_on(service.search_assignable_users(search("a", 1), &CancellationToken::new()))
+                .expect_err("invalid Jira response");
+        assert_eq!(error.kind(), crate::ErrorKind::Upstream);
+        assert!(cache.users.lock().expect("users lock").is_none());
+    }
 }
 
 #[test]
@@ -304,7 +357,7 @@ fn rejects_control_characters_in_search_query_before_dispatch() {
         block_on(service.search_assignable_users(search("alice\n", 10), &CancellationToken::new()))
             .expect_err("control character in query");
     assert_eq!(error.kind(), crate::ErrorKind::InvalidInput);
-    assert_eq!(editor.count().searches, 0);
+    assert!(editor.count().searches.is_empty());
 }
 
 #[test]

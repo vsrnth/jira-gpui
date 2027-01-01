@@ -4,22 +4,28 @@ Jira Desk is a focused Jira Cloud desktop client for keeping an authenticated
 user's assigned or watched issues visible. It keeps a local cache, detects changes, and
 shows a local update feed without turning Jira into a second system of record.
 
-Supported desktop targets are Linux x86_64 on native Wayland, distributed as an
-AppImage, and native macOS on arm64 or x86_64, packaged as a DMG. X11 and
-Windows are unsupported.
+| Supported desktop | Package | Alerts | Desktop integration |
+| --- | --- | --- | --- |
+| macOS 14+ (arm64, x86_64) | DMG | Notification Center | Menu bar, Dock badge, login item |
+| Linux x86_64 (native Wayland) | AppImage | Freedesktop | Desktop-dependent tray and launcher badge, XDG autostart |
+
+Wayland compositors control window placement. X11 and Windows are unsupported.
 
 ## What it does
 
 - Authenticates with a Jira Cloud site and derives the user from Jira's
   `/myself` endpoint; onboarding never asks for an account ID.
 - Synchronizes the configured Jira scope across projects, returning issues
-  assigned to or watched by the authenticated user.
+  assigned to or watched by the authenticated user. The default scope includes
+  issues created in the last 365 days. Custom JQL filters keep their own date
+  criteria.
 - Infers the project label from returned issues; onboarding does not contain
   project-specific choices.
-- Adapts from a mobile single-pane view to compact and full desktop layouts.
-- Filters one or more status categories, searches issue keys/summaries locally,
-  and can perform a cancellable exact-key Jira lookup for an issue outside the
-  local cache.
+- Adapts from a single pane in narrow windows to a resizable desktop split.
+- Filters status categories, keys and summaries locally as you type. In a live
+  session, **Find key** queries Jira even if the issue is already cached.
+- Tracks teammates' in-progress issues separately. Team and assignee searches
+  query Jira, so typing can find people beyond the initial assignee list.
 - Loads selected-issue descriptions, paginated comments, and attachment
   metadata lazily; issue comments are shown newest first. Rich Jira text is
   displayed through a safe subset. A
@@ -34,28 +40,40 @@ Windows are unsupported.
   macOS uses its native file picker.
 - Shows user display names in the interface while retaining stable Jira
   account IDs only for matching and local application state.
-- Keeps a durable local update feed grouped by ticket, with local per-ticket
-  and global mark-read actions and in-app operation feedback. Linux also has
-  best-effort Freedesktop desktop notifications; macOS currently uses the
-  in-app feed and feedback only.
-- On Linux, desktop alerts remain limited to assigned issues; watched issues
-  appear in the list and local feed without expanding ordinary OS alerts.
-  Direct ADF mentions of the authenticated account also create local comment
-  updates and desktop alerts on watcher-only tickets.
-- Lets the user explicitly choose and confirm an assignee change or one of the
-  issue's currently available workflow transitions.
+- Groups local activity by ticket. Marking one or all tickets read is local.
+  Both platforms offer best-effort alerts for assigned issues and direct Jira
+  mentions, including mentions on issues you only watch.
 - Provides client-side Wayland title-bar controls on Linux and a local SQLite
   cache on both supported targets.
 - Keeps bounded, privacy-safe image diagnostics in the local state directory;
   diagnostic setup and write failures never prevent startup, and logging is
   best-effort.
 
-Jira writes are limited to four deliberate actions: creating a comment,
-changing an assignee, applying an available status transition, and watching or
-unwatching an issue as the authenticated account. Each action requires explicit
-confirmation, is sent once with no automatic retry, and requires a refresh
-before retrying an uncertain result. All other issue edits, issue deletion, and
-attachment mutations remain unsupported.
+You can create a comment, change an assignee, apply an available status
+transition or watch/unwatch an issue as the signed-in account. Jira Desk
+sends each confirmed change once and requires a refresh after an uncertain
+result. Other edits, issue deletion and attachment mutations are unsupported.
+
+Comment drafts stay in memory per issue when you switch views. If a post's
+outcome is unclear, refresh the issue and check whether your comment appeared
+before confirming another attempt.
+
+## Desktop controls
+
+- Press **⌘K** on macOS or **Ctrl+K** on Linux to search cached issues, change
+  sections or refresh. Open a registered link such as `jiradesk://issue/ABC-123`
+  to look up a key on the connected site.
+- In **Settings → Desktop notifications**, choose **Send test notification**.
+  On macOS this can request permission. Click a recent issue alert while Jira
+  Desk is running to open its issue where the desktop supports activation.
+- In **Settings → Desktop**, opt into background operation or launch at login.
+  **Check for updates** compares the installed version with GitHub's latest
+  public release. Use **View releases on GitHub** to download a release manually.
+
+See [desktop setup and troubleshooting](docs/operations.md#desktop-integration)
+for platform limits and notification diagnostics.
+
+## Media and diagnostics
 
 Media reads do not mutate Jira. Description thumbnails are limited to 8 MiB
 each, 16 references, and 32 MiB aggregate, with no arbitrary Media Services
@@ -65,27 +83,17 @@ once to bounded authenticated original content. Non-404 status, authentication,
 transport, malformed-MIME, empty, oversize, and other thumbnail errors do not.
 Cached attachment metadata must remain an allowlisted image MIME; authenticated
 thumbnail responses may use `application/octet-stream` or Jira's `image/jpg`,
-but the payload must carry a strict image signature before GPUI chooses the decoder. Origin,
+but the payload must carry a strict image signature before the renderer chooses the decoder. Origin,
 redirect, and size protections remain enforced. An explicit attachment download
 is limited to 64 MiB, reads only from the configured authenticated Jira origin,
 writes in the background only after the user selects a destination, and never
 starts automatically or retries itself.
 
-The GPUI asset bundle is registered at application startup so title-bar and
-semantic icons render without a hover-only discovery dependency. On Linux,
-window minimize, maximize, and close controls are client-side Wayland controls;
-hover may provide emphasis, but idle controls remain discoverable. Image
+The Native Shell application supplies its platform identity at startup. On
+Linux, the shipped GTK 4 backend targets Wayland; X11 remains unsupported. Image
 diagnostics use only safe structured enums and integers, rotate within 256 KiB
 plus one backup, and exclude credentials, URLs, Jira identifiers, user content,
 payloads, and raw errors.
-
-On Linux, Settings can send a test Freedesktop desktop notification without
-making a Jira call or creating a database event. The diagnostic uses the
-production app identity, shows the daemon-assigned ID/error category and
-timestamp, and writes privacy-safe fixed-schema start/result entries to bounded
-`diagnostics.jsonl`. API acceptance does not prove that GNOME or another shell
-rendered a banner. The Freedesktop adapter and test are unavailable on macOS;
-its in-app feed and feedback remain available.
 
 ## Prerequisites
 
@@ -93,15 +101,48 @@ its in-app feed and feedback remain available.
   [`packaging/appimage/README.md`](packaging/appimage/README.md), or native
   macOS arm64/x86_64 with the tools listed in
   [`packaging/macos/README.md`](packaging/macos/README.md).
-- Rust 1.95 or newer, installed through [rustup](https://rustup.rs/). GPUI is
-  native on both supported targets.
-- A Jira Cloud site and a scoped Atlassian API token for local development. Tokens
-  are secrets: do not commit, log, or paste them into issue reports.
+- Rust 1.98.0, installed through [rustup](https://rustup.rs/) as pinned in
+  `rust-toolchain.toml`.
 
-## Quick start
+## Preview the desktop without signing in
+
+From the repository root, open a native window with synthetic data. The preview
+uses no Jira credentials, makes no Jira requests and sends no changes.
 
 ```bash
-cargo run -p jira-gpui
+cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace --fixture-data demo
+```
+
+Use the footer to switch datasets or replace `demo` with `worst` (long names
+and text), `empty`, `one`, `large` (1,284 rows) or `wide` (long descriptions).
+For an extra-wide window, use `--fixture workspace-wide` with `--fixture-data wide`.
+
+### Desktop smoke check
+
+Design primarily for windows at least 960 logical points wide. The main
+window has a minimum width of 720 points. Use `--fixture workspace-compact`
+to check the single-pane flow at that minimum. The detail pane keeps its
+separate 320-point minimum.
+
+1. Open **DESK-184** in **Demo** at the default 1360×800. Check that the
+   sidebar, issue list and reader are visible together. Compare 1440×900 and
+   1920×1080 in light and dark mode. Check 1366×768 for limited height.
+2. Widen the list and resize the window. Check that Details moves below the
+   description when space runs short and returns alongside it when space
+   allows. The navigation rail appears at a window width of 1,020 points.
+   Below 760 points of available workspace content, check the single-pane
+   view and its Back action. The selected issue should survive resizing.
+3. Open commands with **⌘K** on macOS or **Ctrl+K** on Linux. Use the mouse
+   to visit Activity, Team tracker and Settings. Check keyboard focus, text
+   wrapping and scrolling with **Worst case** and **1,284 rows**.
+
+## Connect to a live Jira site
+
+Only live use requires a Jira Cloud site and a scoped Atlassian API token.
+Never commit, log or paste tokens into issue reports.
+
+```bash
+cargo run -p jira-nsh
 ```
 
 On first launch, enter the Jira URL and Atlassian email, then create an **API
@@ -124,12 +165,15 @@ security](docs/operations.md) for credential handling and local data.
 
 ```bash
 cargo fmt --all -- --check
-cargo test --workspace --all-targets --locked
+cargo test-ui    # Native Shell package tests, including e2e
+cargo test-e2e   # Cross-screen journeys with macOS and Linux profiles
+cargo test-all   # All workspace targets, including UI tests
 cargo clippy --workspace --lib --bins --locked -- -D warnings
-cargo run -p jira-gpui
 ```
 
-For development-only GPUI-native fixture screenshots, see [the UI automation capture lab](docs/ui-automation.md).
+The headless UI tests run locally with isolated fixtures. Check native rendering
+separately in the preview. See the [UI testing guide](docs/ui-automation.md)
+for focused tests, traces and performance measurements.
 
 For the Linux AppImage and macOS DMG workflows and current validation
 boundaries, see [release and validation](docs/release.md),
@@ -137,7 +181,3 @@ boundaries, see [release and validation](docs/release.md),
 [macOS packaging](packaging/macos/README.md). For system boundaries and data
 flow, see [architecture](docs/architecture.md). The current roadmap is in
 [the implementation plan](docs/implementation-plan.md).
-
-Run the validation commands in [release and validation](docs/release.md)
-against the current tree; test totals and smoke-artifact versions are expected
-to change as the project evolves.

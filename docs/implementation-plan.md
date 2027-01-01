@@ -6,8 +6,8 @@ assignee-set onboarding and a fully read-only Jira policy.
 
 ## Current milestone
 
-The durable cross-platform desktop slice is implemented: native GPUI
-onboarding, authenticated `/myself` identity, account-scoped
+The durable cross-platform desktop slice is implemented in Native Shell
+(`apps/nsh`): native onboarding, authenticated `/myself` identity, account-scoped
 assigned-or-watched read sync, user-editable cross-project JQL scope, inferred
 project labels, SQLite caching, local update events, incremental polling, lazy
 issue detail, exact Jira-key lookup, ticket-grouped activity, confirmed comment
@@ -16,8 +16,8 @@ watch/unwatch controls for the authenticated account, Linux Wayland
 AppImage packaging, and native macOS DMG packaging. Linux is x86_64; macOS is
 native arm64 or x86_64.
 
-The application core remains independent of GPUI, HTTP, and SQLite. The current
-milestone is an internal/local build, not a public release. See
+The application core remains independent of Native Shell, HTTP, and SQLite.
+The current milestone is an internal/local build, not a public release. See
 [architecture](architecture.md), [operations](operations.md), and
 [release validation](release.md) for behavior and limits.
 
@@ -28,8 +28,8 @@ milestone is an internal/local build, not a public release. See
   Windows remain unsupported. Each artifact is built and validated natively
   on its own host and does not validate the other platform.
 - Linux uses Wayland controls, Freedesktop notifications, and XDG portals.
-  macOS uses native GPUI support, the native keyring feature, native file
-  picker behavior, and its Application Support/Logs locations; the Freedesktop
+  macOS uses Native Shell's AppKit support, the native keyring feature, native
+  file picker behavior, and its Application Support/Logs locations; the Freedesktop
   notification adapter and test are unavailable there. In-app feed and
   feedback remain available on both targets.
 - Jira synchronization and detail reads are read-only.

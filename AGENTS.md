@@ -8,25 +8,48 @@
 
 ## Model roles
 
-- Use `gpt-6.1-sol` as the primary/root orchestrator.
-- Use `gpt-6-luna` subagents exclusively for all implementation and code-writing tasks. All production code, test code, scripts, migrations, configuration code, and code modifications must be authored by Luna subagents.
-- The Sol orchestrator must not write or modify code directly. Sol owns task decomposition, architectural decisions, assignment boundaries, orchestration, integration review, validation, and commits.
-- Give each Luna subagent a concrete, bounded task with explicit files or module ownership. Avoid overlapping write scopes between agents.
-- If `gpt-6-luna` is unavailable, tell the user before substituting another model. Do not silently change the requested model.
+- Use `gpt-6.3-astra` for the root orchestrator and all subagents.
+- Only subagents may write or modify code, including production code, tests, scripts, migrations, and configuration.
+- The root orchestrator owns task decomposition, architectural decisions, assignment boundaries, orchestration, integration review, validation, and commits.
+- Give each subagent a concrete, bounded task with explicit files or module ownership. Avoid overlapping write scopes between agents.
+- If `gpt-6.3-astra` is unavailable, tell the user before substituting another model. Do not silently change the requested model.
 
 ## Working agreement
 
 1. Inspect the relevant code and repository instructions before assigning work.
 2. Keep the domain and application crates independent of GPUI, Tauri, HTTP clients, and persistence frameworks.
-3. Delegate every implementation and code-writing task to Luna subagents, whether or not parallel execution is useful. Sol may inspect code and request revisions, but Luna must author every code change.
-4. Have Sol review all resulting diffs for architecture, correctness, security, and unintended changes.
+3. Delegate every implementation and code-writing task to subagents, whether or not parallel execution is useful. The root orchestrator may inspect code and request revisions.
+4. The root orchestrator must review all resulting diffs for architecture, correctness, security, and unintended changes.
 5. Run formatting, focused tests, workspace tests, and Clippy as appropriate before committing.
 6. Keep native macOS (arm64/x86_64) and Linux x86_64 Wayland as the supported desktop runtime targets; the upstream Linux dependency's bundled X11 feature is accepted for builds, but X11 runtime support and Windows remain out of scope.
 7. Keep Jira writes limited to explicit, user-confirmed comment creation, assignment changes, status transitions, and watching or unwatching the authenticated account through dedicated write ports. Dispatch each confirmed write once with no retry; prohibit automatic Jira writes, issue deletion, other issue edits, and attachment mutations. Local cache, preferences, notification state, and sync cursors may be written locally.
-8. Keep commits granular and Mitchell-style: each commit should contain one coherent, independently reviewable and validated change where practical, use an imperative conventional-style subject, avoid unrelated cleanup or mixed milestones, and separate policy or documentation-only changes when sensible. Sol is the only agent that creates commits; Luna workers must not commit.
-9. Every UI regression fix or new UI behavior must add deterministic local macOS automation coverage where feasible. Keep these tests local-only (never CI), fixture-based, free of Jira credentials, network access, and Jira writes, and use semantic accessibility assertions for behavior and identity plus bounded visual assertions for geometry and rendering.
+8. Keep commits granular and Mitchell-style: each commit should contain one coherent, independently reviewable and validated change where practical, use an imperative conventional-style subject, avoid unrelated cleanup or mixed milestones, and separate policy or documentation-only changes when sensible. Only the root orchestrator may create commits.
+9. Every UI regression fix or new UI behavior must add deterministic local Native Shell headless coverage where feasible. Keep these tests local-only (never CI), fixture-based, free of Jira credentials, network access, and Jira writes, and use semantic accessibility assertions for behavior and identity plus bounded layout assertions for geometry and rendering. Use `cargo test-ui` for package tests, `cargo test-e2e` for focused cross-screen journeys, and `cargo test-all` for workspace coverage. Native runtime checks remain separate manual validation.
 
 ## Agent skills
+
+### UI design and implementation
+
+- Use the `ui-taste` skill for UI design, layout, implementation, and visual review. Read its relevant playbooks before making UI changes.
+- Extend the repository's existing styles, components, and design tokens unless the task explicitly approves a redesign.
+- Verify native UI changes with scoped, deterministic local fixture coverage and visual review where feasible. Keep fixture verification local-only and isolated from Jira credentials, network access, and Jira writes.
+- The skill workflow and verification must not require an external design service or account; optional reference services are never prerequisites.
+
+#### Desktop tuning loop for UI changes
+
+1. When a desktop is available, open the native demo from the repository root and capture the affected view before editing. See the [README preview](README.md#preview-the-desktop-without-signing-in) for dataset options.
+
+   ```bash
+   cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace --fixture-data demo
+   ```
+
+2. Design primarily for windows at least 960 logical points wide. Tune at the default 1360×800, a 1440×900 laptop and a 1920×1080 monitor. Add 1366×768 for limited vertical space. For native captures, compare before and after in light and dark mode with the same fixture, selection, window size and pane widths.
+3. Open **DESK-184**. Keep the sidebar, list and reader visible together. Check how many rows fit while keys, summaries and controls stay legible. Try keyboard and mouse navigation, then resize the list and window. Verify that Details reflows without clipping or losing the selection or draft. Check the navigation rail at 1,020 points of window width and the single-pane fallback below 760 points of workspace content. Test the main window down to its 720-point minimum. Keep narrow component and pane checks, including 320-point detail panes.
+4. Run the focused headless journey below alongside tests for the changed view, even without a desktop. If a desktop is unavailable, report native rendering as unverified and continue. See the [UI testing guide](docs/ui-automation.md) for traces and benchmarks.
+
+   ```bash
+   cargo test-e2e desktop_reader_reflows_without_losing_the_selected_issue
+   ```
 
 ### Issue tracker
 

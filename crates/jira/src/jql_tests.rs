@@ -7,7 +7,7 @@ fn builds_a_deterministic_assignee_query() {
 
     assert_eq!(
         assigned_issues_jql([beta, alpha.clone(), alpha]).unwrap(),
-        "(issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= startOfYear()) AND assignee IN (\"557058:aaa\", \"712020:bbb\") ORDER BY updated DESC"
+        "(issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= \"-365d\") AND assignee IN (\"557058:aaa\", \"712020:bbb\") ORDER BY updated DESC"
     );
 }
 
@@ -15,7 +15,7 @@ fn builds_a_deterministic_assignee_query() {
 fn allows_project_wide_query_without_remote_assignees() {
     assert_eq!(
         assigned_issues_jql(Vec::<AccountId>::new()).unwrap(),
-        "(issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= startOfYear()) ORDER BY updated DESC"
+        "(issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= \"-365d\") ORDER BY updated DESC"
     );
 }
 
@@ -40,7 +40,7 @@ fn accepts_domain_account_ids_at_the_application_boundary() {
     let account_id = jira_domain::AccountId::new("557058:abc-123").unwrap();
     assert_eq!(
         assigned_issues_for_account_ids([account_id]).unwrap(),
-        "(issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= startOfYear()) AND assignee IN (\"557058:abc-123\") ORDER BY updated DESC"
+        "(issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= \"-365d\") AND assignee IN (\"557058:abc-123\") ORDER BY updated DESC"
     );
 }
 
@@ -64,7 +64,31 @@ fn converts_an_application_fetch_request_to_an_enhanced_search_request() {
     assert_eq!(enhanced.max_results, Some(100));
     assert_eq!(
         enhanced.jql,
-        "(issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= startOfYear()) AND (assignee IN (\"557058:abc-123\") OR watcher IN (\"712020:watcher\")) AND updated >= \"2026-08-15 17:20\" ORDER BY updated DESC"
+        "(issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= \"-365d\") AND (assignee IN (\"557058:abc-123\") OR watcher IN (\"712020:watcher\")) AND updated >= \"2026-08-15 17:20\" ORDER BY updated DESC"
+    );
+}
+
+#[test]
+fn explicit_calendar_year_scope_survives_full_and_incremental_searches() {
+    let scope = "issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= startOfYear()";
+    let mut request = jira_application::IssueFetchRequest {
+        site_id: jira_domain::JiraSiteId::new("site").unwrap(),
+        assignees: None,
+        watchers: None,
+        jql_scope: Some(scope.into()),
+        updated_since: None,
+        page_cursor: None,
+        page_size: 100,
+    };
+
+    assert_eq!(
+        enhanced_search_request(&request).unwrap().jql,
+        format!("({scope}) ORDER BY updated DESC")
+    );
+    request.updated_since = Some(time::macros::datetime!(2026-08-15 17:20 UTC));
+    assert_eq!(
+        enhanced_search_request(&request).unwrap().jql,
+        format!("({scope}) AND updated >= \"2026-08-15 17:20\" ORDER BY updated DESC")
     );
 }
 
@@ -111,7 +135,7 @@ fn incremental_project_wide_query_keeps_updated_clause_and_cursor() {
     assert_eq!(enhanced.next_page_token.as_deref(), Some("opaque-token"));
     assert_eq!(
         enhanced.jql,
-        "(issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= startOfYear()) AND updated >= \"2026-08-15 17:20\" ORDER BY updated DESC"
+        "(issuetype in (Bug, Story, Task, Sub-task) and status not in (Canceled, rejected, Cancelled) and createdDate >= \"-365d\") AND updated >= \"2026-08-15 17:20\" ORDER BY updated DESC"
     );
 
     let mut explicitly_empty = request.clone();

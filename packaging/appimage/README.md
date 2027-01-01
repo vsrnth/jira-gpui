@@ -1,13 +1,13 @@
 # Jira Desk AppImage packaging
 
-This directory builds the supported Linux x86_64 native Wayland AppImage. The scaffold follows the [AppImage AppDir specification](https://docs.appimage.org/packaging-guide/manual.html) and uses [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) plus [appimagetool](https://github.com/AppImage/appimagetool). The upstream `gpui-kit` package currently enables both its X11 and Wayland features; that bundled compile-time X11 feature is accepted here, while the supported runtime target remains Wayland.
+This directory builds the supported Linux x86_64 Native Shell AppImage. The scaffold follows the [AppImage AppDir specification](https://docs.appimage.org/packaging-guide/manual.html) and uses [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) plus [appimagetool](https://github.com/AppImage/appimagetool). Linux uses Native Shell's GTK 4 backend; GTK 4.14 or newer is required to build. The supported desktop runtime is Wayland; X11 remains out of scope.
 
 ## Prerequisites
 
-- A Linux x86_64 host with the Wayland and X11 development/runtime libraries required by the GPUI build (`libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, and `libxcb-xkb-dev` on Debian/Ubuntu).
-- Rust and Cargo with the repository toolchain available.
-- An ImageMagick-compatible `magick` command to render the AppImage root icon as PNG. Local Fedora builds can use ImageMagick 7 directly; Ubuntu 22.04 CI installs ImageMagick 6 and supplies a compatibility launcher.
-- `curl`, `sha256sum`, `desktop-file-validate`, `xmllint`, `ldd`, `file`, and `magick` for the setup and validation commands below. On Debian/Ubuntu, these are provided by packages such as `curl`, `coreutils`, `desktop-file-utils`, `libxml2-utils`, `libc-bin`, `file`, and `imagemagick`.
+- A Linux x86_64 host with GTK 4.14 or newer development files (`libgtk-4-dev` on Ubuntu 24.04), Wayland development files, and the project build libraries.
+- Rust and Cargo with the pinned repository toolchain (1.98.0) available.
+- An ImageMagick-compatible `magick` command and `rsvg-convert` to render the AppImage root icon from SVG. On Ubuntu, install `imagemagick` and `librsvg2-bin`; Ubuntu 24.04 CI also supplies a compatibility launcher for ImageMagick 6.
+- `curl`, `sha256sum`, `desktop-file-validate`, `xmllint`, `ldd`, `file`, `magick`, and `rsvg-convert` for the setup and validation commands below. On Debian/Ubuntu, these are provided by packages such as `curl`, `coreutils`, `desktop-file-utils`, `libxml2-utils`, `libc-bin`, `file`, `imagemagick`, and `librsvg2-bin`.
 - Pinned, executable `linuxdeploy` and `appimagetool` paths supplied by the caller.
 - Optional pinned AppImage runtime passed with `APPIMAGE_RUNTIME`.
 
@@ -45,15 +45,15 @@ download_and_verify \
     "$tool_dir/appimagetool" \
     'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'
 download_and_verify \
-    'https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64' \
+    'https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64' \
     "$tool_dir/runtime-x86_64" \
-    '1cc49bcf1e2ccd593c379adb17c9f85a36d619088296504de95b1d06215aebbf'
+    '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'
 
-# Leave SKIP_BUILD unset for the normal build. Set SKIP_BUILD=1 only when
-# target/release/jira-gpui should be rebuilt first and then reused.
+# Leave SKIP_BUILD unset for the normal build. Set SKIP_BUILD=1 only after
+# building target/release/jira-nsh for this host and architecture.
 build_args=''
 if [ "${SKIP_BUILD:-0}" = 1 ]; then
-    cargo build --release --locked -p jira-gpui
+    JIRA_DESK_VERSION=0.1.34-local cargo build --release --locked -p jira-nsh
     build_args='--skip-build'
 fi
 VERSION=0.1.34-local \
@@ -65,10 +65,12 @@ packaging/appimage/build-appimage.sh ${build_args:+$build_args}
 
 Keep this shell open while using `$tool_dir`; its cleanup trap removes only
 that exact temporary directory when the shell exits. Set `SKIP_BUILD=1` before
-running the block only to select the optional `--skip-build` path. That path
-first runs `cargo build --release --locked -p jira-gpui` in the same checkout.
-Use a fresh version for each build. The script refuses to overwrite either an
-existing AppImage or its adjacent checksum.
+running the block only to build the `jira-nsh` binary explicitly and select the
+optional `--skip-build` path. The packaging script copies that release binary
+to the established `jira-gpui` executable name used by AppRun, the desktop
+entry, and per-user desktop registration. Use a fresh version for each build.
+The script refuses to overwrite either an existing AppImage or its adjacent
+checksum.
 
 The output is `dist/Jira_Desk-${VERSION}-x86_64.AppImage` with an adjacent
 SHA-256 checksum. The [release and validation snapshot](../../docs/release.md)
@@ -140,30 +142,31 @@ if printf '%s\n' "$ldd_output" | grep -Fq 'not found'; then
     exit 1
 fi
 cd "$repo_root"
-feature_tree="$(cargo tree --target x86_64-unknown-linux-gnu -e features --locked)"
+feature_tree="$(cargo tree -p jira-nsh --target x86_64-unknown-linux-gnu -e features --locked)"
 printf '%s\n' "$feature_tree"
-if ! printf '%s\n' "$feature_tree" | grep -Fq 'gpui-pre-linux feature "wayland"'; then
-    echo 'gpui-pre-linux Wayland feature must be enabled' >&2
+if ! printf '%s\n' "$feature_tree" | grep -Fq 'nsh-platform-linux v0.6.1'; then
+    echo 'Native Shell Linux backend must be enabled' >&2
     exit 1
 fi
+pkg-config --atleast-version=4.14 gtk4
 ```
 
 The cleanup trap only removes the exact temporary directory created by that
 snippet. The AppImage and checksum in `dist/` are left in place for review.
 
-The build renders the source SVG into a 256×256 PNG before calling linuxdeploy. This keeps the root `.DirIcon` compliant with the AppImage specification and avoids generic file icons in file managers that do not load an SVG root icon. The desktop file, icon name, and GPUI Wayland `app_id` are all `dev.jiradesk.JiraDesk`.
+The build renders the source SVG into a 256×256 PNG before calling linuxdeploy. This keeps the root `.DirIcon` compliant with the AppImage specification and avoids generic file icons in file managers that do not load an SVG root icon. The desktop file, icon name, and Native Shell `app_id` are all `dev.jiradesk.JiraDesk`.
 
 ### Per-user desktop registration
 
 When launched as an AppImage, the application performs best-effort per-user
-desktop registration before creating the GPUI window. The AppImage runtime's
+desktop registration before creating the Native Shell window. The AppImage runtime's
 `APPIMAGE` variable supplies the current launcher path; it is canonicalized
 and written as the desktop entry's `Exec` value. Extracted AppDirs and other
 runs without an absolute `APPIMAGE` path skip registration.
 
-The registration is idempotent: each launch atomically refreshes the same
-desktop entry, stable named icon, and content-addressed icon for the current
-image. With an absolute `XDG_DATA_HOME`, files are written to:
+Each launch refreshes the stable named icon and content-addressed icon
+and atomically replaces the desktop entry when its contents change.
+An absolute `XDG_DATA_HOME` gives these paths.
 
 ```text
 $XDG_DATA_HOME/applications/dev.jiradesk.JiraDesk.desktop
@@ -176,15 +179,25 @@ The stable `dev.jiradesk.JiraDesk.png` copy supports named notification-icon
 lookup. The generated desktop entry points to the absolute
 content-addressed `dev.jiradesk.JiraDesk-<fingerprint>.png` path, so changing
 icon content also changes GNOME Shell's cache key. Older fingerprint variants
-are not deleted automatically.
-The embedded template remains `Exec=jira-gpui`; only the per-user copy gets
-the absolute current-AppImage launcher. The embedded template also remains
-`Icon=dev.jiradesk.JiraDesk`; the per-user copy uses the absolute installed
+are not deleted automatically. Jira Desk leaves the icon cache alone.
+
+The embedded template uses `Exec=jira-gpui %u`. The per-user copy keeps
+`%u` after the quoted AppImage path so the desktop can forward a
+`jiradesk://issue/ABC-123` link. Both advertise `x-scheme-handler/jiradesk`.
+When the desktop entry changes and the applications directory already
+contains `mimeinfo.cache`, Jira Desk tries to refresh that cache with
+`update-desktop-database`. It leaves the default handler unchanged.
+Enabling launch at login creates an XDG autostart entry for the stable
+AppImage path. If you move the file, turn launch at login off and on again
+from the new location.
+
+The embedded template uses `Icon=dev.jiradesk.JiraDesk`. The per-user copy
+uses the absolute installed
 content-addressed PNG path so GNOME Shell can show the icon immediately even
 when its named-icon cache is stale. Missing permissions, an unavailable
 home/data directory, or a missing bundled icon are non-fatal: registration is
-skipped and the application still starts. No credentials, Jira data, or other
-host state is written. On GNOME, this registration lets the shell resolve the
+skipped and the application still starts. Registration writes no credentials
+or Jira data. On GNOME, this registration lets the shell resolve the
 Wayland app ID to the desktop entry's human-facing `Name=Jira Desk` and
 installed icon, so Alt-Tab and taskbar entries do not show the raw
 `dev.jiradesk.JiraDesk` identifier.

@@ -130,7 +130,15 @@ impl Drop for TestHandle {
 }
 
 #[cfg(target_os = "linux")]
-impl RetainedNotificationHandle for TestHandle {}
+impl RetainedNotificationHandle for TestHandle {
+    fn poll_activation(&mut self) -> Poll<linux::Response> {
+        Poll::Ready(if self.id == 41 {
+            linux::Response::Activated(Some("wayland-token".into()))
+        } else {
+            linux::Response::Closed
+        })
+    }
+}
 
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
@@ -172,6 +180,96 @@ fn snapshot_drop_ids(dropped_ids: &Arc<Mutex<Vec<u32>>>) -> Vec<u32> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone()
+}
+
+#[cfg(target_os = "linux")]
+fn activation_test_port() -> FreedesktopNotificationPort {
+    FreedesktopNotificationPort::with_backend(Arc::new(TestBackend {
+        calls: Arc::default(),
+        result: Mutex::new(Some(Ok(successful_backend_notification(
+            41,
+            Arc::default(),
+        )))),
+    }))
+}
+
+#[cfg(target_os = "macos")]
+fn activation_test_port() -> FreedesktopNotificationPort {
+    mac_test_port(Ok(successful_mac_backend_notification()), true, true).0
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn accepted_click_returns_only_the_original_sessions_issue_id_once() {
+    let port = activation_test_port();
+    let other = activation_test_port();
+    let request = NotificationRequest {
+        event: event(UpdateKind::IssueUpdated),
+    };
+    let expected = request.event.issue_id.clone();
+    futures_lite::future::block_on(port.deliver(request)).expect("fixture delivery");
+    assert!(!format!("{port:?}").contains("issue-1"));
+    #[cfg(target_os = "macos")]
+    {
+        port.record_notification_press("unknown");
+        assert_eq!(port.take_activated_issue(), None);
+        other.record_notification_press("mac-request");
+        port.record_notification_press("mac-request");
+        port.record_notification_press("mac-request");
+        assert_eq!(other.take_activated_issue(), None);
+        assert_eq!(port.clone().take_activated_issue(), Some(expected));
+        assert_eq!(port.take_activated_issue(), None);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(other.take_linux_activation(), None);
+        assert_eq!(
+            port.clone().take_linux_activation(),
+            Some((expected, Some("wayland-token".into())))
+        );
+        assert_eq!(port.take_linux_activation(), None);
+    }
+    assert_eq!(port.retained_handle_count(), 0);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn diagnostics_cannot_activate_an_issue() {
+    let port = activation_test_port();
+    futures_lite::future::block_on(port.test_notification()).expect("fixture diagnostic");
+    #[cfg(target_os = "macos")]
+    {
+        port.record_notification_press("mac-request");
+        assert_eq!(port.take_activated_issue(), None);
+    }
+    #[cfg(target_os = "linux")]
+    assert_eq!(port.take_linux_activation(), None);
+    assert_eq!(port.retained_handle_count(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn clicks_are_bounded_in_delivery_order_and_evicted_handles_are_inert() {
+    let port = FreedesktopNotificationPort::new();
+    port.retain_handle(
+        Box::new(MacTestHandle),
+        Some(IssueId::new("stale").expect("id")),
+    );
+    for _ in 0..MAX_RETAINED_HANDLES {
+        port.retain_handle(Box::new(MacTestHandle), None);
+    }
+    port.record_notification_press("mac-request");
+    assert_eq!(port.take_activated_issue(), None);
+    for index in 0..=MAX_RETAINED_HANDLES {
+        let id = IssueId::new(format!("issue-{index}")).expect("id");
+        port.retain_handle(Box::new(MacTestHandle), Some(id));
+        port.record_notification_press("mac-request");
+    }
+    for index in 1..=MAX_RETAINED_HANDLES {
+        let id = IssueId::new(format!("issue-{index}")).expect("id");
+        assert_eq!(port.take_activated_issue(), Some(id));
+    }
+    assert_eq!(port.take_activated_issue(), None);
 }
 
 #[cfg(target_os = "linux")]
@@ -263,15 +361,18 @@ fn port_retention_evicts_oldest_handle_and_keeps_newer_handles() {
     let port = FreedesktopNotificationPort::new();
 
     for id in 0..MAX_RETAINED_HANDLES as u32 {
-        port.retain_handle(Box::new(TestHandle::new(id, dropped_ids.clone())));
+        port.retain_handle(Box::new(TestHandle::new(id, dropped_ids.clone())), None);
     }
     assert_eq!(port.retained_handle_count(), MAX_RETAINED_HANDLES);
     assert!(snapshot_drop_ids(&dropped_ids).is_empty());
 
-    port.retain_handle(Box::new(TestHandle::new(
-        MAX_RETAINED_HANDLES as u32,
-        dropped_ids.clone(),
-    )));
+    port.retain_handle(
+        Box::new(TestHandle::new(
+            MAX_RETAINED_HANDLES as u32,
+            dropped_ids.clone(),
+        )),
+        None,
+    );
     assert_eq!(port.retained_handle_count(), MAX_RETAINED_HANDLES);
     assert_eq!(snapshot_drop_ids(&dropped_ids), vec![0]);
 
@@ -308,7 +409,11 @@ fn retained_handles_are_fifo_bounded_and_live_until_eviction() {
 struct MacTestHandle;
 
 #[cfg(target_os = "macos")]
-impl RetainedNotificationHandle for MacTestHandle {}
+impl RetainedNotificationHandle for MacTestHandle {
+    fn matches_press(&self, request_id: &str) -> bool {
+        request_id == "mac-request"
+    }
+}
 
 #[cfg(target_os = "macos")]
 #[derive(Debug)]
@@ -511,6 +616,8 @@ fn notification_builders_are_persistent_and_not_transient() {
     let event_notification = event_notification(&event(UpdateKind::IssueUpdated));
     let test_notification = test_notification();
 
+    assert_eq!(event_notification.actions, ["default", ""]);
+    assert!(test_notification.actions.is_empty());
     assert_eq!(event_notification.timeout, notify_rust::Timeout::Never);
     assert_eq!(test_notification.timeout, notify_rust::Timeout::Never);
     assert!(

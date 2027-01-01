@@ -2,7 +2,8 @@
 Type=Application
 Name=Jira Desk
 Comment=Focused Jira workspace for Linux
-Exec=jira-gpui
+Exec=jira-gpui %u
+MimeType=x-scheme-handler/jiradesk;
 Icon=dev.jiradesk.JiraDesk
 Terminal=false
 Categories=Office;ProjectManagement;
