@@ -1,18 +1,17 @@
 # Local UI testing
 
 Jira Desk exercises its Native Shell UI with Rust headless tests from
-`nsh-testing` 0.6.1. The e2e target starts the real app root and renderer with
+`nsh-testing` 0.12.0. The e2e target starts the real app root and renderer with
 synthetic fixture data on macOS and Linux, without a native window or desktop
 session. These tests are local-only and are not run in CI. They use isolated
 network and storage stubs and need no Jira credentials, network access,
 keychain, Jira writes, uploads, or external services.
 
-The repository pins `nsh-engine`, `nsh-testing`, and platform crates to 0.6.1.
-Use the [official NSH documentation index](https://nsh.dev/llms.txt) to discover
-framework docs, and the matching [Rust testing and trace guide
-(0.6.1)](https://nsh.dev/versions/v0.6.1/docs/testing-and-trace/) for the
-headless `Headless`, `StubNetwork`, `MemoryStorage`, selectors, and trace API.
-The site may otherwise default to a newer release.
+The repository pins `nsh-engine`, `nsh-testing`, and platform crates to 0.12.0.
+See the [NSH testing and trace guide](https://nsh.dev/docs/testing-and-trace/)
+for `Headless`, `StubNetwork`, `MemoryStorage`, selectors and tracing.
+The [official NSH documentation index](https://nsh.dev/llms.txt) tracks
+the latest release, which may differ from the pinned version.
 
 ## List and run tests
 
@@ -81,6 +80,84 @@ the durations and mounted row or node counts where reported. These headless
 measurements have no wall-clock pass threshold and do not measure native frame
 rates.
 
+## Native screenshots
+
+Use the local screenshot workflow for every UI change on a supported
+[desktop](../README.md#prerequisites). It needs a running macOS or Linux
+Wayland session. Keep captures off CI and use synthetic fixtures only.
+The Rust wrapper in [ui/native](../ui/native) enables `ui-automation` and
+mounts a fixture root. Its TypeScript tests drive the native window with
+[`nsh test`](https://nsh.dev/docs/testing-and-trace/#on-a-real-platform).
+Keep all scenarios isolated from live Jira, credentials, network services
+and Jira writes.
+
+### One-time setup
+
+Install the [NSH CLI](https://nsh.dev/docs/installation/) at the same
+version as the app. The installer updates the `~/.local/bin/nsh`
+link. Use a version-specific directory to keep other installations separate.
+The CLI download and first build may need network access for dependencies.
+The headless Cargo tests work without the CLI.
+
+```bash
+curl -fsSL https://nsh.dev/install.sh | \
+  NSH_VERSION=v0.12.0 NSH_INSTALL_DIR="$HOME/.nsh/versions/0.12.0" sh
+export PATH="$HOME/.local/bin:$PATH"
+nsh --version
+```
+
+### Capture and compare
+
+Run from the repository root. Choose the scenario that shows the change.
+Omit the scenario on all three commands to run the full matrix. Each
+scenario covers light and dark appearances at 720, 1020, 1360, 1366, 1440,
+1920 and 2400 logical points wide.
+
+| Scenario | Fixture state |
+| --- | --- |
+| `issues` | DESK-184 in the demo workspace |
+| `wide` | DESK-184 with a long description and list items |
+| `comments` | An unsent comment draft on DESK-184 |
+| `activity` | DESK-184 in the Activity reader |
+| `team` | DESK-184 in Team tracker |
+| `settings` | The Issue scope editor |
+
+```bash
+# Before editing the UI, record the local reference once.
+cargo test-visual --before issues
+
+# After editing, repeat these two commands for each revision.
+cargo test-visual issues
+cargo test-visual-diff issues
+```
+
+Use the same desktop, display scale, fixture, selection and pane sizes for
+both runs. For a missing state, extend the native test with a fixture-only
+journey and wait for the expected view before capturing it. Keep the
+[runner](../ui/visual) and test matrix in sync. For a new screen, record
+the closest existing state before editing and document any unavailable
+comparison.
+
+Inspect the PNGs in `target/ui-review/native/before/issues/` and
+`target/ui-review/native/result/issues/`. The comparison checks decoded
+pixels. A nonzero exit can indicate changed pixels or a failed check, such
+as a missing capture, stale result or changed display scale. Read the
+output, inspect highlighted changes in `target/ui-review/native/diff/issues/`
+and check wrapping, controls and selection. Report expected changes,
+correct regressions and recapture. Keep the original reference until review
+ends. Running `--before` again replaces it and invalidates the last result.
+The checked-in historical images under `ui/baselines/` are separate from
+these local references.
+
+On macOS, NSH captures its own window without Screen Recording permission.
+If it reports `screenshot drawn in process`, AppKit rendered the image
+because the window server could not supply it. Note this in the review and
+check effects such as blur or glass in the live fixture window. Use the
+same capture method on both sides of a pixel comparison.
+
+If a native run is blocked, record the reason and which views remain
+unverified. Continue with the headless tests for the affected behavior.
+
 ## Preview a fixture manually
 
 For a native window preview with synthetic local data:
@@ -91,15 +168,9 @@ cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace
 cargo run --locked -p jira-nsh --features ui-automation -- --fixture workspace-compact --fixture-data worst
 ```
 
-This preview is separate from the automated assertions and does not exercise
-Jira, platform integrations, or production credentials. The framework's
-[Dev Server and Debugging docs (0.6.1)](https://nsh.dev/versions/v0.6.1/docs/dev-server-and-debugging/)
-explain its optional `nsh run` development host. This project is a Rust Cargo
-workspace app; its tests run directly through Cargo. The [NSH CLI
-docs](https://nsh.dev/versions/v0.6.1/docs/cli/) describe `nsh test` and other
-commands, which this repository does not require. It has no `nsh.json` or TSX
-test setup. The [NSH MCP docs](https://nsh.dev/versions/v0.6.1/docs/mcp/)
-describe an optional docs and preview integration, outside this workflow.
+Use this preview to check keyboard and pointer navigation, resizing and
+scrolling. It runs through Cargo without the NSH CLI and does not exercise
+Jira, platform integrations or production credentials.
 
 If all required dependencies and build artifacts are already cached, use Cargo
 offline mode:
@@ -109,14 +180,14 @@ cargo test-e2e --offline activity_read_opens_linked_issue
 cargo test-ui --offline
 ```
 
-## Optional desktop evidence check
+## Check screenshot evidence
 
-The local reviewer supplies a `uizze.visual-evidence.v1` receipt alongside
-native captures of the existing system and its changes. Test commands do not
-generate this receipt. Run from the repository root with the local receipt path.
+The capture runner writes a `uizze.visual-evidence.v1` receipt alongside
+each scenario's PNGs. Verify the result against the current source files
+from the repository root.
 
 ```bash
-python3 ui/verify_desktop_evidence.py target/ui-review/verified/visual-evidence.json
+python3 ui/verify_desktop_evidence.py target/ui-review/native/result/issues/visual-evidence.json
 python3 -B -m unittest ui.test_verify_desktop_evidence
 ```
 
@@ -130,8 +201,8 @@ images separately and recapture affected views after source changes.
 
 Headless tests cover deterministic component rendering, accessibility identity,
 interaction behavior, selected issue handoffs, and layout values represented
-by the NSH engine. The journey asserts that fixture actions make no HTTP requests or NSH storage
-entries, then starts a fresh fixture to confirm its test state is isolated. These tests do not prove AppKit or GTK rendering, window-manager
-behavior, Wayland integration, keychain behavior, notifications, portals, or
-packaging. Use the native manual checks in [release validation](release.md) for
-those platform boundaries.
+by the NSH engine. The journeys check fixture isolation, including empty
+network and storage logs. Native screenshots show AppKit or GTK rendering
+on the desktop used for capture. Use the manual checks in
+[release validation](release.md) for window management, Wayland integration,
+keychain behavior, notifications, portals and packaging.
