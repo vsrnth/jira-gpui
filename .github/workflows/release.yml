@@ -1,6 +1,8 @@
 name: Release
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -12,8 +14,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.release_tag }}
+  group: release-${{ github.event.release.tag_name || inputs.release_tag }}
   cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+  RELEASE_ID: ${{ github.event.release.id }}
 
 jobs:
   prepare:
@@ -29,13 +35,16 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           export LC_ALL=C
           version=${TAG#v}
-          # Keep tags readable by the app's release checker (64 bytes, three u32s).
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]] ||
+          # Published tags may omit the patch number. Preserve the tag on GitHub.
+          if [[ "$GITHUB_EVENT_NAME" == release && "$TAG" =~ ^v([0-9]+\.[0-9]+)(-.*)?$ ]]; then
+            version="${BASH_REMATCH[1]}.0${BASH_REMATCH[2]:-}"
+          fi
+          # Keep versions readable by the app's release checker (64 bytes, three u32s).
+          if [[ "$TAG" != v* || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]] ||
              (( ${#version} > 64 )) ||
              ! jq -Re 'split(".") | all(.[]; tonumber <= 4294967295)' <<<"${version%%-*}" >/dev/null; then
             echo 'Invalid release tag. Use vX.Y.Z or vX.Y.Z-suffix.' >&2
@@ -49,6 +58,13 @@ jobs:
           source_sha=$GITHUB_SHA
           if [ "$create_tag" = false ]; then
             source_sha=$(gh api "$repo/commits/refs/tags/$TAG" --jq '.sha')
+            if [[ "$GITHUB_EVENT_NAME" == release && "$source_sha" != "$GITHUB_SHA" ]]; then
+              echo "Tag $TAG has moved since publication." >&2
+              exit 1
+            fi
+          elif [ "$GITHUB_EVENT_NAME" = release ]; then
+            echo "Published release $TAG has no matching tag." >&2
+            exit 1
           fi
           if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo 'Could not resolve a full commit SHA.' >&2
@@ -58,17 +74,24 @@ jobs:
             "$source_sha" "$version" "$create_tag" >> "$GITHUB_OUTPUT"
 
       - &check_release
-        name: Refuse to replace an existing release
+        name: Verify release identity and publication state
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
-          if grep -Fxq "$TAG" <<<"$releases"; then
-            echo "Release $TAG already exists." >&2
-            exit 1
+          if [ "$GITHUB_EVENT_NAME" = release ]; then
+            [[ "$RELEASE_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |
+              jq -e --arg tag "$TAG" --arg id "$RELEASE_ID" '
+                .tag_name == $tag and (.id | tostring) == $id and
+                .draft == false and .published_at != null' >/dev/null
+          else
+            releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+            if grep -Fxq "$TAG" <<<"$releases"; then
+              echo "Release $TAG already exists." >&2
+              exit 1
+            fi
           fi
 
   linux:
@@ -109,7 +132,6 @@ jobs:
           CREATE_TAG: ${{ needs.prepare.outputs.create_tag }}
         run: |
           set -euo pipefail
-          tag="v$VERSION"
           assets=()
           verify_package() {
             local dir="packages/jira-desk-$1" file="Jira_Desk-${VERSION}-$2"
@@ -130,18 +152,40 @@ jobs:
           verify_package macos-x86_64 x86_64.dmg
 
           repo="repos/$GITHUB_REPOSITORY"
-          if [ "$CREATE_TAG" = true ]; then
-            gh api --method POST "$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$SOURCE_SHA" --silent
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$CREATE_TAG" == true ]]; then
+            gh api --method POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$SOURCE_SHA" --silent
           fi
-          actual_sha=$(gh api "$repo/commits/refs/tags/$tag" --jq '.sha')
+          actual_sha=$(gh api "$repo/commits/refs/tags/$TAG" --jq '.sha')
           if [ "$actual_sha" != "$SOURCE_SHA" ]; then
-            echo "Tag $tag does not point to the packaged commit $SOURCE_SHA." >&2
+            echo "Tag $TAG does not point to the packaged commit $SOURCE_SHA." >&2
             exit 1
+          fi
+
+          if [ "$GITHUB_EVENT_NAME" = release ]; then
+            # Preflight all six files before uploading any. Never replace an existing asset.
+            remote=$(gh api --paginate "$repo/releases/$RELEASE_ID/assets?per_page=100" | jq -cs 'add')
+            pending=()
+            for path in "${assets[@]}"; do
+              name=${path##*/}
+              digest=$(sha256sum "$path")
+              status=$(jq -er --arg name "$name" --arg digest "sha256:${digest%% *}" '
+                map(select(.name == $name))
+                | if length == 0 then "missing"
+                  elif length == 1 and .[0].digest == $digest then "matched"
+                  else error("Conflicting or unverifiable release asset: " + $name) end' <<<"$remote")
+              if [ "$status" = missing ]; then
+                pending+=("$path")
+              fi
+            done
+            if (( ${#pending[@]} )); then
+              gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${pending[@]}"
+            fi
+            exit 0
           fi
 
           prerelease=false
           if [[ "$VERSION" == *-* ]]; then
             prerelease=true
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Jira Desk $tag" --generate-notes --prerelease="$prerelease" "${assets[@]}"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Jira Desk $TAG" --generate-notes --prerelease="$prerelease" "${assets[@]}"

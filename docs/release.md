@@ -10,31 +10,37 @@ executable, packaging and publication. Headless UI tests run only locally.
 
 ## Publish a GitHub release
 
-In GitHub Actions, only the manual [Release workflow](../.github/workflows/release.yml)
-builds and publishes desktop packages. Tag pushes trigger neither CI nor Release.
+In GitHub **Releases**, choose a target commit that contains the updated
+[Release workflow](../.github/workflows/release.yml). Publishing a release
+or prerelease starts the build automatically, including when you publish a
+draft. Saving a draft, editing a release or pushing a tag skips the build.
 
-1. Once the workflow is merged into the default branch, open **Actions →
-   Release → Run workflow** on GitHub.
-2. Select the branch to build. Enter the required `release_tag`, such as
-   `v0.1.49` for a stable release or `v0.1.49-local` for a prerelease.
-3. Choose **Run workflow**. For a new tag, the workflow uses the selected
-   branch's commit at dispatch. If the tag already exists without a release,
-   the workflow uses the exact commit it points to. It never overwrites an
-   existing release.
+Use a `vX.Y.Z` tag such as `v0.2.0`, with an optional suffix such as
+`v0.2.0-rc.1`. A short tag like `v0.2` stays unchanged on GitHub and builds
+as `0.2.0`. Prefer the full three-part tag for stable releases because
+**Check for updates** requires all three numbers.
+
+After all three builds pass validation, the workflow attaches the AppImage,
+two DMGs and a SHA-256 checksum for each to the published release. It
+preserves the title, notes and prerelease status and never overwrites
+conflicting assets.
+
+To create a release manually, open **Actions → Release → Run workflow**,
+select a branch and enter a tag such as `v0.2.0` or `v0.2.0-rc.1` in
+`release_tag`. The run stops if a release already exists for that tag.
+Otherwise it builds the tagged commit or, for a new tag, the selected
+branch's commit when the run starts. It generates release notes and marks
+suffixed tags as prereleases.
 
 For Native Shell (`jira-nsh`), the [Linux job](../.github/workflows/linux-appimage.yml)
 checks formatting, runs workspace tests and Clippy, and builds the x86_64
 Wayland AppImage. The [macOS jobs](../.github/workflows/macos-dmg.yml) run
 release-mode app tests and build native DMGs for arm64 (`macos-26`) and
 x86_64 (`macos-15-intel`) with a macOS 14.0 deployment target.
-Tags that predate `apps/nsh` build the original desktop package. Both
-platforms retain the original executable name for compatibility.
+Both platforms retain the original executable name for compatibility.
 
-After all three packages pass validation, the workflow publishes them
-together with their SHA-256 checksum files and generated release notes on
-GitHub. Package versions omit the tag's leading `v`. The macOS plist keeps
-only the numeric version.
-
+Package versions omit the tag's leading `v`. The macOS plist keeps only
+the numeric version.
 Both packaging workflows and build scripts set `JIRA_DESK_VERSION` at compile
 time for the manual release check. For `--skip-build`, compile with the same
 version you will package. A binary built without this variable reports the
@@ -236,7 +242,6 @@ git diff --check
 ```
 
 Keep AppImages, DMGs and their checksums in `dist/` and out of source control.
-The manual Release workflow publishes these files together.
 
 ## Remaining validation limits
 

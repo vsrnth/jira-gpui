@@ -166,9 +166,11 @@ security](docs/operations.md) for credential handling and local data.
 [CI](.github/workflows/ci.yml) runs `cargo test --workspace --lib --locked`
 on Ubuntu 24.04 for pull requests and pushes to `main`. This runs the
 workspace library tests, including `jira-nsh`, with default features.
-Only the manual [Release workflow](.github/workflows/release.yml) builds
-the desktop executables, packages them and publishes a GitHub release.
-Tag pushes trigger neither workflow.
+Publishing a GitHub release or prerelease starts the
+[Release workflow](.github/workflows/release.yml), which builds and attaches
+the desktop packages and checksums. You can also
+[run it manually](docs/release.md#publish-a-github-release) to create a new
+release. Tag pushes trigger neither workflow.
 
 These commands cover additional local checks.
 

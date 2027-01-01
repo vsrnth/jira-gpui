@@ -11,7 +11,7 @@ This directory builds the supported Linux x86_64 Native Shell AppImage. The scaf
 - Pinned, executable `linuxdeploy` and `appimagetool` paths supplied by the caller.
 - Optional pinned AppImage runtime passed with `APPIMAGE_RUNTIME`.
 
-The manual [Release workflow](../../docs/release.md#publish-a-github-release) pins the tools and runtime and verifies their SHA-256 checksums. Follow the same steps for local builds. The build script itself does not download tools or runtime files and does not bundle credentials, configuration, or the local cache. If `APPIMAGE_RUNTIME` is omitted, `appimagetool` may fetch its default runtime.
+The [Release workflow](../../docs/release.md#publish-a-github-release) pins the tools and runtime and verifies their SHA-256 checksums. Follow the same steps for local builds. The build script itself does not download tools or runtime files and does not bundle credentials, configuration, or the local cache. If `APPIMAGE_RUNTIME` is omitted, `appimagetool` may fetch its default runtime.
 
 ## Reproducible local build
 
