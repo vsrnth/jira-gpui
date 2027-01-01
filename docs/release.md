@@ -61,6 +61,23 @@ time for the manual release check. For `--skip-build`, compile with the same
 version you will package. A binary built without this variable reports the
 Cargo package version.
 
+### Warm release caches
+
+After a toolchain, dependency or packaging image change, or after cache
+eviction, open **Actions → Warm release caches → Run workflow** and select
+`main`. This [manual workflow](../.github/workflows/warm-release-caches.yml)
+runs both platform builds and package checks so future release tags can
+reuse caches from `main`. It skips artifact uploads and creates no tag or
+release. Regular CI still runs only library tests.
+
+Linux releases cache a [separate Ubuntu 24.04 Docker image](../.github/ci/AppImage.Dockerfile)
+for native build and packaging dependencies. The runner mounts Rust and
+the verified AppImage tools separately. Older source revisions without this
+Dockerfile build directly on the runner. macOS builds run natively on Apple
+silicon. Both platforms cache Cargo release output across commits
+using keys based on the build environment, Rust toolchain and `Cargo.lock`.
+Cargo checks source and version changes on each run.
+
 ## Supported Linux artifact
 
 Linux x86_64 on native Wayland is supported and distributed as an AppImage.
