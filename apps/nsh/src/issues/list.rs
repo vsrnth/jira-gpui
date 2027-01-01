@@ -419,18 +419,13 @@ mod tests {
     }
 
     #[test]
-    fn pointer_hint_identifies_the_row_and_empty_search_recovers() -> Result<(), String> {
+    fn row_hover_adds_no_text_and_empty_search_recovers() -> Result<(), String> {
         let mut app = start(Root::of::<Split>(), Os::MacOs);
         app.wait_for("id:issue-row-LIST-1")?;
-        app.hover("id:issue-row-LIST-1")?;
+        let text_count = app.screen().texts().len();
+        app.hover("label:Open LIST-1: Review update 1")?;
         app.wait(std::time::Duration::from_millis(600))?;
-        assert!(
-            app.screen()
-                .texts()
-                .iter()
-                .any(|text| text.starts_with("LIST-1 · In Progress · ")
-                    && text.ends_with("Review update 1"))
-        );
+        assert_eq!(app.screen().texts().len(), text_count);
         app.type_text("id:issues-search", "No such result")?;
         app.wait_for("text:No matching issues")?;
         assert!(

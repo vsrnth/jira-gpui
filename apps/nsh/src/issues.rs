@@ -1266,6 +1266,7 @@ fn issue_row(
         .split_once(" · ")
         .map_or(updated.as_str(), |(date, _)| date)
         .to_owned();
+    let updated_label = format!("Updated {updated}");
     let issue_id = issue.id;
     let is_selected = computed(move || selected.with(|id| id.as_ref() == Some(&issue_id)));
     view()
@@ -1273,9 +1274,6 @@ fn issue_row(
         .role(AccessibilityRole::Option)
         .focusable(false)
         .label(format!("Open {issue_key}: {summary}"))
-        .tooltip(crate::layout::hint(format!(
-            "{issue_key} · {status} · {assignee} · {updated}\n{summary}"
-        )))
         .accessibility_state(move || AccessibilityState {
             selected: is_selected.get(),
             ..AccessibilityState::default()
@@ -1366,7 +1364,8 @@ fn issue_row(
                         .child(
                             text(date)
                                 .test_id("issue-row-date")
-                                .label(format!("Updated {updated}"))
+                                .label(updated_label.clone())
+                                .tooltip(crate::layout::hint(updated_label))
                                 .tabular_nums()
                                 .flex_shrink_0(),
                         ),
@@ -2965,14 +2964,12 @@ mod accessibility_fixture_tests {
                 <= 1.0,
             "the date is aligned with the right edge of the preview"
         );
-        app.hover(&row)?;
+        let hint = format!("Updated {updated}");
+        app.hover(&format!("{row} >> label:{hint}"))?;
         app.wait(std::time::Duration::from_millis(600))?;
-        assert!(
-            app.screen()
-                .texts()
-                .iter()
-                .any(|hint| hint.contains(&updated) && hint.ends_with(&issue.summary))
-        );
+        assert!(app.screen().shows(&hint));
+        app.hover(&row)?;
+        assert!(!app.screen().shows(&hint));
         app.press(&row)?;
         app.wait_for("id:issue-detail-heading")?;
         assert!(app.screen().matches("label:Open linked issue STRESS-2")?);
