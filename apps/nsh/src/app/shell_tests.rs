@@ -417,7 +417,7 @@ fn TeamSearchRoot() -> impl IntoElement {
                     context,
                     0,
                     epoch,
-                    Some(vec![sample_data::sample_users()[user].clone()]),
+                    Ok(vec![sample_data::sample_users()[user].clone()]),
                 );
             })
     };
@@ -426,6 +426,19 @@ fn TeamSearchRoot() -> impl IntoElement {
         .flex_col()
         .child(complete("stale", 1, 0))
         .child(complete("current", 0, 1))
+        .child(
+            button()
+                .test_id("offline")
+                .child(text("offline"))
+                .on_press(move || {
+                    finish_user_search(
+                        context,
+                        0,
+                        context.team_search_epoch.get(),
+                        Err(ErrorKind::Offline),
+                    );
+                }),
+        )
         .child(secondary::render_settings(context, signal(false)))
 }
 
@@ -448,6 +461,13 @@ fn team_search_preserves_email_matches_and_rejects_out_of_order_completion() -> 
     app.clear("id:settings-team-search")?;
     assert!(!app.screen().matches("id:settings-team-search-result")?);
     app.wait_for("id:settings-team-members >> text:Devon Park")?;
+    app.type_text("id:settings-team-search", "another")?;
+    app.submit("id:settings-team-search")?;
+    app.press("id:offline")?;
+    app.wait_for("text:Couldn’t search Jira users. Check your connection. Try Search Jira again.")?;
+    assert!(!app.screen().matches("id:team-settings-feedback")?);
+    app.clear("id:settings-team-search")?;
+    assert!(!app.screen().matches("id:team-search-feedback")?);
     Ok(())
 }
 

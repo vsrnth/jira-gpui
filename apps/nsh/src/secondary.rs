@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 use crate::{
     layout::{ACCENT_TEXT, HAIRLINE, PANEL, SECONDARY_TEXT, SELECTED, SUBTLE},
     local_data::{MAX_TEAM_MEMBERS, normalize_issue_jql_scope},
-    workspace::{AppearancePreference, WorkspaceContext},
+    workspace::{AppearancePreference, SaveState, WorkspaceContext},
 };
 
 const DANGER_TEXT: AdaptiveColor = AdaptiveColor::rgb(0xa82a26, 0xffada8);
@@ -147,6 +147,55 @@ fn settings_group(
         .into_element()
 }
 
+fn save_feedback(
+    context: WorkspaceContext,
+    state: Signal<SaveState>,
+    id: &'static str,
+    edited: impl Fn() -> bool + 'static,
+) -> impl IntoElement {
+    dynamic(move || {
+        let (message, error, retry) = match state.get() {
+            SaveState::Idle => return None,
+            SaveState::Saving => ("Saving…", false, false),
+            SaveState::Saved if edited() => return None,
+            SaveState::Saved => ("Saved on this device.", false, false),
+            SaveState::SessionOnly if edited() => (
+                "The previous change applies only to this session. Save your edits to keep them.",
+                true,
+                false,
+            ),
+            SaveState::SessionOnly => (
+                "Applied for this session only. Check disk space and write access, then retry.",
+                true,
+                true,
+            ),
+            SaveState::Failed(message) => (message, true, false),
+        };
+        Some(
+            view()
+                .flex_col()
+                .gap_2()
+                .child(
+                    text(message)
+                        .test_id(id)
+                        .role(if error {
+                            AccessibilityRole::Alert
+                        } else {
+                            AccessibilityRole::Summary
+                        })
+                        .text_size(px(13.0))
+                        .text_color(if error { DANGER_TEXT } else { SECONDARY_TEXT }),
+                )
+                .child(retry.then(|| {
+                    control("Retry local save", "settings-retry-local-save")
+                        .self_start()
+                        .disabled(move || context.is_syncing.get())
+                        .on_press(move |_: &()| (context.actions.get().retry_preferences)())
+                })),
+        )
+    })
+}
+
 fn team_preferences_editor(
     context: WorkspaceContext,
     members_input: Signal<String>,
@@ -194,6 +243,15 @@ fn team_preferences_editor(
             })
         }))
         .child(dynamic(move || {
+            context.team_search_feedback.get().map(|message| {
+                text(message)
+                    .test_id("team-search-feedback")
+                    .role(AccessibilityRole::Summary)
+                    .text_size(px(13.0))
+                    .text_color(SECONDARY_TEXT)
+            })
+        }))
+        .child(dynamic(move || {
             // Jira can match private email addresses that aren't in the returned
             // display name. Keep its ranking and filter only inactive accounts.
             let matches = context
@@ -220,7 +278,8 @@ fn team_preferences_editor(
                     .child(
                         control("Add", "settings-team-add")
                             .disabled(move || {
-                                configured_member_count(&disabled) >= MAX_TEAM_MEMBERS
+                                context.team_save.get() == SaveState::Saving
+                                    || configured_member_count(&disabled) >= MAX_TEAM_MEMBERS
                                     || disabled
                                         .get()
                                         .lines()
@@ -269,16 +328,13 @@ fn team_preferences_editor(
                 .test_id("settings-team-members")
                 .flex_col()
                 .children(configured.into_iter().map(|identifier| {
-                    let saved_member = saved.iter().find(|member| {
-                        member.identifier == identifier || member.account_id == identifier
-                    });
+                    let saved_member = saved.iter().find(|member| member.account_id == identifier);
                     let user = users
                         .iter()
                         .find(|user| user.account_id.as_str() == identifier);
                     let display_name = saved_member
                         .map(|member| member.display_name.clone())
                         .or_else(|| user.map(|user| user.display_name.clone()))
-                        .or_else(|| identifier.contains('@').then_some(identifier.clone()))
                         .unwrap_or_else(|| "Saved Jira account".to_owned());
                     let remove = identifier.clone();
                     let members = members_input;
@@ -297,19 +353,21 @@ fn team_preferences_editor(
                                 .flex_1()
                                 .min_w(px(0.0)),
                         )
-                        .child(view().flex_shrink_0().child(action_button(
-                            "Remove",
-                            "settings-team-remove",
-                            move || {
-                                members.update(|current| {
-                                    *current = current
-                                        .lines()
-                                        .filter(|line| line.trim() != remove)
-                                        .collect::<Vec<_>>()
-                                        .join("\n");
-                                })
-                            },
-                        )))
+                        .child(
+                            view().flex_shrink_0().child(
+                                control("Remove", "settings-team-remove")
+                                    .disabled(move || context.team_save.get() == SaveState::Saving)
+                                    .on_press(move |_: &()| {
+                                        members.update(|current| {
+                                            *current = current
+                                                .lines()
+                                                .filter(|line| line.trim() != remove)
+                                                .collect::<Vec<_>>()
+                                                .join("\n");
+                                        })
+                                    }),
+                            ),
+                        )
                 }))
         }))
         .child(
@@ -358,12 +416,12 @@ fn team_preferences_editor(
                         .on_press(move |_: &()| (actions.refresh_team)()),
                 ),
         )
-        .child(
-            text(move || context.status.get())
-                .test_id("team-settings-feedback")
-                .text_size(px(12.0))
-                .text_color(SECONDARY_TEXT),
-        )
+        .child(save_feedback(
+            context,
+            context.team_save,
+            "team-settings-feedback",
+            move || members_input.get() != context.team_members.get().join("\n"),
+        ))
         .into_element()
 }
 
@@ -378,14 +436,16 @@ fn configured_member_count(members: &Signal<String>) -> usize {
 
 /// Preferences, notification diagnostics, account details, and logout.
 pub(crate) fn render_settings(context: WorkspaceContext, desktop_rail: Signal<bool>) -> AnyElement {
-    let preferences = context.preferences.get();
+    // Read only when mounting. A save must not remount both editors or discard
+    // in-progress edits on the other tab.
+    let preferences = context.preferences.get_untracked();
     let initial_members = if preferences.team_members.is_empty() {
-        context.team_members.get()
+        context.team_members.get_untracked()
     } else {
         preferences
             .team_members
             .iter()
-            .map(|member| member.identifier.clone())
+            .map(|member| member.account_id.clone())
             .collect()
     };
     let team_members = signal(initial_members.join("\n"));
@@ -393,7 +453,7 @@ pub(crate) fn render_settings(context: WorkspaceContext, desktop_rail: Signal<bo
     let scope = signal(
         context
             .scope
-            .get()
+            .get_untracked()
             .unwrap_or_else(|| jira_application::DEFAULT_JQL_SCOPE.to_owned()),
     );
     let category = context.settings_category;
@@ -554,7 +614,7 @@ fn scope_preferences(context: WorkspaceContext, scope: Signal<String>) -> AnyEle
     let actions = context.actions.get();
     view().flex_col().gap_2()
         .child(text("Enter a JQL expression without ORDER BY. Jira Desk handles sorting and syncs recent changes.").text_size(px(12.0)))
-        .child(field().test_id("settings-scope").label("JQL scope").multiline(true).value(move || scope.get()).on_change(move |value: &str| scope.set(value.to_owned())).h(px(88.0)))
+        .child(field().test_id("settings-scope").label("JQL scope").multiline(true).value(move || scope.get()).disabled(move || context.scope_save.get() == SaveState::Saving).on_change(move |value: &str| scope.set(value.to_owned())).h(px(88.0)))
         .child(text(move || {
             let value = scope.get();
             let max = jira_application::MAX_JQL_SCOPE_LENGTH;
@@ -565,7 +625,7 @@ fn scope_preferences(context: WorkspaceContext, scope: Signal<String>) -> AnyEle
             } else {
                 format!("{} characters · {} bytes · maximum {max} bytes", value.chars().count(), value.len())
             }
-        }).test_id("settings-scope-count").text_size(px(13.0)).text_color(move || if invalid() { DANGER_TEXT } else { SECONDARY_TEXT }))
+        }).test_id("settings-scope-count").text_size(px(13.0)).tabular_nums().text_color(move || if invalid() { DANGER_TEXT } else { SECONDARY_TEXT }))
         .child(view().flex_row().flex_wrap().gap_2()
             .child(primary_control("Save and refresh", "settings-scope-save").disabled(move || !live.get() || syncing.get() || invalid())
                 .on_press({ let actions = actions.clone(); move |_: &()| {
@@ -577,6 +637,9 @@ fn scope_preferences(context: WorkspaceContext, scope: Signal<String>) -> AnyEle
                     scope.set(jira_application::DEFAULT_JQL_SCOPE.to_owned());
                     (actions.save_scope)(None);
                 }})))
+        .child(save_feedback(context, context.scope_save, "scope-settings-feedback", move || {
+            normalize_issue_jql_scope(Some(scope.get())) != Ok(context.scope.get())
+        }))
         .into_element()
 }
 
@@ -584,16 +647,18 @@ fn notification_preferences(context: WorkspaceContext) -> AnyElement {
     let actions = context.actions.get();
     view().flex_col().gap_2()
         .child(text("Send a local test through the operating system notification service. This never calls Jira or changes the update feed.").text_size(px(13.0)))
-        .child(control("Send test notification", "notification-test").self_start().disabled(move || !context.configured.get())
+        .child(control("Send test notification", "notification-test").self_start().disabled(move || !context.configured.get() || context.is_testing_notification.get())
             .on_press(move |_: &()| (actions.test_notification)()))
-        .child(text(move || context.status.get()).test_id("notification-test-result").text_size(px(12.0)).text_color(SECONDARY_TEXT))
+        .child(dynamic(move || context.notification_feedback.get().map(|message| {
+            text(message).test_id("notification-test-result").role(AccessibilityRole::Summary).text_size(px(13.0)).text_color(SECONDARY_TEXT)
+        })))
         .into_element()
 }
 
 fn account_preferences(context: WorkspaceContext) -> AnyElement {
     let actions = context.actions.get();
     view().flex_col().gap_2()
-        .child(text(move || context.authenticated_user.get().map(|user| format!("{} · {}", user.display_name, user.account_id)).unwrap_or_else(|| "No Jira account connected".to_owned())))
+        .child(text(move || context.authenticated_user.get().map(|user| user.display_name).unwrap_or_else(|| "No Jira account connected".to_owned())))
         .child(text(move || context.site_label.get()).text_size(px(13.0)).text_color(SECONDARY_TEXT))
         .child(text("Forgetting the saved login removes it from this device’s keychain. Jira edits always require confirmation.").text_size(px(12.0)).text_color(SECONDARY_TEXT))
         .child(view().flex_row().flex_wrap().gap_2()

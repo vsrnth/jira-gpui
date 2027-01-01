@@ -27,6 +27,16 @@ pub enum AppearancePreference {
     Dark,
 }
 
+/// Result of applying a scope or team change and saving it on this device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SaveState {
+    Idle,
+    Saving,
+    Saved,
+    SessionOnly,
+    Failed(&'static str),
+}
+
 /// Operations the app shell makes available to its screens.
 #[derive(Clone)]
 pub struct WorkspaceActions {
@@ -42,6 +52,8 @@ pub struct WorkspaceActions {
     pub save_scope: Rc<dyn Fn(Option<String>)>,
     /// Save the configured team member identifiers.
     pub save_team: Rc<dyn Fn(Vec<String>)>,
+    /// Retry only the local write of preferences already applied to the session.
+    pub retry_preferences: Rc<dyn Fn()>,
     /// Search Jira users for team configuration.
     pub search_users: Rc<dyn Fn(String)>,
     /// Mark all displayed update events as read.
@@ -72,6 +84,7 @@ impl Default for WorkspaceActions {
             open_issues: Rc::new(|| {}),
             save_scope: Rc::new(|_| {}),
             save_team: Rc::new(|_| {}),
+            retry_preferences: Rc::new(|| {}),
             search_users: Rc::new(|_| {}),
             mark_all_read: Rc::new(|| {}),
             mark_read: Rc::new(|_, _, _| {}),
@@ -135,6 +148,12 @@ pub struct WorkspaceContext {
     pub status: Signal<String>,
     /// Local preferences used by Settings.
     pub preferences: Signal<LocalPreferences>,
+    /// Keep operation-specific feedback separate from the background sync status.
+    pub scope_save: Signal<SaveState>,
+    pub team_save: Signal<SaveState>,
+    pub team_search_feedback: Signal<Option<String>>,
+    pub notification_feedback: Signal<Option<String>>,
+    pub is_testing_notification: Signal<bool>,
     /// Active issue JQL scope; `None` uses the default scope.
     pub scope: Signal<Option<String>>,
     /// Configured team account identifiers.
@@ -190,6 +209,11 @@ impl WorkspaceContext {
             configured: signal(false),
             status: signal(String::new()),
             preferences: signal_with(LocalPreferences::default(), SignalEquals::Never),
+            scope_save: signal(SaveState::Idle),
+            team_save: signal(SaveState::Idle),
+            team_search_feedback: signal(None),
+            notification_feedback: signal(None),
+            is_testing_notification: signal(false),
             scope: signal_with(None, SignalEquals::Never),
             team_members: signal_with(Vec::new(), SignalEquals::Never),
             actions: signal_with(WorkspaceActions::default(), SignalEquals::Never),
@@ -222,6 +246,7 @@ impl WorkspaceContext {
         self.team_search_epoch
             .update(|epoch| *epoch = epoch.wrapping_add(1));
         self.team_search_results.set(Vec::new());
+        self.team_search_feedback.set(None);
         self.is_searching_users.set(false);
     }
 
@@ -243,6 +268,11 @@ impl WorkspaceContext {
         self.invalidate_team_search();
         self.team_members.set(Vec::new());
         self.scope.set(None);
+        self.preferences.set(LocalPreferences::default());
+        self.scope_save.set(SaveState::Idle);
+        self.team_save.set(SaveState::Idle);
+        self.notification_feedback.set(None);
+        self.is_testing_notification.set(false);
         self.site_label.set(String::new());
         self.selected_issue.set(None);
         self.pending_issue_key.set(None);

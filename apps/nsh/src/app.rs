@@ -1,6 +1,7 @@
 //! Native Shell app root, sign-in flow, workspace services, and navigation.
 mod commands;
 mod preferences;
+mod settings;
 #[cfg(all(test, feature = "ui-automation"))]
 mod shell_tests;
 
@@ -28,11 +29,10 @@ use crate::{
     layout::{ACCENT_TEXT, HAIRLINE, PANEL, SECONDARY_TEXT, SELECTED, SIDEBAR, SUBTLE},
     live_workspace::{CachedWorkspace, LiveWorkspace},
     local_data::{
-        PersistedTeamMember, load_preferences, normalize_issue_jql_scope, normalize_team_members,
-        save_preferences,
+        load_preferences, normalize_issue_jql_scope, normalize_team_members, save_preferences,
     },
     sample_data, secondary,
-    workspace::{AppearancePreference, WorkspaceActions, WorkspaceContext},
+    workspace::{AppearancePreference, SaveState, WorkspaceActions, WorkspaceContext},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1553,6 +1553,11 @@ fn make_actions(
         open_issues: Rc::new(move || section.set(Section::Issues)),
         save_scope,
         save_team,
+        retry_preferences: Rc::new(move || {
+            if !inert && context.workspace.get().is_some() {
+                settings::retry(context, save_preferences);
+            }
+        }),
         search_users,
         mark_all_read,
         mark_read,
@@ -1742,46 +1747,44 @@ fn save_scope(context: WorkspaceContext, owner: Owner, scope: Option<String>) {
         return;
     };
     let generation = context.generation.get();
-    context
-        .status
-        .set("Saving scope and refreshing issues…".to_owned());
     spawn_owned(owner, async move {
         if !wait_for_refresh_slot(context, generation).await {
             return;
         }
         context.is_syncing.set(true);
-        if workspace.set_jql_scope(scope.clone()).await.is_err() {
+        context.scope_save.set(SaveState::Saving);
+        if workspace.set_jql_scope(scope).await.is_err() {
             if context.generation.get() == generation {
                 context.is_syncing.set(false);
-                context
-                    .status
-                    .set("Jira scope could not be saved".to_owned());
+                context.scope_save.set(SaveState::Failed(
+                    "Couldn’t apply this scope. Check the JQL and local storage, then save again.",
+                ));
             }
             return;
         }
+        if context.generation.get() != generation {
+            return;
+        }
+        settings::apply_scope(context, workspace.jql_scope(), save_preferences);
         let cached = workspace.load_cached_for_authenticated_account().await;
         if context.generation.get() != generation {
             return;
         }
+        context.is_syncing.set(false);
         match cached {
             Ok(cached) => {
-                context.scope.set(scope.clone());
                 context.cached.set(cached);
-                let mut preferences = context.preferences.get();
-                preferences.issue_jql_scope = scope.clone();
-                let _ = save_preferences(&preferences);
-                context.preferences.set(preferences);
-                context
-                    .status
-                    .set("Jira scope saved; refreshing its cached results…".to_owned());
-                context.is_syncing.set(false);
                 refresh_workspace(context, owner, false, false);
             }
             Err(_) => {
-                context.is_syncing.set(false);
-                context
-                    .status
-                    .set("Jira scope was saved, but cached issues could not be loaded".to_owned());
+                context.cached.set(CachedWorkspace {
+                    issues: Vec::new(),
+                    events: Vec::new(),
+                });
+                context.status.set(
+                    "Couldn’t load issues for this scope. Choose Refresh Jira to try again."
+                        .to_owned(),
+                );
             }
         }
     });
@@ -1812,7 +1815,12 @@ fn search_users(context: WorkspaceContext, owner: Owner, query: String) {
     spawn_owned(owner, async move {
         let cancellation = CancellationToken::new();
         let result = workspace.search_users(query, 20, &cancellation).await;
-        finish_user_search(context, generation, epoch, result.ok());
+        finish_user_search(
+            context,
+            generation,
+            epoch,
+            result.map_err(|error| error.kind()),
+        );
     });
 }
 
@@ -1820,20 +1828,29 @@ fn finish_user_search(
     context: WorkspaceContext,
     generation: u64,
     epoch: u64,
-    result: Option<Vec<jira_domain::User>>,
+    result: Result<Vec<jira_domain::User>, ErrorKind>,
 ) {
     if context.generation.get() != generation || context.team_search_epoch.get() != epoch {
         return;
     }
-    if let Some(users) = result {
-        context.status.set(if users.iter().any(|user| user.active) {
-            "Jira user search complete".to_owned()
-        } else {
-            "No active Jira users found".to_owned()
-        });
-        context.team_search_results.set(users);
-    } else {
-        context.status.set("Jira user search failed".to_owned());
+    match result {
+        Ok(users) => {
+            context.team_search_feedback.set(
+                (!users.iter().any(|user| user.active))
+                    .then(|| "No active Jira users found. Try another name or email.".to_owned()),
+            );
+            context.team_search_results.set(users);
+        }
+        Err(kind) => {
+            let guidance = match kind {
+                ErrorKind::InvalidInput => "Try another name or email.",
+                ErrorKind::Authentication => "Sign in again with a valid API token.",
+                _ => refresh_guidance(kind),
+            };
+            context.team_search_feedback.set(Some(format!(
+                "Couldn’t search Jira users. {guidance} Try Search Jira again."
+            )));
+        }
     }
     context.is_searching_users.set(false);
 }
@@ -1843,88 +1860,23 @@ fn save_team(context: WorkspaceContext, owner: Owner, identifiers: Vec<String>) 
         return;
     };
     let generation = context.generation.get();
-    context.status.set("Saving team membership…".to_owned());
+    let members = match settings::resolve_team_members(
+        identifiers,
+        &context.preferences.get().team_members,
+        &context.users.get(),
+    ) {
+        Ok(members) => members,
+        Err(message) => {
+            context.team_save.set(SaveState::Failed(message));
+            return;
+        }
+    };
     spawn_owned(owner, async move {
-        let mut members = Vec::new();
-        for entry in identifiers {
-            let identifier = entry.trim().to_owned();
-            if identifier.is_empty() {
-                continue;
-            }
-            let user = if identifier.contains('@') {
-                match workspace
-                    .search_users(identifier.clone(), 20, &CancellationToken::new())
-                    .await
-                {
-                    Ok(users) => {
-                        let active = users
-                            .into_iter()
-                            .filter(|user| user.active)
-                            .collect::<Vec<_>>();
-                        match active.as_slice() {
-                            [user] => Some(user.clone()),
-                            [] => {
-                                if context.generation.get() == generation {
-                                    context.status.set(format!(
-                                        "No active Jira user matched {identifier:?}; team settings were not changed"
-                                    ));
-                                }
-                                return;
-                            }
-                            _ => {
-                                if context.generation.get() == generation {
-                                    context.status.set(format!(
-                                        "More than one active Jira user matched {identifier:?}; team settings were not changed"
-                                    ));
-                                }
-                                return;
-                            }
-                        }
-                    }
-                    Err(_) => {
-                        if context.generation.get() == generation {
-                            context.status.set(format!(
-                                "Jira user search failed for {identifier:?}; team settings were not changed"
-                            ));
-                        }
-                        return;
-                    }
-                }
-            } else {
-                context
-                    .team_search_results
-                    .get()
-                    .into_iter()
-                    .chain(context.users.get())
-                    .find(|user| user.account_id.as_str() == identifier && user.active)
-            };
-            let Some(user) = user else {
-                if context.generation.get() == generation {
-                    context.status.set(format!(
-                        "Could not resolve {identifier:?} to an active Jira account ID; team settings were not changed"
-                    ));
-                }
-                return;
-            };
-            members.push(PersistedTeamMember {
-                identifier,
-                account_id: user.account_id.to_string(),
-                display_name: user.display_name,
-            });
-        }
-        if context.generation.get() != generation {
-            return;
-        }
-        if members.len() > crate::local_data::MAX_TEAM_MEMBERS {
-            context
-                .status
-                .set("Team is too large; reduce it to the configured member limit".to_owned());
-            return;
-        }
         if !wait_for_refresh_slot(context, generation).await {
             return;
         }
         context.is_syncing.set(true);
+        context.team_save.set(SaveState::Saving);
         let accounts = members
             .iter()
             .filter_map(|member| AccountId::new(member.account_id.clone()).ok())
@@ -1932,37 +1884,34 @@ fn save_team(context: WorkspaceContext, owner: Owner, identifiers: Vec<String>) 
         if workspace.configure_team_members(accounts).await.is_err() {
             if context.generation.get() == generation {
                 context.is_syncing.set(false);
-                context
-                    .status
-                    .set("Team settings could not be saved".to_owned());
+                context.team_save.set(SaveState::Failed(
+                    "Couldn’t apply this team. Check local storage and choose Save team again.",
+                ));
             }
             return;
         }
         if context.generation.get() != generation {
             return;
         }
-        context.team_members.set(
-            members
-                .iter()
-                .map(|member| member.account_id.clone())
-                .collect(),
-        );
-        let mut preferences = context.preferences.get();
-        preferences.team_members = members;
-        let _ = save_preferences(&preferences);
-        context.preferences.set(preferences);
-        match workspace.load_cached_team().await {
+        settings::apply_team(context, members, save_preferences);
+        let cached = workspace.load_cached_team().await;
+        if context.generation.get() != generation {
+            return;
+        }
+        context.is_syncing.set(false);
+        match cached {
             Ok(cached) => {
                 context.team_cached.set(cached);
-                context.status.set("Team membership saved".to_owned());
-                context.is_syncing.set(false);
                 refresh_workspace(context, owner, true, false);
             }
             Err(_) => {
-                context.is_syncing.set(false);
+                context.team_cached.set(CachedWorkspace {
+                    issues: Vec::new(),
+                    events: Vec::new(),
+                });
                 context
                     .status
-                    .set("Team membership saved; team cache could not be loaded".to_owned());
+                    .set("Couldn’t load team issues. Choose Refresh team to try again.".to_owned());
             }
         }
     });
@@ -2009,9 +1958,13 @@ fn test_notification(context: WorkspaceContext, owner: Owner) {
     let Some(workspace) = context.workspace.get() else {
         return;
     };
+    if context.is_testing_notification.get() {
+        return;
+    }
+    context.is_testing_notification.set(true);
     context
-        .status
-        .set("Sending local desktop notification…".to_owned());
+        .notification_feedback
+        .set(Some("Sending local desktop notification…".to_owned()));
     let generation = context.generation.get();
     let diagnostics = crate::diagnostics::DiagnosticsSink::process_environment();
     diagnostics.desktop_notification_test_started();
@@ -2036,7 +1989,7 @@ fn test_notification(context: WorkspaceContext, owner: Owner) {
                     crate::diagnostics::DesktopNotificationTestResult::Failed(kind),
                 );
                 format!(
-                    "Desktop notification failed · error category {}",
+                    "Notification failed ({}). Check desktop notification permissions, then send another test.",
                     notification_error_category(kind)
                 )
             }
@@ -2044,7 +1997,8 @@ fn test_notification(context: WorkspaceContext, owner: Owner) {
         if context.generation.get() != generation {
             return;
         }
-        context.status.set(status);
+        context.is_testing_notification.set(false);
+        context.notification_feedback.set(Some(status));
     });
 }
 
