@@ -542,6 +542,7 @@ fn settings_category_button(
     tab()
         .test_id(id)
         .accessibility_label(label)
+        .max_w(relative(1.0))
         .selected(move || current.get() == category)
         .px_3()
         .py_2()
@@ -565,6 +566,7 @@ fn settings_category_button(
         )
         .child(dynamic(move || {
             text(label)
+                .max_w(relative(1.0))
                 .text_size(px(13.0))
                 .font_weight(if current.get() == category {
                     FontWeight(600)
