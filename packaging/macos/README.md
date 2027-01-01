@@ -96,5 +96,7 @@ hdiutil detach "$attached" >/dev/null
 rmdir "$mount_point"
 ```
 
-Remove the output DMG and checksum before rebuilding the same version. DMG
-artifacts remain local/CI outputs and should not be committed.
+Remove the output DMG and checksum before rebuilding the same version. Keep
+both files out of source control. The manual
+[Release workflow](../../docs/release.md#publish-a-github-release) publishes
+separate DMGs and checksums for arm64 and x86_64.

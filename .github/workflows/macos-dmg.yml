@@ -1,30 +1,71 @@
 name: macOS DMG
 
 on:
-  push:
-    branches: [main]
-    tags: ['v*.*.*']
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   dmg:
-    name: macOS native DMG (macos-14 architecture)
-    runs-on: macos-14
+    name: macOS native DMG (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: 0
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
     steps:
       - name: Check out exact source ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
+
+      - name: Verify release inputs and native architecture
+        id: release
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse --verify HEAD)" != "$SOURCE_SHA" ]]; then
+            echo 'Expected the requested full commit SHA' >&2
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]; then
+            echo 'Unsupported macOS DMG version' >&2
+            exit 1
+          fi
+          native_arch=$(uname -m)
+          if [ "$native_arch" != "$EXPECTED_ARCH" ]; then
+            echo "Expected a native $EXPECTED_ARCH runner, got $native_arch" >&2
+            exit 1
+          fi
+
+          if [ -f apps/nsh/Cargo.toml ]; then
+            package=jira-nsh
+          else
+            package=jira-gpui
+          fi
+          printf 'bundle_version=%s\n' "${VERSION%%-*}" >> "$GITHUB_OUTPUT"
+          printf 'package=%s\n' "$package" >> "$GITHUB_OUTPUT"
 
       - name: Resolve checked-out Rust toolchain
         id: rust-toolchain
@@ -49,112 +90,6 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Resolve source version and native architecture
-        id: resolve-version
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-
-          if [ -f apps/nsh/Cargo.toml ]; then
-            package=jira-nsh
-          else
-            package=jira-gpui
-          fi
-
-          source_sha=$(git rev-parse --verify HEAD)
-          if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Unexpected checked-out commit: $source_sha" >&2
-            exit 1
-          fi
-          source_short=${source_sha:0:7}
-          printf 'source_sha=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
-
-          if [[ "$EVENT_NAME" != push ]]; then
-            echo "Unsupported macOS DMG event: $EVENT_NAME" >&2
-            exit 1
-          fi
-
-          case "$REF" in
-            refs/tags/v*.*.*)
-              version=${REF_NAME#v}
-              ;;
-            refs/heads/main)
-              metadata_json=$(cargo metadata --no-deps --format-version 1)
-          package_version=$(
-                APP_PACKAGE="$package" python3 -c '
-          import json
-          import os
-          import sys
-
-          try:
-              metadata = json.load(sys.stdin)
-          except (json.JSONDecodeError, TypeError) as error:
-              raise SystemExit(f"Could not parse cargo metadata: {error}")
-
-          packages = metadata.get("packages") if isinstance(metadata, dict) else None
-          matches = (
-              [
-                  package
-                  for package in packages
-                  if isinstance(package, dict) and package.get("name") == os.environ["APP_PACKAGE"]
-              ]
-              if isinstance(packages, list)
-              else []
-          )
-          if len(matches) != 1:
-              raise SystemExit(
-                  f"Expected exactly one selected app package, found {len(matches)}"
-              )
-
-          package_version = matches[0].get("version")
-          if not isinstance(package_version, str) or not package_version:
-              raise SystemExit("selected app package has no valid version")
-          print(package_version)
-                ' <<<"$metadata_json"
-              )
-              if [[ ! "$package_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]; then
-                echo "Unsupported application Cargo package version: $package_version" >&2
-                exit 1
-              fi
-              version="${package_version}-${source_short}"
-              ;;
-            *)
-              echo "Unsupported macOS DMG event/ref combination: $EVENT_NAME $REF" >&2
-              exit 1
-              ;;
-          esac
-
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]; then
-            echo "Unsupported macOS DMG version: $version" >&2
-            exit 1
-          fi
-
-          bundle_version=${version%%-*}
-          if [[ ! "$bundle_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Could not derive numeric bundle version from: $version" >&2
-            exit 1
-          fi
-
-          native_arch=$(uname -m)
-          case "$native_arch" in
-            arm64|x86_64) ;;
-            *)
-              echo "Unsupported native macOS architecture: $native_arch" >&2
-              exit 1
-              ;;
-          esac
-
-          printf 'Ref: %s\nVersion: %s\nBundle version: %s\nNative runner architecture: %s\nSource SHA: %s\n' \
-            "$REF" "$version" "$bundle_version" "$native_arch" "$source_sha"
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          printf 'bundle_version=%s\n' "$bundle_version" >> "$GITHUB_OUTPUT"
-          printf 'native_arch=%s\n' "$native_arch" >> "$GITHUB_OUTPUT"
-          printf 'package=%s\n' "$package" >> "$GITHUB_OUTPUT"
-
       - name: Cache Cargo registry and git dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -169,14 +104,25 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
-          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-profile-${{ hashFiles('Cargo.lock') }}-${{ steps.resolve-version.outputs.source_sha }}
+          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-profile-${{ hashFiles('Cargo.lock') }}-${{ inputs.source_sha }}
           restore-keys: |
             cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-profile-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Verify Native Shell macOS backend
+        if: steps.release.outputs.package == 'jira-nsh'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dependencies=$(cargo tree --locked -p jira-nsh -e normal --depth 1 --prefix none)
+          if ! grep -q '^nsh-platform-macos ' <<<"$dependencies"; then
+            echo 'Native Shell macOS backend must be enabled' >&2
+            exit 1
+          fi
 
       - name: Test application package (release)
         shell: bash
         env:
-          APP_PACKAGE: ${{ steps.resolve-version.outputs.package }}
+          APP_PACKAGE: ${{ steps.release.outputs.package }}
         run: |
           set -euo pipefail
           if [ "$APP_PACKAGE" = jira-nsh ]; then
@@ -186,24 +132,29 @@ jobs:
           fi
 
       - name: Build release binary
+        shell: bash
         env:
-          JIRA_DESK_VERSION: ${{ steps.resolve-version.outputs.version }}
-        run: cargo build --release --locked -p "${{ steps.resolve-version.outputs.package }}"
+          APP_PACKAGE: ${{ steps.release.outputs.package }}
+          JIRA_DESK_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p "$APP_PACKAGE" --bin "$APP_PACKAGE"
+          test -x "target/release/$APP_PACKAGE"
 
       - name: Build native DMG
         shell: bash
         env:
-          VERSION: ${{ steps.resolve-version.outputs.version }}
-        run: |
-          set -euo pipefail
-          VERSION="$VERSION" packaging/macos/build-dmg.sh --skip-build
+          VERSION: ${{ inputs.version }}
+          BUNDLE_VERSION: ${{ steps.release.outputs.bundle_version }}
+        run: packaging/macos/build-dmg.sh --skip-build
 
       - name: Independently validate native DMG
         shell: bash
         env:
-          VERSION: ${{ steps.resolve-version.outputs.version }}
-          BUNDLE_VERSION: ${{ steps.resolve-version.outputs.bundle_version }}
-          NATIVE_ARCH: ${{ steps.resolve-version.outputs.native_arch }}
+          APP_PACKAGE: ${{ steps.release.outputs.package }}
+          VERSION: ${{ inputs.version }}
+          BUNDLE_VERSION: ${{ steps.release.outputs.bundle_version }}
+          NATIVE_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
 
@@ -269,6 +220,10 @@ jobs:
             plutil -extract "$1" raw -o - "$plist"
           }
           test "$(plist_value CFBundleIdentifier)" = dev.jiradesk.JiraDesk
+          test "$(plist_value CFBundleExecutable)" = jira-gpui
+          if [ "$APP_PACKAGE" = jira-nsh ]; then
+            test "$(plist_value LSMinimumSystemVersion)" = "$MACOSX_DEPLOYMENT_TARGET"
+          fi
           test "$(plist_value CFBundleVersion)" = "$BUNDLE_VERSION"
           test "$(plist_value CFBundleShortVersionString)" = "$BUNDLE_VERSION"
           [[ "$BUNDLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -288,8 +243,8 @@ jobs:
       - name: Upload DMG artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: jira-desk-${{ steps.resolve-version.outputs.version }}-${{ steps.resolve-version.outputs.native_arch }}
+          name: jira-desk-macos-${{ matrix.arch }}
           path: |
-            dist/Jira_Desk-${{ steps.resolve-version.outputs.version }}-${{ steps.resolve-version.outputs.native_arch }}.dmg
-            dist/Jira_Desk-${{ steps.resolve-version.outputs.version }}-${{ steps.resolve-version.outputs.native_arch }}.dmg.sha256
+            dist/Jira_Desk-${{ inputs.version }}-${{ matrix.arch }}.dmg
+            dist/Jira_Desk-${{ inputs.version }}-${{ matrix.arch }}.dmg.sha256
           if-no-files-found: error

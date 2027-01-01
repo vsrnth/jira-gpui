@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Version tag, e.g. v1.2.3 (stable) or v1.2.3-rc.1 (prerelease)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      source_sha: ${{ steps.source.outputs.source_sha }}
+      version: ${{ steps.source.outputs.version }}
+      create_tag: ${{ steps.source.outputs.create_tag }}
+    steps:
+      - name: Validate version and resolve the exact source commit
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          version=${TAG#v}
+          # Keep tags readable by the app's release checker (64 bytes, three u32s).
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]] ||
+             (( ${#version} > 64 )) ||
+             ! jq -Re 'split(".") | all(.[]; tonumber <= 4294967295)' <<<"${version%%-*}" >/dev/null; then
+            echo 'Invalid release tag. Use vX.Y.Z or vX.Y.Z-suffix.' >&2
+            exit 1
+          fi
+
+          # Matching refs is a prefix query. Only an exact tag overrides the dispatch commit.
+          repo="repos/$GITHUB_REPOSITORY"
+          create_tag=$(gh api "$repo/git/matching-refs/tags/$TAG" |
+            jq -er --arg ref "refs/tags/$TAG" 'map(.ref) | (index($ref) == null) | tostring')
+          source_sha=$GITHUB_SHA
+          if [ "$create_tag" = false ]; then
+            source_sha=$(gh api "$repo/commits/refs/tags/$TAG" --jq '.sha')
+          fi
+          if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Could not resolve a full commit SHA.' >&2
+            exit 1
+          fi
+          printf 'source_sha=%s\nversion=%s\ncreate_tag=%s\n' \
+            "$source_sha" "$version" "$create_tag" >> "$GITHUB_OUTPUT"
+
+      - &check_release
+        name: Refuse to replace an existing release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<<"$releases"; then
+            echo "Release $TAG already exists." >&2
+            exit 1
+          fi
+
+  linux:
+    needs: prepare
+    uses: ./.github/workflows/linux-appimage.yml
+    with:
+      source_sha: ${{ needs.prepare.outputs.source_sha }}
+      version: ${{ needs.prepare.outputs.version }}
+
+  macos:
+    needs: prepare
+    uses: ./.github/workflows/macos-dmg.yml
+    with:
+      source_sha: ${{ needs.prepare.outputs.source_sha }}
+      version: ${{ needs.prepare.outputs.version }}
+
+  publish:
+    needs: [prepare, linux, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download this run's desktop packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: jira-desk-*
+          path: packages
+
+      - *check_release
+
+      - name: Verify packages and publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          CREATE_TAG: ${{ needs.prepare.outputs.create_tag }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          assets=()
+          verify_package() {
+            local dir="packages/jira-desk-$1" file="Jira_Desk-${VERSION}-$2"
+            local path
+            [[ -d "$dir" && ! -L "$dir" ]] || exit 1
+            for path in "$dir/$file" "$dir/$file.sha256"; do
+              if [[ ! -f "$path" || ! -s "$path" || -L "$path" ]]; then
+                echo "Missing or invalid release asset $path" >&2
+                exit 1
+              fi
+              assets+=("$path")
+            done
+            # Compare the complete sidecar without following paths supplied by artifacts.
+            (cd "$dir" && sha256sum "$file" | cmp - "$file.sha256")
+          }
+          verify_package linux-x86_64 x86_64.AppImage
+          verify_package macos-arm64 arm64.dmg
+          verify_package macos-x86_64 x86_64.dmg
+
+          repo="repos/$GITHUB_REPOSITORY"
+          if [ "$CREATE_TAG" = true ]; then
+            gh api --method POST "$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$SOURCE_SHA" --silent
+          fi
+          actual_sha=$(gh api "$repo/commits/refs/tags/$tag" --jq '.sha')
+          if [ "$actual_sha" != "$SOURCE_SHA" ]; then
+            echo "Tag $tag does not point to the packaged commit $SOURCE_SHA." >&2
+            exit 1
+          fi
+
+          prerelease=false
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease=true
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Jira Desk $tag" --generate-notes --prerelease="$prerelease" "${assets[@]}"

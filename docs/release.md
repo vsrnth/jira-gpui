@@ -1,10 +1,39 @@
 # Release and validation
 
-Native Shell (`jira-nsh`) is the only application package in the current
-workspace. The Linux AppImage and macOS DMG workflows build it on native
-platform runners. The workflows also retain package detection for historical
-source tags that predate `apps/nsh`; those tags can still rebuild their original
-GPUI package from the checked-out historical source.
+## Automated tests
+
+On pull requests and pushes to `main`, [CI](../.github/workflows/ci.yml)
+runs `cargo test --workspace --lib --locked` on Ubuntu 24.04. This runs all
+workspace library tests, including `jira-nsh`, with default features. Cargo
+compiles only the test harnesses and their dependencies. CI skips the desktop
+executable, packaging and publication. Headless UI tests run only locally.
+
+## Publish a GitHub release
+
+In GitHub Actions, only the manual [Release workflow](../.github/workflows/release.yml)
+builds and publishes desktop packages. Tag pushes trigger neither CI nor Release.
+
+1. Once the workflow is merged into the default branch, open **Actions →
+   Release → Run workflow** on GitHub.
+2. Select the branch to build. Enter the required `release_tag`, such as
+   `v0.1.49` for a stable release or `v0.1.49-local` for a prerelease.
+3. Choose **Run workflow**. For a new tag, the workflow uses the selected
+   branch's commit at dispatch. If the tag already exists without a release,
+   the workflow uses the exact commit it points to. It never overwrites an
+   existing release.
+
+For Native Shell (`jira-nsh`), the [Linux job](../.github/workflows/linux-appimage.yml)
+checks formatting, runs workspace tests and Clippy, and builds the x86_64
+Wayland AppImage. The [macOS jobs](../.github/workflows/macos-dmg.yml) run
+release-mode app tests and build native DMGs for arm64 (`macos-26`) and
+x86_64 (`macos-15-intel`) with a macOS 14.0 deployment target.
+Historical tags that predate `apps/nsh` build the original
+GPUI package. Both platforms retain the executable name `jira-gpui`.
+
+After all three packages pass validation, the workflow publishes them
+together with their SHA-256 checksum files and generated release notes on
+GitHub. Package versions omit the tag's leading `v`. The macOS plist keeps
+only the numeric version.
 
 Both packaging workflows and build scripts set `JIRA_DESK_VERSION` at compile
 time for the manual release check. For `--skip-build`, compile with the same
@@ -38,7 +67,8 @@ checksum. The build stages the Native Shell binary using the established
 `jira-gpui` executable basename to preserve desktop registration and artifact
 compatibility; the current Cargo package remains `jira-nsh`. AppImage
 inspection works without FUSE; see the packaging README for exact commands.
-Ubuntu 24.04's ImageMagick 6 requires the compatibility launcher used by CI.
+The Linux release job provides a compatibility launcher for Ubuntu 24.04's
+ImageMagick 6.
 
 ## Supported macOS artifact
 
@@ -205,10 +235,8 @@ cargo clippy --workspace --lib --bins --locked -- -D warnings
 git diff --check
 ```
 
-AppImages and checksum files belong in the local/CI `dist/` output directory
-and remain untracked source artifacts. Publish them through the release
-workflow or an explicitly selected artifact store; do not add them to the
-source commit.
+Keep AppImages, DMGs and their checksums in `dist/` and out of source control.
+The manual Release workflow publishes these files together.
 
 ## Remaining validation limits
 

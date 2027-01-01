@@ -163,6 +163,15 @@ security](docs/operations.md) for credential handling and local data.
 
 ## Development commands
 
+[CI](.github/workflows/ci.yml) runs `cargo test --workspace --lib --locked`
+on Ubuntu 24.04 for pull requests and pushes to `main`. This runs the
+workspace library tests, including `jira-nsh`, with default features.
+Only the manual [Release workflow](.github/workflows/release.yml) builds
+the desktop executables, packages them and publishes a GitHub release.
+Tag pushes trigger neither workflow.
+
+These commands cover additional local checks.
+
 ```bash
 cargo fmt --all -- --check
 cargo test-ui    # Native Shell package tests, including e2e
@@ -175,8 +184,8 @@ The headless UI tests run locally with isolated fixtures. Check native rendering
 separately in the preview. See the [UI testing guide](docs/ui-automation.md)
 for focused tests, traces and performance measurements.
 
-For the Linux AppImage and macOS DMG workflows and current validation
-boundaries, see [release and validation](docs/release.md),
+For publishing instructions and validation coverage, see
+[release and validation](docs/release.md),
 [Linux packaging](packaging/appimage/README.md), and
 [macOS packaging](packaging/macos/README.md). For system boundaries and data
 flow, see [architecture](docs/architecture.md). The current roadmap is in
