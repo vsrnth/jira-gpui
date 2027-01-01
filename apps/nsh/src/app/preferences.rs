@@ -63,26 +63,32 @@ fn remember(key: &str, value: impl ToString, status: Signal<String>) {
     }
 }
 
-pub(super) fn sidebar_controls(width: Signal<f32>) -> AnyElement {
-    let change = |id: &'static str, label: &'static str, delta: f32| {
-        crate::layout::width_button(id, label, delta > 0.0)
-            .disabled(move || {
-                if delta < 0.0 {
-                    width.get() <= SIDEBAR_MIN
-                } else {
-                    width.get() >= SIDEBAR_MAX
-                }
-            })
-            .on_press(move |_: &()| {
-                width.update(|old| *old = (*old + delta).clamp(SIDEBAR_MIN, SIDEBAR_MAX))
-            })
+pub(super) fn sidebar_resize_handle(
+    width: Signal<f32>,
+    preview: Signal<Option<f32>>,
+) -> impl IntoElement {
+    use nsh_base::{HandleEdge, resize_handle};
+
+    let (edge, direction) = if nsh_core::element::layout_rtl() {
+        (HandleEdge::Leading, -1.0)
+    } else {
+        (HandleEdge::Trailing, 1.0)
     };
-    view()
-        .role(AccessibilityRole::Group)
-        .label("Sidebar width")
-        .flex_row()
-        .items_center()
-        .child(change("sidebar-narrow", "Narrow sidebar", -20.0))
-        .child(change("sidebar-widen", "Widen sidebar", 20.0))
-        .into_element()
+    // Drag offsets are relative to the press. Only persist the final width.
+    let resized = move |offset: &Points| {
+        (width.get_untracked() + direction * offset.0).clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+    };
+    resize_handle()
+        .edge(edge)
+        // Include the sidebar's one-point border in the drag target.
+        .me(px(-1.0))
+        .accessibility_label("Resize sidebar")
+        .on_drag_move(move |offset: &Points| preview.set(Some(resized(offset))))
+        .on_drag_end(move |offset: &Points| {
+            width.set(resized(offset));
+            preview.set(None);
+        })
+        .child(view().app_class(
+            "absolute top-0 bottom-0 end-0 w-px group-hover:bg-primary group-active:bg-primary",
+        ))
 }
