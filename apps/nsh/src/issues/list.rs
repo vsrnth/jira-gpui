@@ -68,7 +68,7 @@ pub(super) fn issue_list(
     effect(move || cursor.set(selected.get()));
 
     let root = element_ref();
-    let list = element_ref();
+    let list_ref = element_ref();
     let focused = signal(false);
     let active_row = signal(None::<ElementRef>);
     let visible = stored(None::<(usize, usize)>);
@@ -79,7 +79,7 @@ pub(super) fn issue_list(
             _ if row == 0 => 0.0,
             _ => 1.0,
         };
-        list.scroll_to_index(row as u32, Percentage(alignment), px(0.0), false);
+        list_ref.scroll_to_index(row as u32, Percentage(alignment), px(0.0), false);
     };
     effect(move || {
         if !focused.get() {
@@ -113,7 +113,7 @@ pub(super) fn issue_list(
         }
     });
 
-    let rows = virtual_list(
+    let rows = list(
         move || results.matches.with(Vec::len),
         move |position| {
             // An old position can outlive its key during a filter change.
@@ -154,7 +154,7 @@ pub(super) fn issue_list(
         },
     )
     .test_id("issue-list-rows")
-    .element_ref(&list)
+    .element_ref(&list_ref)
     .bounces(|| !reduce_motion())
     .keys(move || {
         results.index.with(|index| {
@@ -244,7 +244,7 @@ mod tests {
         platform::{Idiom, Os},
     };
     use nsh_engine::{EngineConfig, Root};
-    use nsh_testing::Headless;
+    use nsh_testing::{Headless, windowed_root};
     use std::time::Instant;
 
     fn issues(count: usize) -> Vec<Issue> {
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn keyboard_scrolls_to_both_ends_and_tab_leaves_the_list() -> Result<(), String> {
         for os in [Os::MacOs, Os::Linux] {
-            let mut app = start(Root::of::<Split>(), os);
+            let mut app = start(windowed_root::<Split>(), os);
             app.wait_for("id:issue-list")?;
             app.press_key("tab")?;
             for (key, i) in [
@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn compact_cursor_waits_for_activation_and_follows_mouse_selection() -> Result<(), String> {
         for os in [Os::MacOs, Os::Linux] {
-            let mut app = start(Root::of::<Compact>(), os);
+            let mut app = start(windowed_root::<Compact>(), os);
             app.wait_for("id:issue-row-LIST-1")?;
             app.press_key("tab")?;
             app.press_key("end")?;
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn filtering_retains_the_mounted_row_and_its_selection() -> Result<(), String> {
-        let mut app = start(Root::of::<Split>(), Os::Linux);
+        let mut app = start(windowed_root::<Split>(), Os::Linux);
         app.wait_for("id:issue-row-LIST-2")?;
         app.press("id:issue-row-LIST-2")?;
         let row_id = |app: &Headless| {
@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn pointer_hint_identifies_the_row_and_empty_search_recovers() -> Result<(), String> {
-        let mut app = start(Root::of::<Split>(), Os::MacOs);
+        let mut app = start(windowed_root::<Split>(), Os::MacOs);
         app.wait_for("id:issue-row-LIST-1")?;
         app.hover("id:issue-row-LIST-1")?;
         app.wait(std::time::Duration::from_millis(600))?;
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn split_screen_pointer_then_arrows_open_the_matching_detail() -> Result<(), String> {
-        let mut config = EngineConfig::new(Root::of::<crate::fixtures::WorkspaceRoot>());
+        let mut config = EngineConfig::new(windowed_root::<crate::fixtures::WorkspaceRoot>());
         config.viewport = Size::new(px(1440.0), px(900.0));
         config.environment.window = config.viewport;
         config.environment.os = Os::MacOs;
@@ -546,7 +546,7 @@ mod tests {
     #[test]
     #[ignore = "manual local issue-list measurements, no timing threshold"]
     fn large_issue_list_typing_and_scrolling() -> Result<(), String> {
-        let mut app = start(Root::of::<Large>(), Os::MacOs);
+        let mut app = start(windowed_root::<Large>(), Os::MacOs);
         app.wait_for("id:issue-row-LIST-1")?;
         let start = Instant::now();
         for key in ["l", "i", "s", "t", "-", "9", "9", "9", "9"] {

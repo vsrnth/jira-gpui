@@ -129,7 +129,7 @@ fn controls<F: Future<Output = Status> + 'static>(check: impl Fn() -> F + 'stati
                     .child(
                         action("app-update-copy-link", "Copy release link")
                             .self_start()
-                            .on_press(|_: &()| set_clipboard(RELEASES)),
+                            .on_press(|_: &()| drop(set_clipboard_text(RELEASES))),
                     )
             })
         }))

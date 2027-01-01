@@ -39,7 +39,7 @@ fn check_description_reflow(app: &mut Headless, list: &str, pane: &str) -> Resul
 fn team_long_ticket_metadata_and_linked_fields_fit_the_reader() -> Result<(), String> {
     both_desktop_profiles(|os| {
         for width in [1360.0, 1060.0, 320.0] {
-            let mut app = start(Root::of::<StressRoot>(), 1360.0, 800.0, os);
+            let mut app = start(windowed_root::<StressRoot>(), 1360.0, 800.0, os);
             app.wait_for("id:nav-team")?;
             app.press("id:nav-team")?;
             app.press("id:team-ticket-table >> text:STRESS-1284")?;
@@ -69,7 +69,7 @@ fn team_long_ticket_metadata_and_linked_fields_fit_the_reader() -> Result<(), St
 #[test]
 fn enlarged_activity_count_and_team_project_fit_their_panes() -> Result<(), String> {
     both_desktop_profiles(|os| {
-        let mut config = desktop_config(Root::of::<WorkspaceRoot>(), 320.0, 780.0, os);
+        let mut config = desktop_config(windowed_root::<WorkspaceRoot>(), 320.0, 780.0, os);
         config.environment.font_scale = 2.0;
         let mut app = ui_test::start(config).expect("large text fixture");
         app.wait_for("id:nav-updates")?;
@@ -93,7 +93,7 @@ fn enlarged_activity_count_and_team_project_fit_their_panes() -> Result<(), Stri
 #[test]
 fn long_activity_preview_discloses_the_full_issue() -> Result<(), String> {
     both_desktop_profiles(|os| {
-        let mut app = start(Root::of::<WideRoot>(), 1360.0, 800.0, os);
+        let mut app = start(windowed_root::<WideRoot>(), 1360.0, 800.0, os);
         app.wait_for("id:nav-updates")?;
         app.press("id:nav-updates")?;
         app.press("id:update-select-issue >> nth=0")?;
@@ -115,7 +115,7 @@ fn long_activity_preview_discloses_the_full_issue() -> Result<(), String> {
 #[test]
 fn activity_empty_states_explain_how_to_recover_and_preserve_open_history() -> Result<(), String> {
     both_desktop_profiles(|os| {
-        let mut app = start(Root::of::<StressRoot>(), 1360.0, 800.0, os);
+        let mut app = start(windowed_root::<StressRoot>(), 1360.0, 800.0, os);
         app.wait_for("id:nav-updates")?;
         app.press("id:nav-updates")?;
         app.type_text("id:updates-search", "nothing matches this")?;
@@ -173,7 +173,7 @@ fn activity_empty_states_explain_how_to_recover_and_preserve_open_history() -> R
 fn mark_all_activity_explains_and_includes_filtered_out_issues() -> Result<(), String> {
     both_desktop_profiles(|os| {
         for width in [720.0, 1020.0, 1360.0] {
-            let mut app = start(Root::of::<WorkspaceRoot>(), width, 768.0, os);
+            let mut app = start(windowed_root::<WorkspaceRoot>(), width, 768.0, os);
             app.wait_for("id:nav-updates")?;
             app.press("id:nav-updates")?;
             app.type_text("id:updates-search", "DESK-184")?;
@@ -204,7 +204,7 @@ fn desktop_activity_search_filters_reader_and_mark_read() -> Result<(), String> 
 }
 
 fn desktop_activity_search_filters_reader_and_mark_read_on(os: Os) -> Result<(), String> {
-    let mut app = start(Root::of::<WorkspaceRoot>(), 1440.0, 900.0, os);
+    let mut app = start(windowed_root::<WorkspaceRoot>(), 1440.0, 900.0, os);
     app.wait_for("id:workspace-shell")?;
     app.press("id:nav-updates")?;
     app.wait_for("id:updates-toolbar")?;
@@ -261,7 +261,7 @@ fn desktop_activity_search_filters_reader_and_mark_read_on(os: Os) -> Result<(),
 fn team_table_keeps_scaled_text_centered_and_age_sort_reachable() -> Result<(), String> {
     both_desktop_profiles(|os| {
         for scale in [1.0, 2.0] {
-            let mut config = desktop_config(Root::of::<WorkspaceRoot>(), 1440.0, 900.0, os);
+            let mut config = desktop_config(windowed_root::<WorkspaceRoot>(), 1440.0, 900.0, os);
             config.environment.font_scale = scale;
             let mut app = ui_test::start(config).expect("isolated Team fixture");
             app.wait_for("id:nav-team")?;
@@ -307,7 +307,7 @@ fn team_table_keeps_scaled_text_centered_and_age_sort_reachable() -> Result<(), 
 #[test]
 fn team_uses_tabular_counts_and_a_bounded_description() -> Result<(), String> {
     both_desktop_profiles(|os| {
-        let mut app = start(Root::of::<WideRoot>(), 1920.0, 1080.0, os);
+        let mut app = start(windowed_root::<WideRoot>(), 1920.0, 1080.0, os);
         app.wait_for("id:nav-team")?;
         app.press("id:nav-team")?;
         app.press("id:team-ticket-table >> text:DESK-184")?;
@@ -350,7 +350,7 @@ fn desktop_team_age_sort_selection_opens_issue() -> Result<(), String> {
 }
 
 fn desktop_team_age_sort_selection_opens_issue_on(os: Os) -> Result<(), String> {
-    let mut app = start(Root::of::<WorkspaceRoot>(), 1440.0, 900.0, os);
+    let mut app = start(windowed_root::<WorkspaceRoot>(), 1440.0, 900.0, os);
     app.wait_for("id:workspace-shell")?;
     app.press("id:nav-team")?;
     app.wait_for("id:team-ticket-table")?;
@@ -411,7 +411,7 @@ fn compact_activity_team_back_and_row_mark_read() -> Result<(), String> {
 }
 
 fn compact_activity_team_back_and_row_mark_read_on(os: Os) -> Result<(), String> {
-    let mut app = start(Root::of::<CompactRoot>(), 720.0, 900.0, os);
+    let mut app = start(windowed_root::<CompactRoot>(), 720.0, 900.0, os);
     app.wait_for("id:workspace-shell")?;
     app.press("id:nav-updates")?;
     app.wait_for("id:updates-toolbar")?;

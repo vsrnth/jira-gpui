@@ -84,18 +84,18 @@ pub(super) fn actions(reader: Rc<Reader>, launch: Option<Launcher>) -> AnyElemen
         .child(reader_action(
             compact, "Copy key", "issue-copy-key",
             "M6.25 2L4.25 14M11.75 2L9.75 14M2.5 5.5H14M2 10.5H13.5",
-            move || set_clipboard(key.clone()),
+            move || drop(set_clipboard_text(key.clone())),
         ))
         .child(reader_action(
             compact, "Copy summary", "issue-copy-summary",
             "M4 10H3Q1.5 10 1.5 8.5V3Q1.5 1.5 3 1.5H8.5Q10 1.5 10 3V4M7.5 6H13Q14.5 6 14.5 7.5V13Q14.5 14.5 13 14.5H7.5Q6 14.5 6 13V7.5Q6 6 7.5 6Z",
-            move || set_clipboard(summary.clone()),
+            move || drop(set_clipboard_text(summary.clone())),
         ))
         .child(reader.url.clone().map(|url| {
             reader_action(
                 compact, "Copy Jira URL", "issue-copy-url",
                 "M6.5 9.5L9.5 6.5M5 7L3 9A3 3 0 0 0 7 13L9 11M7 5L9 3A3 3 0 0 1 13 7L11 9",
-                move || set_clipboard(url.clone()),
+                move || drop(set_clipboard_text(url.clone())),
             )
         }))
         .child(launch.map(|Launcher { images, generation }| {

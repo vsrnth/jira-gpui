@@ -32,7 +32,7 @@ fn activity_read_opens_linked_issue_and_reopens_cleanly_on(os: Os) -> Result<(),
 
 fn launch_workspace(os: Os) -> Result<(Headless, Arc<StubNetwork>, Arc<MemoryStorage>), String> {
     ui_test::start_isolated(desktop_config(
-        Root::of::<WorkspaceRoot>(),
+        windowed_root::<WorkspaceRoot>(),
         1440.0,
         900.0,
         os,

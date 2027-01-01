@@ -516,7 +516,7 @@ fn compact_team_list(
     }
     let rows = Rc::new(rows);
     let keys = rows.clone();
-    virtual_list(rows.len(), move |position| {
+    list(rows.len(), move |position| {
         // Rebind the existing button as NSH recycles its cell. The handler reads
         // the same current ticket as the visible label and selection binding.
         let rows = rows.clone();

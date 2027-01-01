@@ -1,6 +1,7 @@
 use super::*;
 use jira_domain::{IssueComment, IssueDetail, IssueDetailCore};
 use nsh_engine::{EngineConfig, Root};
+use nsh_testing::windowed_root;
 use std::time::Instant;
 
 fn thread(count: usize) -> IssueDetail {
@@ -119,7 +120,7 @@ fn DocumentFixture() -> impl IntoElement {
 
 #[test]
 fn headings_descend_and_comment_metadata_stays_legible() -> Result<(), String> {
-    let mut app = crate::ui_test::start(config(Root::of::<DocumentFixture>(), 900.0))
+    let mut app = crate::ui_test::start(config(windowed_root::<DocumentFixture>(), 900.0))
         .expect("local document fixture");
     app.wait_for("role:button[Copy comment]")?;
     let screen = app.screen();
@@ -164,32 +165,37 @@ fn headings_descend_and_comment_metadata_stays_legible() -> Result<(), String> {
 
 #[test]
 fn parent_scroll_reaches_last_comment() {
-    let mut config = EngineConfig::new(Root::of::<LongThread>());
-    config.viewport = Size::new(px(720.0), px(900.0));
+    for width in [720.0, 1440.0, 320.0] {
+        check_last_comment(width);
+    }
+}
+
+fn check_last_comment(width: f32) {
+    let mut config = config(windowed_root::<LongThread>(), width);
+    config.viewport = Size::new(px(width), px(900.0));
     config.environment.window = config.viewport;
     let mut app = crate::ui_test::start(config).expect("start local reader");
     app.wait_for("id:rich-content-paragraph")
         .expect("first paragraph");
     assert!(app.screen().layout_nodes().len() < 1200);
-    app.scroll("id:thread-scroll", px(100_000.0))
-        .expect("scroll parent");
-    app.wait_for("text:build-499").expect("last body");
-    let last = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .find(|node| {
+    // Row heights change as the parent scrolls and the list measures wrapped text.
+    // Page through the thread so each scroll uses the updated content height.
+    // At 320pt, the 500 wrapped comments span more than 130,000 points.
+    for _ in 0..200 {
+        app.scroll("id:thread-scroll", px(800.0))
+            .expect("scroll parent");
+        if let Some(last) = app.screen().layout_nodes().into_iter().find(|node| {
             node.text
                 .as_ref()
                 .is_some_and(|t| t.text.text == "build-499")
-        })
-        .expect("last code block");
-    assert!(
-        last.bounds.origin.y.0 >= 0.0
-            && last.bounds.origin.y.0 + last.bounds.size.height.0 <= 901.0,
-        "{:?}",
-        last.bounds
-    );
+        }) && last.bounds.top().0 >= 0.0
+            && last.bounds.bottom().0 <= 901.0
+        {
+            assert!(app.screen().matches("text:build-499").expect("last body"));
+            return;
+        }
+    }
+    panic!("last comment did not scroll into view at {width}pt");
 }
 
 #[test]
@@ -199,9 +205,9 @@ fn measure_long_thread() {
         let mut runs = vec![];
         for _ in 0..3 {
             let root = if eager {
-                Root::of::<EagerThread>()
+                windowed_root::<EagerThread>()
             } else {
-                Root::of::<LongThread>()
+                windowed_root::<LongThread>()
             };
             let mut config = config(root, 720.0);
             config.viewport.height = px(900.0);
@@ -254,7 +260,7 @@ fn config(root: Root, width: f32) -> EngineConfig {
 #[test]
 fn issue_tools_have_named_targets_keyboard_copy_and_pointer_hints() -> Result<(), String> {
     for os in [nsh_core::platform::Os::MacOs, nsh_core::platform::Os::Linux] {
-        let mut options = config(Root::of::<ReaderFixture>(), 320.0);
+        let mut options = config(windowed_root::<ReaderFixture>(), 320.0);
         options.environment.os = os;
         options.environment.idiom = nsh_core::platform::Idiom::Desktop;
         let (mut app, network, storage) = crate::ui_test::start_isolated(options).expect("fixture");
@@ -294,7 +300,7 @@ fn issue_tools_have_named_targets_keyboard_copy_and_pointer_hints() -> Result<()
 fn copy_uses_displayed_identity_and_rejects_untrusted_site_and_key() {
     let issue = thread(32).core.issue;
     let (mut app, network, _) =
-        crate::ui_test::start_isolated(config(Root::of::<ReaderFixture>(), 340.0))
+        crate::ui_test::start_isolated(config(windowed_root::<ReaderFixture>(), 340.0))
             .expect("fixture");
     app.wait_for("label:Copy Jira URL").expect("copy command");
     for (selector, expected) in [
@@ -326,7 +332,7 @@ fn copy_uses_displayed_identity_and_rejects_untrusted_site_and_key() {
 #[test]
 fn find_selects_continuous_text_and_reveals_wrapped_matches() {
     let (mut app, network, _) =
-        crate::ui_test::start_isolated(config(Root::of::<ReaderFixture>(), 390.0))
+        crate::ui_test::start_isolated(config(windowed_root::<ReaderFixture>(), 390.0))
             .expect("fixture");
     app.wait_for("id:issue-find").expect("find action");
     app.press("id:issue-find").expect("start search");
@@ -420,7 +426,7 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
 #[test]
 fn separate_window_keeps_snapshot_until_session_changes() {
     for os in [nsh_core::platform::Os::MacOs, nsh_core::platform::Os::Linux] {
-        let mut options = config(Root::of::<ReaderFixture>(), 720.0);
+        let mut options = config(windowed_root::<ReaderFixture>(), 720.0);
         options.environment.os = os;
         let (mut app, network, _) = crate::ui_test::start_isolated(options).expect("fixture");
         app.wait_for("id:issue-open-window").expect("window action");
@@ -502,7 +508,8 @@ fn ImageFixture() -> impl IntoElement {
 #[test]
 fn inline_and_gallery_open_same_local_image_and_offer_native_zoom() {
     let (mut app, network, _) =
-        crate::ui_test::start_isolated(config(Root::of::<ImageFixture>(), 720.0)).expect("fixture");
+        crate::ui_test::start_isolated(config(windowed_root::<ImageFixture>(), 720.0))
+            .expect("fixture");
     for trigger in ["id:issue-image-inline", "id:issue-image-gallery"] {
         app.wait_for(trigger).expect("image action");
         app.press(trigger).expect("open viewer");

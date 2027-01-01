@@ -904,6 +904,7 @@ mod tests {
     mod fixture_ui {
         use super::*;
         use nsh_engine::{EngineConfig, Root};
+        use nsh_testing::windowed_root;
 
         #[test]
         fn settings_group_heading_sits_between_page_title_and_body() -> Result<(), String> {
@@ -1009,7 +1010,9 @@ mod tests {
 
         #[test]
         fn team_table_and_read_only_detail_share_the_desktop_viewport() {
-            let mut config = EngineConfig::new(Root::of::<TeamFixtureRoot>());
+            let mut config = EngineConfig::new(windowed_root::<TeamFixtureRoot>());
+            config.environment.os = nsh_core::platform::Os::MacOs;
+            config.environment.idiom = nsh_core::platform::Idiom::Desktop;
             config.viewport = Size::new(px(1370.0), px(900.0));
             config.environment.window = config.viewport;
             let mut app =
@@ -1152,7 +1155,7 @@ mod tests {
 
         #[test]
         fn settings_exposes_name_search_and_removable_team_preferences() {
-            let mut config = EngineConfig::new(Root::of::<SettingsFixtureRoot>());
+            let mut config = EngineConfig::new(windowed_root::<SettingsFixtureRoot>());
             config.viewport = Size::new(px(720.0), px(900.0));
             config.environment.window = config.viewport;
             config.environment.os = nsh_core::platform::Os::MacOs;
@@ -1269,7 +1272,7 @@ mod tests {
 
         #[test]
         fn settings_worst_case_names_keep_remove_actions_visible_in_narrow_pane() {
-            let mut config = EngineConfig::new(Root::of::<SettingsWorstFixtureRoot>());
+            let mut config = EngineConfig::new(windowed_root::<SettingsWorstFixtureRoot>());
             config.viewport = Size::new(px(520.0), px(820.0));
             config.environment.window = config.viewport;
             config.environment.os = nsh_core::platform::Os::MacOs;

@@ -338,7 +338,7 @@ impl FreedesktopNotificationPort {
         None
     }
 
-    /// Forward each opaque ID from NSH's `next_notification_press().await`
+    /// Forward each opaque request ID from NSH's foreign notification handler
     /// to the current session. No user data is parsed from the OS response.
     #[cfg(target_os = "macos")]
     pub fn record_notification_press(&self, request_id: &str) {

@@ -2418,7 +2418,7 @@ mod comment_recovery_tests {
 mod accessibility_fixture_tests {
     use super::*;
     use nsh_engine::{EngineConfig, Root};
-    use nsh_testing::Headless;
+    use nsh_testing::{Headless, windowed_root};
 
     #[component]
     fn EditFeedbackFixture() -> impl IntoElement {
@@ -2617,13 +2617,17 @@ mod accessibility_fixture_tests {
         ));
         context.window_width.set(window_width);
         context.issue_width.set(350.0);
-        view().w(px(detail_width)).flex_col().child(detail_panel(
-            context,
-            computed(|| false),
-            signal(false),
-            signal(false),
-            signal(String::new()),
-        ))
+        view()
+            .w(px(detail_width))
+            .h_full()
+            .flex_col()
+            .child(detail_panel(
+                context,
+                computed(|| false),
+                signal(false),
+                signal(false),
+                signal(String::new()),
+            ))
     }
 
     #[component]
@@ -2935,7 +2939,7 @@ mod accessibility_fixture_tests {
 
     #[test]
     fn desktop_summary_clamps_only_the_preview_and_opens_the_full_title() -> Result<(), String> {
-        let mut config = EngineConfig::new(Root::of::<crate::fixtures::StressRoot>());
+        let mut config = EngineConfig::new(windowed_root::<crate::fixtures::StressRoot>());
         config.viewport = Size::new(px(1536.0), px(960.0));
         config.environment.window = config.viewport;
         config.environment.os = nsh_core::platform::Os::MacOs;
@@ -3195,7 +3199,7 @@ mod accessibility_fixture_tests {
 
     #[test]
     fn comment_options_pointer_press_mounts_menu_and_updates_expanded_state() {
-        let mut config = EngineConfig::new(Root::of::<CommentOptionsFixture>());
+        let mut config = EngineConfig::new(windowed_root::<CommentOptionsFixture>());
         config.environment.os = nsh_core::platform::Os::MacOs;
         config.environment.idiom = nsh_core::platform::Idiom::Desktop;
         config.viewport = Size::new(px(320.0), px(240.0));
@@ -3295,7 +3299,7 @@ mod accessibility_fixture_tests {
 
     #[test]
     fn comment_options_keyboard_and_reduced_motion_open_without_motion_delay() {
-        let mut config = EngineConfig::new(Root::of::<CommentOptionsFixture>());
+        let mut config = EngineConfig::new(windowed_root::<CommentOptionsFixture>());
         config.environment.os = nsh_core::platform::Os::MacOs;
         config.environment.reduce_motion = false;
         let mut app = crate::ui_test::start(config)
@@ -3338,7 +3342,7 @@ mod accessibility_fixture_tests {
 
     #[test]
     fn disclosure_trigger_activates_from_keyboard_without_waiting_for_motion() {
-        let mut config = EngineConfig::new(Root::of::<IssueAccessibilityFixture>());
+        let mut config = EngineConfig::new(windowed_root::<IssueAccessibilityFixture>());
         config.environment.os = nsh_core::platform::Os::MacOs;
         let mut app = crate::ui_test::start(config)
             .expect("local macOS accessibility fixture starts without Jira access");
@@ -3395,6 +3399,7 @@ mod accessibility_fixture_tests {
         context.window_width.set(720.0);
         view()
             .w(px(720.0))
+            .h_full()
             .flex_col()
             .child(
                 button()
@@ -3420,7 +3425,7 @@ mod accessibility_fixture_tests {
 
     #[test]
     fn cached_detail_survives_pending_and_failed_refresh_without_geometry_shift() {
-        let mut config = EngineConfig::new(Root::of::<CachedIssueRefreshFixture>());
+        let mut config = EngineConfig::new(windowed_root::<CachedIssueRefreshFixture>());
         config.viewport = Size::new(px(720.0), px(900.0));
         config.environment.window = config.viewport;
         config.environment.os = nsh_core::platform::Os::MacOs;

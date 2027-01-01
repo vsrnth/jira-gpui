@@ -1,8 +1,25 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn notification_handler_keeps_foreground_banners_and_forwards_only_request_ids() {
+    let (sender, mut presses) = tokio::sync::mpsc::channel(1);
+    let handler = NotificationPresses(sender);
+    let mut notification = ForeignNotification::default();
+    notification.id = "opaque-request".into();
+    notification.thread_id = "not-an-issue".into();
+    assert!(handler.presentation(&notification).banner);
+    assert!(presses.try_recv().is_err());
+    handler.pressed(&notification);
+    assert_eq!(presses.try_recv().as_deref(), Ok("opaque-request"));
+    assert!(presses.try_recv().is_err());
+    drop(presses);
+    handler.pressed(&notification);
+}
+
 #[test]
 fn live_launch_restores_the_application_window_and_fixtures_are_isolated() {
-    let (root, options) = launch(false);
+    let (root, options) = launch(None);
     assert_eq!(options.size, (1360, 800));
     assert_eq!(root.app_id_ref(), Some(options.app_id.as_str()));
     assert_eq!(root.url_schemes_ref(), &["jiradesk"]);
@@ -11,13 +28,15 @@ fn live_launch_restores_the_application_window_and_fixtures_are_isolated() {
     assert_eq!(main.attributes.close_on_press, Some(false));
     #[cfg(target_os = "linux")]
     assert!(options.single_instance);
-    let (fixture, options) = launch(true);
+    let (fixture, options) = launch(Some("workspace".into()));
     assert_eq!(options.size, (1360, 800));
     let preview = fixture.main_window_ref().expect("fixture window");
     assert!(!preview.restore_bounds);
     assert_eq!(preview.attributes.close_on_press, None);
     for window in [main, preview] {
         let mut attributes = window.attributes.clone();
+        assert_eq!(attributes.title.as_deref(), Some("Jira Desk"));
+        assert_eq!(window.default_size, Some(Size::new(px(1360.0), px(800.0))));
         assert!(attributes.sanitize());
         assert_eq!(
             attributes.min_size,
@@ -63,17 +82,72 @@ mod headless {
     use nsh_core::Checked;
     use nsh_engine::EngineConfig;
 
+    #[test]
+    fn desktop_fixture_opens_one_visible_window_and_quits_on_close() -> Result<(), String> {
+        use nsh_core::platform::{Idiom, Os};
+        for os in [Os::MacOs, Os::Linux] {
+            let (root, options) = launch(Some("workspace-compact".into()));
+            assert_eq!(options.size, (720, 900));
+            let mut config = EngineConfig::new(root);
+            config.environment.os = os;
+            config.environment.idiom = Idiom::Desktop;
+            let (mut app, network, storage) =
+                crate::ui_test::start_isolated(config).expect("fixture");
+            app.wait_for("id:jira-desk-root")?;
+            assert_eq!(app.window_ids()?, ["main"]);
+            let state = app
+                .window_state("main")?
+                .expect("declared workspace window");
+            assert!(state.visible);
+            assert_eq!(state.content_bounds.size, Size::new(px(720.0), px(900.0)));
+            app.press_window_close("main")?;
+            assert!(app.quit());
+            assert!(network.requests().is_empty());
+            assert!(storage.entries().is_empty());
+        }
+        Ok(())
+    }
+
+    fn fixture_desktop(background: bool) -> Desktop {
+        Desktop {
+            window: stored(current_window()),
+            owner: Owner::current(),
+            background: signal(background),
+            confirming: signal(false),
+            login: signal(login::Status::Ready(false)),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn closing_to_background_and_reopening_target_the_workspace() -> Result<(), String> {
+        #[component]
+        fn BackgroundRoot() -> impl IntoElement {
+            install_window_handlers(WorkspaceContext::new(), fixture_desktop(true));
+            text("Workspace")
+        }
+        let live = launch(None).0;
+        let root = nsh_testing::windowed_root::<BackgroundRoot>()
+            .main_window(live.main_window_ref().expect("live defaults").clone());
+        let mut config = EngineConfig::new(root);
+        config.environment.os = nsh_core::platform::Os::MacOs;
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        let mut app = crate::ui_test::start(config).expect("fixture");
+        app.wait_for("text:Workspace")?;
+        app.press_window_close("main")?;
+        assert!(!app.quit());
+        assert!(!app.window_state("main")?.expect("hidden workspace").visible);
+        app.reopen()?;
+        assert!(app.window_state("main")?.expect("workspace").focused);
+        Ok(())
+    }
+
     #[component]
     fn FullPreferencesRoot() -> impl IntoElement {
         let context = WorkspaceContext::new();
         Storage::set_item("x", "x".repeat(nsh_core::storage::QUOTA - 1))
             .expect("fill fixture storage");
-        provide_context(Desktop {
-            owner: Owner::current(),
-            background: signal(false),
-            confirming: signal(false),
-            login: signal(login::Status::Ready(false)),
-        });
+        provide_context(fixture_desktop(false));
         view()
             .flex_col()
             .child(settings(context))

@@ -842,7 +842,7 @@ fn activity_list(
                     let key_feed = feed.clone();
                     let key_indices = visible.clone();
                     let read_success_cue = read_success_cue.clone();
-                    virtual_list(visible.len(), move |position| {
+                    list(visible.len(), move |position| {
                         let feed = feed.clone();
                         let visible = visible.clone();
                         let read_success_cue = read_success_cue.clone();

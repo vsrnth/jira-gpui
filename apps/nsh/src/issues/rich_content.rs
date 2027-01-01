@@ -53,7 +53,7 @@ fn tool_button(label: &'static str, id: &'static str, action: impl Fn() + 'stati
 
 pub(super) fn copy_comment(body: String) -> AnyElement {
     tool_button("Copy comment", "issue-copy-comment", move || {
-        set_clipboard(body.clone())
+        drop(set_clipboard_text(body.clone()))
     })
 }
 
@@ -117,7 +117,7 @@ pub(super) fn render_comments(
             .into_element();
     }
     let count = comments.len();
-    virtual_list(count, move |position| {
+    list(count, move |position| {
         let comments = comments.clone();
         dynamic(move || comment_row(&comments[position.index()], images))
     })

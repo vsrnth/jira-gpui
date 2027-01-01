@@ -147,13 +147,13 @@ pub(super) fn dialog(reader: &reader::Reader, open: Signal<bool>) -> impl IntoEl
         let thread = thread.clone();
         move || Rc::new(thread.matches(&query.get()))
     });
-    let list = element_ref();
+    let list_ref = element_ref();
     let advance = move |back: bool| {
         let count = hits.with(|hits| hits.len());
         if count > 0 {
             let index = (cursor.get() + if back { count - 1 } else { 1 }) % count;
             cursor.set(index);
-            list.scroll_to_index(index as u32, Percentage(0.0), px(0.0), false);
+            list_ref.scroll_to_index(index as u32, Percentage(0.0), px(0.0), false);
         }
     };
     nsh_base::dialog()
@@ -251,7 +251,7 @@ pub(super) fn dialog(reader: &reader::Reader, open: Signal<bool>) -> impl IntoEl
                             }
                             let matches = hits.get();
                             let thread = thread.clone();
-                            virtual_list(matches.len(), move |position| {
+                            list(matches.len(), move |position| {
                                 let matches = matches.clone();
                                 let thread = thread.clone();
                                 dynamic(move || {
@@ -259,7 +259,7 @@ pub(super) fn dialog(reader: &reader::Reader, open: Signal<bool>) -> impl IntoEl
                                     thread.row(&matches[index], index == cursor.get())
                                 })
                             })
-                            .element_ref(&list)
+                            .element_ref(&list_ref)
                             .test_id("issue-find-results")
                             .key(query.get())
                             .estimated_item_size(px(96.0))
