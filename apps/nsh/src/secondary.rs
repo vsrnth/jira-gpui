@@ -648,7 +648,7 @@ fn scope_preferences(context: WorkspaceContext, scope: Signal<String>) -> AnyEle
 fn notification_preferences(context: WorkspaceContext) -> AnyElement {
     let actions = context.actions.get();
     view().flex_col().gap_2()
-        .child(text("Send a local test through the operating system notification service. This never calls Jira or changes the update feed.").text_size(px(13.0)))
+        .child(text("Send a test notification on this device. This won’t contact Jira or change your Activity history.").text_size(px(13.0)))
         .child(control("Send test notification", "notification-test").self_start().disabled(move || !context.configured.get() || context.is_testing_notification.get())
             .on_press(move |_: &()| (actions.test_notification)()))
         .child(dynamic(move || context.notification_feedback.get().map(|message| {
@@ -986,7 +986,7 @@ mod tests {
                 .expect("read-only local issue detail is mounted");
             assert!(
                 app.screen()
-                    .matches("label:In-progress team tickets")
+                    .matches("label:In-progress team issues")
                     .expect("fixture screen query succeeds")
             );
 
@@ -1046,7 +1046,7 @@ mod tests {
                     .min_by(f32::total_cmp)
                     .expect("visible table text")
             };
-            let ticket_header = text_x("Ticket");
+            let ticket_header = text_x("Issue");
             assert!(ticket_header - table.bounds.origin.x.0 >= 5.0);
             assert!((ticket_header - text_x("DESK-184")).abs() < 2.0);
             assert!(table.bounds.size.width.0 >= 280.0);

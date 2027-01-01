@@ -37,7 +37,7 @@ fn maps_every_kind_to_constant_safe_content() {
                 old: change.clone(),
                 new: change.clone(),
             },
-            "Ticket assigned to you",
+            "Issue assigned to you",
         ),
         (
             UpdateKind::PriorityChanged {

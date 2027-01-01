@@ -41,18 +41,18 @@ impl ReadSuccessCueGate {
     }
 }
 
-fn activity_count_label(ticket_count: usize, unread_count: usize) -> String {
-    let ticket_label = if ticket_count == 1 {
-        "ticket"
+fn activity_count_label(visible_issues: usize, unread_count: usize) -> String {
+    let issue_label = if visible_issues == 1 {
+        "issue"
     } else {
-        "tickets"
+        "issues"
     };
     let event_label = if unread_count == 1 {
         "unread event"
     } else {
         "unread events"
     };
-    format!("{ticket_count} {ticket_label} · {unread_count} {event_label}")
+    format!("{visible_issues} {issue_label} shown · {unread_count} {event_label} total")
 }
 
 #[cfg(test)]
@@ -76,11 +76,23 @@ mod tests {
     }
 
     #[test]
-    fn activity_count_label_singularizes_ticket_and_unread_event_independently() {
-        assert_eq!(activity_count_label(1, 1), "1 ticket · 1 unread event");
-        assert_eq!(activity_count_label(1, 2), "1 ticket · 2 unread events");
-        assert_eq!(activity_count_label(2, 1), "2 tickets · 1 unread event");
-        assert_eq!(activity_count_label(0, 0), "0 tickets · 0 unread events");
+    fn activity_count_label_singularizes_issue_and_unread_event_independently() {
+        assert_eq!(
+            activity_count_label(1, 1),
+            "1 issue shown · 1 unread event total"
+        );
+        assert_eq!(
+            activity_count_label(1, 2),
+            "1 issue shown · 2 unread events total"
+        );
+        assert_eq!(
+            activity_count_label(2, 1),
+            "2 issues shown · 1 unread event total"
+        );
+        assert_eq!(
+            activity_count_label(0, 0),
+            "0 issues shown · 0 unread events total"
+        );
     }
 
     #[test]
@@ -257,11 +269,18 @@ pub(crate) fn activity_header(context: WorkspaceContext) -> AnyElement {
                 .text_size(px(16.0))
                 .font_weight(FontWeight(600)),
         )
-        .child(super::toolbar_action(
-            "Mark all read",
+        .child(view().max_w(relative(1.0)).child(super::toolbar_action(
+            "Mark all activity as read",
             "updates-mark-all-read",
             move || (context.actions.get().mark_all_read)(),
-        ))
+        )))
+        .child(
+            text("Includes updates hidden by filters.")
+                .test_id("updates-mark-all-scope")
+                .max_w(relative(1.0))
+                .text_size(px(12.0))
+                .text_color(SECONDARY_TEXT),
+        )
         .into_element()
 }
 

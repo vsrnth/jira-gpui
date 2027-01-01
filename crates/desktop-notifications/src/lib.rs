@@ -427,7 +427,7 @@ impl FreedesktopNotificationPort {
 fn notification_content(event: &UpdateEvent) -> (String, String) {
     let body = match &event.kind {
         UpdateKind::FieldChanged { field, .. } => format!("Field changed: {field}"),
-        UpdateKind::AssigneeChanged { .. } => "Ticket assigned to you".to_owned(),
+        UpdateKind::AssigneeChanged { .. } => "Issue assigned to you".to_owned(),
         UpdateKind::CommentAdded { .. } => "You were mentioned in a comment".to_owned(),
         _ => event_kind_label(&event.kind).to_owned(),
     };

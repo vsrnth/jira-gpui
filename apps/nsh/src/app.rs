@@ -1615,7 +1615,18 @@ fn mark_fixture_read_state(
     if changed {
         context.cached.set(cached);
     }
+    context
+        .status
+        .set(activity_read_feedback(read, changed).to_owned());
     changed
+}
+
+fn activity_read_feedback(read: bool, changed: bool) -> &'static str {
+    match (read, changed) {
+        (_, false) => "No activity changed on this device.",
+        (true, true) => "Activity marked as read on this device.",
+        (false, true) => "Activity marked as unread on this device.",
+    }
 }
 
 fn refresh_guidance(kind: ErrorKind) -> &'static str {
@@ -1942,7 +1953,7 @@ fn update_read_state(
         match result {
             Ok(result) => {
                 context.cached.set(result.cached);
-                context.status.set("Update feed saved locally".to_owned());
+                context.status.set(activity_read_feedback(read, result.changed > 0).to_owned());
                 if result.changed > 0
                     && let Some(on_changed) = on_changed
                 {
@@ -2437,6 +2448,11 @@ mod ui_automation_tests {
             .expect("selected activity reader is visible");
         app.press("id:update-pane-mark-read")
             .expect("selected activity can be marked read locally");
+        assert!(
+            app.screen()
+                .texts()
+                .contains(&"Activity marked as read on this device.")
+        );
         app.press("id:update-reading-back")
             .expect("Back restores the Activity list");
         app.wait_for("id:update-list")

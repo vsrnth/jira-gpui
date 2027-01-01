@@ -123,8 +123,8 @@ pub(crate) fn update_groups_for_events_with_offset(
 
 fn describe_change(kind: &UpdateKind, identities: &IdentityDirectory) -> String {
     match kind {
-        UpdateKind::IssueAddedToView => "Added to this user set".to_owned(),
-        UpdateKind::IssueRemovedFromView => "Removed from this user set".to_owned(),
+        UpdateKind::IssueAddedToView => "Added to this issue list".to_owned(),
+        UpdateKind::IssueRemovedFromView => "Removed from this issue list".to_owned(),
         UpdateKind::IssueUpdated => "Issue activity changed".to_owned(),
         UpdateKind::FieldChanged { field, old, new } => {
             change_sentence(field, old, new, identities)
