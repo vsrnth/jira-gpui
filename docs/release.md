@@ -3,11 +3,21 @@
 ## Automated tests
 
 On pull requests and pushes to `main`, [CI](../.github/workflows/ci.yml)
-runs `cargo test --workspace --lib --locked` on Ubuntu 24.04. This runs all
-workspace library tests, including `jira-nsh`, with default features. Cargo
-compiles only the test harnesses and their dependencies. CI skips the desktop
-executable, packaging and publication. Headless UI tests run only locally.
+runs `cargo test --workspace --lib --locked` in an Ubuntu 24.04 Docker image.
+It tests all workspace libraries, including `jira-nsh`, with default features.
+Cargo compiles only the test harnesses and their dependencies. CI skips the
+desktop executable, packaging and publication. Headless UI tests run only locally.
 The `ui-automation` feature enables their optional `nsh-testing` dependency.
+
+The image supplies native test dependencies. GitHub Actions caches it as a
+tarball keyed by the runner OS, architecture and [Dockerfile](../.github/ci/Dockerfile).
+To refresh system packages, edit the Dockerfile, update its base image
+digest or delete the image cache. On a cache miss, CI rebuilds the image
+and saves a new tarball.
+
+CI uses the runner's pinned Rust toolchain. A separate Cargo cache stores the
+registry and test build output, keyed by the runner platform,
+`rust-toolchain.toml` and `Cargo.lock`.
 
 ## Publish a GitHub release
 
@@ -35,7 +45,7 @@ suffixed tags as prereleases.
 
 For Native Shell (`jira-nsh`), the [Linux job](../.github/workflows/linux-appimage.yml)
 checks formatting, runs workspace tests and Clippy, and builds the x86_64
-Wayland AppImage. It restores the CI test cache from `main` when available.
+Wayland AppImage. It restores the Cargo test cache from `main` when available.
 Both Linux jobs disable debug symbols for Cargo's development profile.
 
 The [macOS job](../.github/workflows/macos-dmg.yml) runs release-mode app
@@ -50,6 +60,28 @@ Both packaging workflows and build scripts set `JIRA_DESK_VERSION` at compile
 time for the manual release check. For `--skip-build`, compile with the same
 version you will package. A binary built without this variable reports the
 Cargo package version.
+
+### Warm release caches
+
+[Warm release caches](../.github/workflows/warm-release-caches.yml) runs
+automatically on pushes to `main` that change `Cargo.lock`, a workspace or
+member `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml` or
+`.github/ci/AppImage.Dockerfile`. Pull requests and source-only pushes to
+`main` run only the library tests.
+
+The workflow builds and checks both desktop packages so future release tags
+can reuse caches from `main`. It skips artifact uploads and creates no tag or
+release. After cache eviction, open **Actions → Warm release caches → Run
+workflow** and select `main` to repopulate the caches manually.
+
+Linux releases cache a [separate Ubuntu 24.04 Docker image](../.github/ci/AppImage.Dockerfile)
+for native build and packaging dependencies. The runner mounts Rust and
+the verified AppImage tools separately. Older source revisions without this
+Dockerfile build directly on the runner. macOS builds run natively on Apple
+silicon. Both platforms key the release build cache by build environment,
+Rust toolchain, lockfile, Cargo manifests and Cargo configuration. This
+captures feature changes even when `Cargo.lock` stays the same. Cargo
+checks source and version changes on each run.
 
 ## Supported Linux artifact
 

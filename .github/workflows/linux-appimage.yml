@@ -11,6 +11,10 @@ on:
         description: 'Full commit SHA to build'
         required: true
         type: string
+      upload_artifacts:
+        description: 'Upload the validated AppImage and checksum'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -51,6 +55,7 @@ jobs:
         shell: bash
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
+          IMAGE_HASH: ${{ hashFiles('.github/ci/AppImage.Dockerfile') }}
         run: |
           set -euo pipefail
           test "$(git rev-parse --verify HEAD)" = "$SOURCE_SHA"
@@ -62,6 +67,19 @@ jobs:
             echo 'No supported desktop application package found' >&2
             exit 1
           fi
+
+          # Historical checkouts may predate the container and its step wrapper.
+          bin="$RUNNER_TEMP/appimage-bin"
+          mkdir -p "$bin"
+          if [[ -f apps/nsh/Cargo.toml && -n "$IMAGE_HASH" && -f .github/ci/appimage-shell ]]; then
+            install -m 755 .github/ci/appimage-shell "$bin/appimage-shell"
+            echo "image=$IMAGE_HASH" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' '#!/bin/bash' 'exec bash -eo pipefail "$1"' > "$bin/appimage-shell"
+            chmod 755 "$bin/appimage-shell"
+            echo 'image=host' >> "$GITHUB_OUTPUT"
+          fi
+          echo "$bin" >> "$GITHUB_PATH"
 
       - name: Resolve checked-out Rust toolchain
         id: rust-toolchain
@@ -75,7 +93,8 @@ jobs:
           fi
           printf 'version=%s\n' "$rust_version" >> "$GITHUB_OUTPUT"
 
-      - name: Install Native Shell Linux build dependencies
+      - name: Install Linux dependencies for historical sources
+        if: steps.app.outputs.image == 'host'
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
@@ -113,13 +132,33 @@ jobs:
           sudo chmod 755 /usr/local/bin/magick
           magick identify -version
 
-      - name: Install checked-out Rust toolchain
+      - name: Cache Linux AppImage build image
+        id: image
+        if: steps.app.outputs.image != 'host'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jira-appimage.tar
+          key: jira-appimage-image-${{ runner.os }}-${{ runner.arch }}-${{ steps.app.outputs.image }}
+
+      - name: Prepare Rust and Linux packaging environment
         shell: bash
         env:
           RUST_VERSION: ${{ steps.rust-toolchain.outputs.version }}
+          IMAGE: ${{ steps.app.outputs.image }}
+          IMAGE_CACHE_HIT: ${{ steps.image.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --component rustfmt
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --component rustfmt --no-self-update &
+          rustup_pid=$!
+          if [ "$IMAGE" != host ]; then
+            if [ "$IMAGE_CACHE_HIT" = true ]; then
+              docker load --input "$RUNNER_TEMP/jira-appimage.tar"
+            else
+              docker build --tag jira-appimage:local - < .github/ci/AppImage.Dockerfile
+              docker save --output "$RUNNER_TEMP/jira-appimage.tar" jira-appimage:local
+            fi
+          fi
+          wait "$rustup_pid"
           rustup default "$RUST_VERSION"
           rustc --version
           cargo --version
@@ -150,11 +189,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/release
-          key: cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-release-${{ hashFiles('Cargo.lock') }}-${{ inputs.source_sha }}
+          key: cargo-appimage-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.app.outputs.image }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'apps/**/Cargo.toml', 'crates/**/Cargo.toml', '.cargo/config.toml') }}
           restore-keys: |
-            cargo-target-v2-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.rust-toolchain.outputs.version }}-release-release-${{ hashFiles('Cargo.lock') }}-
+            cargo-appimage-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.app.outputs.image }}-
 
       - name: Validate desktop and AppStream metadata
+        shell: appimage-shell {0}
         env:
           APP_PACKAGE: ${{ steps.app.outputs.package }}
         run: |
@@ -167,7 +207,7 @@ jobs:
           xmllint --noout "$icon" packaging/appimage/dev.jiradesk.JiraDesk.metainfo.xml
 
       - name: Verify Linux production backend
-        shell: bash
+        shell: appimage-shell {0}
         env:
           APP_PACKAGE: ${{ steps.app.outputs.package }}
         run: |
@@ -190,17 +230,21 @@ jobs:
 
       - name: Check formatting
         if: ${{ steps.app.outputs.package == 'jira-nsh' }}
+        shell: appimage-shell {0}
         run: cargo fmt --all -- --check
 
       - name: Test workspace
         if: ${{ steps.app.outputs.package == 'jira-nsh' }}
+        shell: appimage-shell {0}
         run: cargo test --workspace --all-targets --locked
 
       - name: Check production code with Clippy
         if: ${{ steps.app.outputs.package == 'jira-nsh' }}
+        shell: appimage-shell {0}
         run: cargo clippy --workspace --lib --bins --locked -- -D warnings
 
       - name: Build release binary
+        shell: appimage-shell {0}
         env:
           APP_PACKAGE: ${{ steps.app.outputs.package }}
           JIRA_DESK_VERSION: ${{ inputs.version }}
@@ -240,7 +284,7 @@ jobs:
             '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'
 
       - name: Build AppImage
-        shell: bash
+        shell: appimage-shell {0}
         env:
           TOOL_DIR: ${{ runner.temp }}/jira-desk-appimage-tools
           VERSION: ${{ inputs.version }}
@@ -254,7 +298,7 @@ jobs:
           packaging/appimage/build-appimage.sh --skip-build
 
       - name: Inspect AppImage without FUSE
-        shell: bash
+        shell: appimage-shell {0}
         env:
           APP_PACKAGE: ${{ steps.app.outputs.package }}
           VERSION: ${{ inputs.version }}
@@ -296,6 +340,7 @@ jobs:
           fi
 
       - name: Upload AppImage artifacts
+        if: inputs.upload_artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: jira-desk-linux-x86_64

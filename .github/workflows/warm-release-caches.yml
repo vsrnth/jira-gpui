@@ -1,0 +1,36 @@
+name: Warm release caches
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - 'apps/**/Cargo.toml'
+      - 'crates/**/Cargo.toml'
+      - rust-toolchain.toml
+      - .cargo/config.toml
+      - .github/ci/AppImage.Dockerfile
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    uses: ./.github/workflows/linux-appimage.yml
+    with:
+      source_sha: ${{ github.sha }}
+      version: '0.0.0-cache'
+      upload_artifacts: false
+
+  macos:
+    uses: ./.github/workflows/macos-dmg.yml
+    with:
+      source_sha: ${{ github.sha }}
+      version: '0.0.0-cache'
+      upload_artifacts: false

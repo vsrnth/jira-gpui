@@ -13,7 +13,15 @@ use nsh_core::{
     prelude::*,
 };
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::{Headless, windowed_root};
+use nsh_testing::{DragOptions, Headless, windowed_root};
+
+fn drag_list_divider(app: &mut Headless, offset: f32) -> Result<(), String> {
+    app.drag(
+        "label:Resize list and detail panes",
+        point(px(offset), px(0.0)),
+        DragOptions::default(),
+    )
+}
 
 fn desktop_config(root: Root, width: f32, height: f32, os: Os) -> EngineConfig {
     let mut config = EngineConfig::new(root);
@@ -170,10 +178,10 @@ fn desktop_search_filter_split_sidebar_and_appearance_on(os: Os) -> Result<(), S
     inside(&app, "shell-sidebar", 1440.0, 900.0);
     inside(&app, "issues-list-toolbar", 1440.0, 900.0);
     let before = bounds(&app, "issues-list-toolbar").size.width.0;
-    app.press("id:split-pane-widen")?;
+    drag_list_divider(&mut app, 24.0)?;
     let widened = bounds(&app, "issues-list-toolbar").size.width.0;
     assert!(widened > before + 8.0);
-    app.press("id:split-pane-narrow")?;
+    drag_list_divider(&mut app, -24.0)?;
     assert!((bounds(&app, "issues-list-toolbar").size.width.0 - before).abs() <= 8.0);
     app.type_text("id:issues-search", "DESK-179")?;
     assert!(text(&app, "DESK-179"));
@@ -319,9 +327,7 @@ fn desktop_reader_reflows_without_losing_the_selected_issue() -> Result<(), Stri
             app.set_viewport(Size::new(px(width), px(height)))?;
             if widen {
                 let before = bounds(&app, "issues-list-toolbar").size.width.0;
-                for _ in 0..6 {
-                    app.press("id:split-pane-widen")?;
-                }
+                drag_list_divider(&mut app, 144.0)?;
                 assert!(bounds(&app, "issues-list-toolbar").size.width.0 > before + 120.0);
             }
             assert!(app.screen().selected("id:nav-issues")?);
@@ -370,35 +376,25 @@ fn list_width_limits_keep_the_divider_and_reader_in_sync() -> Result<(), String>
     both_desktop_profiles(|os| {
         let mut app = start(windowed_root::<WorkspaceRoot>(), 1920.0, 1080.0, os);
         let width = |app: &Headless| bounds(app, "issues-list-toolbar").size.width.0;
-        let widen = "label:Widen list pane";
-        let narrow = "label:Narrow list pane";
         app.wait_for("id:issue-row-DESK-184")?;
         app.press("id:issue-row-DESK-184")?;
-        for _ in 0..23 {
-            app.press(widen)?;
-        }
+        drag_list_divider(&mut app, 600.0)?;
         assert_eq!(width(&app), 900.0);
-        assert!(!app.screen().enabled(widen)?);
-        assert!(app.press(widen).is_err());
         assert!(app.screen().matches("id:issue-detail-content-columns")?);
-        app.press(narrow)?;
+        drag_list_divider(&mut app, -24.0)?;
         assert_eq!(width(&app), 876.0);
 
         app.set_viewport(Size::new(px(1020.0), px(768.0)))?;
-        assert!(!app.screen().enabled(widen)?);
         let before = width(&app);
-        // At the 320-point reader minimum, the divider takes one point
-        // from the list. Below the limit the reader absorbs the divider.
+        // At the 320-point reader minimum, the divider takes one point from the list.
         let limit = bounds(&app, "issues-list-detail-divider").size.width.0 - 320.0;
         assert_eq!(before, limit - 1.0);
-        app.press(narrow)?;
-        assert_eq!(width(&app), limit - 24.0);
-        assert!(app.screen().enabled(widen)?);
-        for _ in 0..8 {
-            app.press(narrow)?;
-        }
+        drag_list_divider(&mut app, 24.0)?;
+        assert_eq!(width(&app), before);
+        drag_list_divider(&mut app, -24.0)?;
+        assert_eq!(width(&app), before - 24.0);
+        drag_list_divider(&mut app, -220.0)?;
         assert_eq!(width(&app), 280.0);
-        assert!(!app.screen().enabled(narrow)?);
         assert!(app.screen().selected("id:issue-row-DESK-184")?);
         Ok(())
     })

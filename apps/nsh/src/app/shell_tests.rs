@@ -6,7 +6,22 @@ use nsh_core::{
     storage::Storage,
 };
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::{Headless, windowed_root};
+use nsh_testing::{DragOptions, Headless, windowed_root};
+
+const SIDEBAR_HANDLE: &str = "label:Resize sidebar";
+const LIST_HANDLE: &str = "label:Resize list and detail panes";
+
+fn assert_no_width_buttons(app: &Headless) -> Result<(), String> {
+    for label in [
+        "Narrow sidebar",
+        "Widen sidebar",
+        "Narrow list pane",
+        "Widen list pane",
+    ] {
+        assert!(!app.screen().matches(&format!("label:{label}"))?, "{label}");
+    }
+    Ok(())
+}
 
 fn config(root: Root, os: Os) -> EngineConfig {
     let mut config = EngineConfig::new(root);
@@ -217,16 +232,13 @@ fn enlarged_header_and_settings_labels_fit_in_both_directions() -> Result<(), St
             "{child:?} exceeds {parent:?}"
         );
     };
-    let text_bounds = |app: &Headless, label: &str| {
-        let id = app
-            .screen()
-            .id(&format!("text:{label}"))
-            .expect("visible text");
+    let element_bounds = |app: &Headless, selector: &str| {
+        let id = app.screen().id(selector).expect("visible element");
         app.screen()
             .layout_nodes()
             .into_iter()
             .find(|node| node.id == id && !node.hidden)
-            .unwrap_or_else(|| panic!("missing text {label}"))
+            .unwrap_or_else(|| panic!("missing element {selector}"))
             .bounds
     };
     for rtl in [false, true] {
@@ -239,9 +251,26 @@ fn enlarged_header_and_settings_labels_fit_in_both_directions() -> Result<(), St
         for width in [1366.0, 1020.0] {
             app.set_viewport(Size::new(px(width), px(768.0)))?;
             if width == 1020.0 {
-                app.press("id:sidebar-narrow")?;
+                let sidebar = bounds(&app, "shell-sidebar");
+                let handle = element_bounds(&app, SIDEBAR_HANDLE);
+                let left = sidebar.origin.x < bounds(&app, "workspace-content").origin.x;
+                let edge_distance = if left {
+                    sidebar.right() - handle.right()
+                } else {
+                    handle.origin.x - sidebar.origin.x
+                };
+                assert!(
+                    edge_distance.0.abs() <= 0.5,
+                    "resize handle {handle:?} must reach the inner edge of {sidebar:?} (rtl={rtl})"
+                );
+                app.drag(
+                    SIDEBAR_HANDLE,
+                    point(px(if left { -40.0 } else { 40.0 }), px(0.0)),
+                    DragOptions::default(),
+                )?;
+                assert_eq!(bounds(&app, "shell-sidebar").size.width, px(200.0));
             }
-            let title = text_bounds(&app, "Jira Desk");
+            let title = element_bounds(&app, "text:Jira Desk");
             let toggle = bounds(&app, "toggle-sidebar");
             assert!(!title.intersects(&toggle));
             assert!(
@@ -276,7 +305,7 @@ fn enlarged_header_and_settings_labels_fit_in_both_directions() -> Result<(), St
         app.press("id:nav-settings")?;
         let tab = bounds(&app, "settings-category-notifications");
         inside(tab, bounds(&app, "settings-category-navigation"));
-        inside(text_bounds(&app, "Desktop notifications"), tab);
+        inside(element_bounds(&app, "text:Desktop notifications"), tab);
         app.press("id:settings-category-notifications")?;
         assert!(
             app.screen()
@@ -288,7 +317,7 @@ fn enlarged_header_and_settings_labels_fit_in_both_directions() -> Result<(), St
             bounds(&app, "settings-group"),
         );
         inside(
-            text_bounds(&app, "Send test notification"),
+            element_bounds(&app, "text:Send test notification"),
             bounds(&app, "notification-test"),
         );
     }
@@ -317,19 +346,14 @@ fn desktop_issue_tools_and_fixture_notice_share_the_existing_chrome() -> Result<
                 .matches(&format!("id:{region} >> label:1 cached issue"))?
         );
         assert_eq!(app.screen().count("id:cached-issue-count")?, 1);
-        assert_eq!(app.screen().count("id:split-pane-widen")?, 1);
-        assert!(
-            app.screen()
-                .matches(&format!("id:{region} >> label:Widen list pane"))?
-        );
+        assert_no_width_buttons(&app)?;
+        assert_eq!(app.screen().matches(SIDEBAR_HANDLE)?, desktop);
+        assert!(app.screen().matches(LIST_HANDLE)?);
         if desktop {
             let header = bounds(&app, "shell-header");
-            let controls = bounds(&app, "split-pane-widen");
+            let count = bounds(&app, "cached-issue-count");
             assert!(header.size.height.0 <= 48.5);
-            assert!(
-                controls.origin.x.0 + controls.size.width.0
-                    <= bounds(&app, "open-command-palette").origin.x.0
-            );
+            assert!(count.right() <= bounds(&app, "open-command-palette").origin.x);
             let status = bounds(&app, "workspace-status-region");
             let switch = bounds(&app, "fixture-data-switch");
             assert!(status.origin.x.0 + status.size.width.0 <= switch.origin.x.0 + 0.5);
@@ -340,18 +364,19 @@ fn desktop_issue_tools_and_fixture_notice_share_the_existing_chrome() -> Result<
             );
             let settings = bounds(&app, "nav-settings");
             assert!(settings.origin.y.0 > 600.0);
-            assert!(
-                settings.origin.x.0 + settings.size.width.0
-                    <= bounds(&app, "sidebar-narrow").origin.x.0 + 0.5
-            );
+            let issues = bounds(&app, "nav-issues");
+            assert_eq!(settings.origin.x, issues.origin.x);
+            assert_eq!(settings.size.width, issues.size.width);
         }
     }
     // A wide sidebar can leave room for only one content pane on a desktop.
-    for _ in 0..5 {
-        app.press("id:sidebar-widen")?;
-    }
-    assert!(app.screen().matches("id:shell-sidebar")?);
-    assert!(!app.screen().matches("id:split-pane-widen")?);
+    app.drag(
+        SIDEBAR_HANDLE,
+        point(px(120.0), px(0.0)),
+        DragOptions::default(),
+    )?;
+    assert_eq!(bounds(&app, "shell-sidebar").size.width, px(320.0));
+    assert!(!app.screen().matches(LIST_HANDLE)?);
     assert!(!app.screen().matches("id:issues-list-detail-divider")?);
     Ok(())
 }
@@ -366,9 +391,11 @@ fn section_tools_move_between_headers_and_account_survives_collapse() -> Result<
     app.wait_for("id:shell-sidebar")?;
     assert!(app.screen().texts().contains(&"Local preview"));
     assert!(app.screen().matches("id:command-shortcut")?);
-    for _ in 0..5 {
-        app.press("id:sidebar-widen")?;
-    }
+    app.drag(
+        SIDEBAR_HANDLE,
+        point(px(100.0), px(0.0)),
+        DragOptions::default(),
+    )?;
     for (tab, title, action) in [
         ("nav-team", "Team tracker", "team-refresh"),
         ("nav-updates", "Activity", "updates-mark-all-read"),
@@ -376,6 +403,7 @@ fn section_tools_move_between_headers_and_account_survives_collapse() -> Result<
         app.press(&format!("id:{tab}"))?;
         for width in [1020.0, 1019.0, 1020.0] {
             app.set_viewport(Size::new(px(width), px(880.0)))?;
+            assert_no_width_buttons(&app)?;
             let desktop = width >= 1020.0;
             assert_eq!(
                 app.screen()
@@ -405,6 +433,7 @@ fn section_tools_move_between_headers_and_account_survives_collapse() -> Result<
         }
     }
     app.press("id:toggle-sidebar")?;
+    assert!(!app.screen().matches(SIDEBAR_HANDLE)?);
     let account = bounds(&app, "shell-account");
     assert!(account.origin.x.0 + account.size.width.0 <= 64.5);
     app.press("label:Account · Amina Yusuf")?;
@@ -573,7 +602,11 @@ fn responsive_rail_preserves_activity_search_filter_detail_and_pane() -> Result<
     ))
     .expect("fixture");
     app.wait_for("id:shell-sidebar")?;
-    app.press("id:sidebar-widen")?;
+    app.drag(
+        SIDEBAR_HANDLE,
+        point(px(20.0), px(0.0)),
+        DragOptions::default(),
+    )?;
     app.press("id:nav-updates")?;
     app.type_text("id:updates-search", "DESK-184")?;
     app.press("id:updates-filter-all")?;
@@ -759,8 +792,19 @@ fn preferences_restore_bounded_widths_and_save_edits_to_memory() -> Result<(), S
     app.press("id:toggle-sidebar")?;
     assert!((bounds(&app, "shell-sidebar").size.width.0 - 260.).abs() <= 1.);
     assert!((bounds(&app, "issues-list-toolbar").size.width.0 - 416.).abs() <= 2.);
-    app.press("id:sidebar-widen")?;
-    app.press("id:split-pane-narrow")?;
+    app.drag_and_hold(
+        SIDEBAR_HANDLE,
+        point(px(20.0), px(0.0)),
+        DragOptions::default(),
+    )?;
+    assert_eq!(bounds(&app, "shell-sidebar").size.width, px(280.0));
+    assert_eq!(storage.entries()["navigation.width"], "260");
+    app.drop_held()?;
+    app.drag(
+        LIST_HANDLE,
+        point(px(-24.0), px(0.0)),
+        DragOptions::default(),
+    )?;
     app.press("id:nav-settings")?;
     assert!(app.screen().selected("id:appearance-dark")?);
     let entries = storage.entries();
