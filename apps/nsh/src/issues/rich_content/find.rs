@@ -123,6 +123,8 @@ impl Thread {
                 text("")
                     .select_text()
                     .w_full()
+                    .max_w(prose_width)
+                    .line_height(nsh_core::LineHeight::Multiple(1.5))
                     .child(text(before[left..].replace('\n', " ")))
                     .child(
                         text(self.text[hit.clone()].to_owned())
@@ -239,6 +241,8 @@ pub(super) fn dialog(reader: &reader::Reader, open: Signal<bool>) -> impl IntoEl
                                             text(thread.text.clone())
                                                 .test_id("issue-select-thread")
                                                 .w_full()
+                                                .max_w(prose_width)
+                                                .line_height(nsh_core::LineHeight::Multiple(1.5))
                                                 .select_text(),
                                         ),
                                     )

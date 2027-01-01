@@ -22,6 +22,16 @@ pub(crate) const MIN_FIRST_PANE: f32 = 280.0;
 pub(crate) const MAX_FIRST_PANE: f32 = 900.0;
 const MIN_SECOND_PANE: f32 = 320.0;
 
+/// Keep 14-point prose near 70 characters per line as text scales.
+pub(crate) fn prose_width() -> Points {
+    px(470.0 * nsh_core::element::font_scale())
+}
+
+/// Match the reading measure of 14-point prose for 15-point descriptions.
+pub(crate) fn description_width() -> Points {
+    px(500.0 * nsh_core::element::font_scale())
+}
+
 /// Compact identity for an avatar without a profile image.
 pub(crate) fn initials(name: &str) -> String {
     let letters = name

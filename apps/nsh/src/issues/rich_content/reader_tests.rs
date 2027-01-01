@@ -88,6 +88,69 @@ fn long_thread_fixture(eager: bool) -> impl IntoElement {
         .child(view().flex_col().selectable(true).child(rows))
 }
 
+#[component]
+fn DocumentFixture() -> impl IntoElement {
+    let images = signal(vec![]);
+    let headings = (1..=6)
+        .map(|level| RichBlock::Heading {
+            level,
+            content: vec![RichInline::Text {
+                text: format!("Section {level}"),
+                marks: vec![],
+            }],
+        })
+        .collect();
+    let comment = CommentViewModel {
+        author: "Amina Yusuf".to_owned(),
+        body: "Confirm the deployment details. ".repeat(10),
+        rich_body: None,
+        created: "Sep 10, 2026".to_owned(),
+        updated: Some("Sep 11, 2026".to_owned()),
+    };
+    view()
+        .flex_col()
+        .child(crate::issues::section_heading("Description"))
+        .child(render_document(
+            &RichTextDocument::new(headings, false),
+            images,
+        ))
+        .child(comment_row(&comment, images))
+}
+
+#[test]
+fn headings_descend_and_comment_metadata_stays_legible() -> Result<(), String> {
+    let mut app = crate::ui_test::start(config(Root::of::<DocumentFixture>(), 900.0))
+        .expect("local document fixture");
+    app.wait_for("role:button[Copy comment]")?;
+    let screen = app.screen();
+    let mut previous = screen.span_style("text:Description")?;
+    for level in 1..=6 {
+        let selector = format!("text:Section {level}");
+        assert_eq!(screen.accessibility_level(&selector)?, Some(level));
+        let current = screen.span_style(&selector)?;
+        assert!(current.font_size >= px(15.0));
+        assert!(
+            (current.font_size, current.font_weight) < (previous.font_size, previous.font_weight)
+        );
+        previous = current;
+    }
+    for label in ["Sep 10, 2026", "Edited Sep 11, 2026"] {
+        assert_eq!(
+            screen.span_style(&format!("text:{label}"))?.font_size,
+            px(12.0)
+        );
+    }
+    let comment = screen
+        .layout_nodes()
+        .into_iter()
+        .filter_map(|node| node.text)
+        .find(|t| t.text.text.starts_with("Confirm the deployment"))
+        .expect("plain comment");
+    assert!((469.0..=471.0).contains(&comment.content.size.width.0));
+    assert!(comment.content.size.height.0 >= 3.0 * 21.0);
+    Ok(())
+}
+
 #[test]
 fn parent_scroll_reaches_last_comment() {
     let mut config = EngineConfig::new(Root::of::<LongThread>());
@@ -267,6 +330,20 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
     assert_eq!(full.text.selectable, Some(true));
     assert!(full.text.text.contains("Fix the café menu"));
     assert!(full.text.text.contains("build-31"));
+    assert!(full.content.size.width.0 <= 390.0);
+    app.set_viewport(Size::new(px(980.0), px(800.0)))
+        .expect("wide dialog");
+    let wide = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("issue-select-thread"))
+        .and_then(|node| node.text)
+        .expect("wide searchable text");
+    assert!((469.0..=471.0).contains(&wide.content.size.width.0));
+    assert_eq!(wide.text.spans[0].style.line_height, px(21.0));
+    app.set_viewport(Size::new(px(390.0), px(800.0)))
+        .expect("restore dialog");
     app.type_text("id:issue-find-input", "CAFÉ").expect("type");
     app.wait_for("text:1 of 97")
         .expect("description plus all comments");
@@ -327,6 +404,25 @@ fn separate_window_keeps_snapshot_until_session_changes() {
         app.wait_for("text:Check the build")
             .expect("description retained");
         app.wait_for("text:build-0").expect("comment retained");
+        let code = app
+            .screen()
+            .span_style("text:Check the build")
+            .expect("code");
+        assert_eq!(
+            code.font_family.expect("code face").name().as_ref(),
+            "monospace"
+        );
+        let nodes = app.screen().layout_nodes();
+        for (prefix, width) in [("Fix the café menu", 500.0), ("Comment 0.", 470.0)] {
+            let paragraph = nodes
+                .iter()
+                .filter_map(|node| node.text.as_ref())
+                .find(|t| t.text.text.starts_with(prefix))
+                .expect("reader paragraph");
+            assert!((paragraph.content.size.width.0 - width).abs() <= 1.0);
+            let style = &paragraph.text.spans[0].style;
+            assert_eq!(style.line_height, style.font_size * 1.5);
+        }
         assert!(
             !app.screen()
                 .matches("id:issue-open-window")
