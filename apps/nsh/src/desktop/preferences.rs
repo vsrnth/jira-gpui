@@ -41,7 +41,7 @@ pub(crate) fn settings(context: WorkspaceContext) -> AnyElement {
                 {
                     context
                         .status
-                        .set("Couldn’t save the background setting.".into());
+                        .set("Background setting unchanged. Settings storage is full. Report this at github.com/vsrnth/jira-gpui/issues".into());
                     return;
                 }
                 background.set(checked);

@@ -1,7 +1,28 @@
 //! Confirmation state for Jira's narrowly permitted issue writes.
 
-use jira_application::IssueTransition;
+use jira_application::{ErrorKind, IssueTransition};
 use jira_domain::IssueId;
+
+/// Only show safe recovery instructions, never Jira's raw error or a request body.
+/// An uncertain write has its own refresh-only path in each control.
+pub(super) fn recovery_guidance(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::Authentication => "Sign in again with a valid API token.",
+        ErrorKind::Authorization => "Check your Jira permissions and API token scopes.",
+        ErrorKind::Offline => "Check your connection and try again.",
+        ErrorKind::RateLimited => "Jira’s request limit was reached. Wait a moment and try again.",
+        ErrorKind::NotFound => "Check the issue key and your access in Jira.",
+        ErrorKind::InvalidInput => "Refresh the issue and check the available options.",
+        ErrorKind::Storage => "Check disk space and write access, then try again.",
+        ErrorKind::UnknownOutcome => {
+            "Refresh the issue and check the result before making another change."
+        }
+        ErrorKind::Cancelled
+        | ErrorKind::Upstream
+        | ErrorKind::Notification
+        | ErrorKind::Internal => "Try again in a moment.",
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum WatchState {

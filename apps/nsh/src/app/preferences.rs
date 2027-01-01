@@ -59,7 +59,7 @@ pub(super) fn install(context: WorkspaceContext, collapsed: Signal<bool>) {
 fn remember(key: &str, value: impl ToString, status: Signal<String>) {
     let value = value.to_string();
     if Storage::get_item(key).as_ref() != Some(&value) && Storage::set_item(key, value).is_err() {
-        status.set("Could not save the window layout. Local preferences are full.".to_owned());
+        status.set("Layout applies to this session only. Settings storage is full. Report this at github.com/vsrnth/jira-gpui/issues".to_owned());
     }
 }
 

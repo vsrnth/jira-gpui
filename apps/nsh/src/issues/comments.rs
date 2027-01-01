@@ -7,6 +7,15 @@ fn body_valid(body: &str) -> bool {
     !body.is_empty() && body.len() <= MAX_COMMENT_BYTES && body.chars().count() <= MAX_COMMENT_CHARS
 }
 
+fn character_count(body: &str) -> String {
+    let count = body.trim().chars().count();
+    match count.saturating_sub(MAX_COMMENT_CHARS) {
+        0 => format!("{count} / {MAX_COMMENT_CHARS} characters"),
+        1 => "1 character over the limit".to_owned(),
+        excess => format!("{excess} characters over the limit"),
+    }
+}
+
 /// Only an explicit Write action should move focus. A draft restored by
 /// selecting an issue or by a refresh must leave keyboard navigation alone.
 #[derive(Clone, Copy)]
@@ -124,19 +133,11 @@ fn editor(context: WorkspaceContext, id: IssueId, key: &str, focus: EditorFocus)
                 .on_change(move |value: &str| state.update_draft(&edit_id, value)),
         )
         .child(
-            text(move || {
-                let body = draft.get();
-                let count = body.trim().chars().count();
-                if count > MAX_COMMENT_CHARS {
-                    format!("{} characters over the limit", count - MAX_COMMENT_CHARS)
-                } else {
-                    format!("{count} / {MAX_COMMENT_CHARS} characters")
-                }
-            })
-            .test_id("issue-comment-count")
-            .tabular_nums()
-            .text_size(px(12.))
-            .text_color(move || nsh_base::theme().muted_foreground),
+            text(move || character_count(&draft.get()))
+                .test_id("issue-comment-count")
+                .tabular_nums()
+                .text_size(px(12.))
+                .text_color(move || nsh_base::theme().muted_foreground),
         )
         .child(
             view()
@@ -259,16 +260,20 @@ fn finish_post(
         return false;
     }
     if let Err(error) = result {
-        let unknown = error.kind() == jira_application::ErrorKind::UnknownOutcome;
-        state.set_post(id, CommentPostState::Error {
-            issue_id: id.clone(),
-            message: if unknown {
-                "Jira's response was unclear. Refresh and check for your comment before posting again.".to_owned()
-            } else {
-                "Jira could not post the comment.".to_owned()
+        let message = match error.kind() {
+            ErrorKind::UnknownOutcome => "Jira’s response was unclear. Refresh and check for your comment before posting again.".to_owned(),
+            ErrorKind::Authentication => "Comment not posted. Copy your draft before signing in again with a valid API token.".to_owned(),
+            ErrorKind::InvalidInput => "Comment not posted. Review your draft and edit the text before trying again.".to_owned(),
+            kind => format!("Comment not posted. Your draft is still here. {}", recovery_guidance(kind)),
+        };
+        state.set_post(
+            id,
+            CommentPostState::Error {
+                issue_id: id.clone(),
+                message,
+                unknown: error.kind() == ErrorKind::UnknownOutcome,
             },
-            unknown,
-        });
+        );
         return false;
     }
     state.update_draft(id, "");
@@ -360,6 +365,14 @@ mod tests {
         assert!(!body_valid("\n\t "));
         assert!(body_valid(&"😀".repeat(MAX_COMMENT_CHARS)));
         assert!(!body_valid(&"a".repeat(MAX_COMMENT_CHARS + 1)));
+        assert_eq!(
+            character_count(&"😀".repeat(MAX_COMMENT_CHARS + 1)),
+            "1 character over the limit"
+        );
+        assert_eq!(
+            character_count(&"a".repeat(MAX_COMMENT_CHARS + 2)),
+            "2 characters over the limit"
+        );
     }
 }
 
@@ -391,6 +404,7 @@ mod fixtures {
         let start_id = id.clone();
         let done_id = id.clone();
         let failed_id = id.clone();
+        let offline_id = id.clone();
         let reopen_id = id.clone();
         let identity = id.clone();
         view()
@@ -436,6 +450,22 @@ mod fixtures {
                             Err(jira_application::ApplicationError::new(
                                 jira_application::ErrorKind::UnknownOutcome,
                                 "fixture response lost",
+                            )),
+                        );
+                    }),
+            )
+            .child(
+                button()
+                    .test_id("offline")
+                    .child(text("Offline"))
+                    .on_press(move || {
+                        finish_post(
+                            context,
+                            &offline_id,
+                            0,
+                            Err(jira_application::ApplicationError::new(
+                                ErrorKind::Offline,
+                                "fixture transport error",
                             )),
                         );
                     }),
@@ -489,6 +519,22 @@ mod fixtures {
         app.press("id:success")?;
         app.wait_for_gone("text:Posting comment…", std::time::Duration::from_secs(2))?;
         assert!(!app.screen().matches("id:issue-comment-editor")?);
+        Ok(())
+    }
+
+    #[test]
+    fn definite_failure_explains_recovery_and_keeps_the_draft() -> Result<(), String> {
+        let mut app = fixture(Root::of::<PostFixture>(), Os::MacOs);
+        app.wait_for("id:issue-comment-editor")?;
+        app.press("id:begin")?;
+        app.press("id:offline")?;
+        app.wait_for("text:Comment not posted. Your draft is still here. Check your connection and try again.")?;
+        assert!(!app.screen().matches("id:issue-comment-refresh")?);
+        app.press("label:Edit comment after failure")?;
+        assert_eq!(
+            app.screen().input_text("id:issue-comment-text")?,
+            Some("A draft")
+        );
         Ok(())
     }
 

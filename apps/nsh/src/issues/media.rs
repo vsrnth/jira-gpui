@@ -215,7 +215,7 @@ pub(super) fn download_button(
                         message.set("Couldn’t save the file. Choose a writable folder with enough space and try Download again.".to_owned());
                         return;
                     }
-                    message.set(format!("Saved {filename}."));
+                    message.set(saved_attachment_message(&destination));
                 })
             });
         })
@@ -224,6 +224,13 @@ pub(super) fn download_button(
         } else {
             "Download"
         }))
+}
+
+fn saved_attachment_message(destination: &std::path::Path) -> String {
+    match destination.file_name().and_then(|name| name.to_str()) {
+        Some(name) if !name.chars().any(char::is_control) => format!("Saved {name}."),
+        _ => "Attachment saved.".to_owned(),
+    }
 }
 
 fn sanitized_filename(value: &str) -> String {
@@ -266,6 +273,19 @@ fn write_new_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_attachment_uses_only_the_chosen_filename() {
+        use std::path::Path;
+        assert_eq!(
+            saved_attachment_message(Path::new("/private/reports/Résumé (2).pdf")),
+            "Saved Résumé (2).pdf."
+        );
+        assert_eq!(
+            saved_attachment_message(Path::new("/private/unsafe\nname")),
+            "Attachment saved."
+        );
+    }
 
     #[test]
     fn filename_sanitization_keeps_only_a_bounded_leaf_name() {

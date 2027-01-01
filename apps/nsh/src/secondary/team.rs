@@ -142,13 +142,13 @@ fn format_age(seconds: i64) -> String {
     const HOUR: i64 = 3_600;
     const MINUTE: i64 = 60;
     if seconds >= DAY {
-        format!("{}d", seconds / DAY)
+        format!("{}d ago", seconds / DAY)
     } else if seconds >= HOUR {
-        format!("{}h", seconds / HOUR)
+        format!("{}h ago", seconds / HOUR)
     } else if seconds >= MINUTE {
-        format!("{}m", seconds / MINUTE)
+        format!("{}m ago", seconds / MINUTE)
     } else {
-        "<1m".to_owned()
+        "<1m ago".to_owned()
     }
 }
 

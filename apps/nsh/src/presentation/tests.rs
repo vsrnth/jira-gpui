@@ -1010,6 +1010,25 @@ fn propagates_structured_issue_and_comment_content_with_plain_text_compatibility
 }
 
 #[test]
+fn issue_membership_changes_name_the_issue_list() {
+    let issue = &sample_issues()[0];
+    let mut event = test_update_event("membership", issue, issue.updated_at);
+    for (kind, expected) in [
+        (UpdateKind::IssueAddedToView, "Added to this issue list"),
+        (
+            UpdateKind::IssueRemovedFromView,
+            "Removed from this issue list",
+        ),
+    ] {
+        event.kind = kind;
+        assert_eq!(
+            describe_update_with_directory(&event, &IdentityDirectory::default()),
+            expected
+        );
+    }
+}
+
+#[test]
 fn renders_generic_issue_activity_update_without_raw_enum_name() {
     let issue = sample_issues().into_iter().next().expect("sample issue");
     let event = UpdateEvent::new(

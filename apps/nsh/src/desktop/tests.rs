@@ -64,6 +64,38 @@ mod headless {
     use nsh_engine::EngineConfig;
 
     #[component]
+    fn FullPreferencesRoot() -> impl IntoElement {
+        let context = WorkspaceContext::new();
+        Storage::set_item("x", "x".repeat(nsh_core::storage::QUOTA - 1))
+            .expect("fill fixture storage");
+        provide_context(Desktop {
+            owner: Owner::current(),
+            background: signal(false),
+            confirming: signal(false),
+            login: signal(login::Status::Ready(false)),
+        });
+        view()
+            .flex_col()
+            .child(settings(context))
+            .child(text(move || context.status.get()))
+    }
+
+    #[test]
+    fn full_preferences_keep_background_setting_off_and_explain_recovery() -> Result<(), String> {
+        let config = EngineConfig::new(Root::of::<FullPreferencesRoot>());
+        let mut app = crate::ui_test::start(config).expect("fixture");
+        let toggle = "id:desktop-background";
+        app.wait_for(toggle)?;
+        app.press(toggle)?;
+        app.wait_for("text:Background setting unchanged. Settings storage is full. Report this at github.com/vsrnth/jira-gpui/issues")?;
+        assert_eq!(
+            app.screen().accessibility_state(toggle)?.checked,
+            Some(Checked::False)
+        );
+        Ok(())
+    }
+
+    #[component]
     fn DesktopRoot() -> impl IntoElement {
         let context = WorkspaceContext::new();
         context.settings_category.set("desktop".into());

@@ -117,9 +117,20 @@ fn controls<F: Future<Output = Status> + 'static>(check: impl Fn() -> F + 'stati
         )
         .child(dynamic(move || {
             open_failed.get().then(|| {
-                text("Couldn’t open GitHub in your browser.")
-                    .text_size(px(13.0))
-                    .text_color(move || nsh_base::theme().destructive)
+                view()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        text("Couldn’t open GitHub. Copy the release link and paste it into your browser.")
+                            .role(AccessibilityRole::Alert)
+                            .text_size(px(13.0))
+                            .text_color(move || nsh_base::theme().destructive),
+                    )
+                    .child(
+                        action("app-update-copy-link", "Copy release link")
+                            .self_start()
+                            .on_press(|_: &()| set_clipboard(RELEASES)),
+                    )
             })
         }))
         .into_element()
