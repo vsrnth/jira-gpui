@@ -557,6 +557,7 @@ impl LiveWorkspace {
         &self,
         issue_id: IssueId,
         body: String,
+        parent_id: Option<String>,
         cancellation: &CancellationToken,
     ) -> Result<jira_domain::IssueComment, ApplicationError> {
         // Reserve the stable ID, including for a detail opened by its Jira key.
@@ -569,6 +570,7 @@ impl LiveWorkspace {
                     site_id: self.site_id.clone(),
                     locator: IssueLocator::Id(issue_id.clone()),
                     body,
+                    parent_id,
                 },
                 cancellation,
             )

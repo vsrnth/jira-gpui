@@ -41,7 +41,7 @@ fn thread(count: usize) -> IssueDetail {
                 false,
             );
             let mut comment = IssueComment::new(
-                format!("id-{i}"),
+                (10000 + i).to_string(),
                 None,
                 rich.plain_text(),
                 issue.created_at,
@@ -50,6 +50,9 @@ fn thread(count: usize) -> IssueDetail {
             )
             .expect("local comment");
             comment.rich_body = Some(rich);
+            if i % 10 != 0 {
+                comment.parent_id = Some((10000 + i - i % 10).to_string());
+            }
             comment
         })
         .collect();
@@ -77,11 +80,11 @@ fn long_thread_fixture(eager: bool) -> impl IntoElement {
             .children(
                 data.comments
                     .iter()
-                    .map(|comment| comment_row(comment, images)),
+                    .map(|comment| comment_row(comment, images, None)),
             )
             .into_element()
     } else {
-        render_comments(Rc::new(data.comments), images)
+        render_comments(Rc::new(data.comments), images, None)
     };
     scroll()
         .test_id("thread-scroll")
@@ -119,7 +122,7 @@ fn DocumentFixture() -> impl IntoElement {
             &RichTextDocument::new(headings, false),
             images,
         ))
-        .child(comment_row(&comment, images))
+        .child(comment_row(&comment, images, None))
 }
 
 #[test]
@@ -168,6 +171,79 @@ fn headings_descend_and_comment_metadata_stays_legible() -> Result<(), String> {
 }
 
 #[test]
+fn comment_threads_keep_actions_and_indents_inside_the_reader() -> Result<(), String> {
+    #[component]
+    fn Replies() -> impl IntoElement {
+        let mut comments = crate::sample_data::package_comments();
+        comments.extend(crate::sample_data::reconciliation_comments());
+        let detail = IssueDetail::new(
+            IssueDetailCore::new(crate::sample_data::sample_issues().remove(1), vec![]),
+            comments,
+        );
+        let data = crate::presentation::IssueDetailViewModel::from_domain_with_offset(
+            &detail,
+            &crate::sample_data::sample_users(),
+            Some(time::UtcOffset::UTC),
+        );
+        let target = signal(String::new());
+        view()
+            .flex_col()
+            .child(render_comments(
+                Rc::new(data.comments),
+                signal(vec![]),
+                Some(Rc::new(move |id| target.set(id))),
+            ))
+            .child(text(move || target.get()))
+    }
+
+    for os in [nsh_core::platform::Os::MacOs, nsh_core::platform::Os::Linux] {
+        let mut options = config(windowed_root::<Replies>(), 320.0);
+        options.environment.os = os;
+        let mut app = crate::ui_test::start(options).expect("local reply fixture");
+        app.wait_for("label:Marco Silva · In reply to Devon Park")?;
+        app.wait_for("label:Amina Yusuf · Reply · Original comment unavailable")?;
+        assert!(!app.screen().matches("id:issue-comment-reply-10002")?);
+        assert!(!app.screen().matches("id:issue-comment-reply-10006")?);
+        app.press("label:Reply to Devon Park")?;
+        app.wait_for("text:10001")?;
+        for width in [320.0, 720.0] {
+            app.set_viewport(Size::new(px(width), px(800.0)))?;
+            let nodes = app.screen().layout_nodes();
+            let bounds = |id: &str| {
+                nodes
+                    .iter()
+                    .find(|node| node.test_id.as_deref() == Some(id))
+                    .expect("row or action")
+                    .bounds
+            };
+            let root = bounds("issue-comment-row-10001");
+            let first = bounds("issue-comment-row-10002");
+            let second = bounds("issue-comment-row-10004");
+            let next = bounds("issue-comment-row-10003");
+            let orphan = bounds("issue-comment-row-10006");
+            assert!(
+                root.bottom() <= first.top()
+                    && first.bottom() <= second.top()
+                    && second.bottom() <= next.top()
+            );
+            assert!((12.0..=24.0).contains(&(first.left() - root.left()).0));
+            assert_eq!(first.left(), second.left());
+            assert_eq!(root.left(), next.left());
+            assert_eq!(root.left(), orphan.left());
+            assert_eq!(root.right(), orphan.right());
+            assert!(bounds("issue-comment-reply-10001").is_contained_within(&root));
+            assert!(
+                nodes.iter().all(
+                    |node| node.bounds.left().0 >= -1.0 && node.bounds.right().0 <= width + 1.0
+                ),
+                "overflow at {width}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn parent_scroll_reaches_last_comment() {
     for width in [720.0, 1440.0, 320.0] {
         check_last_comment(width);
@@ -196,6 +272,11 @@ fn check_last_comment(width: f32) {
             && last.bounds.bottom().0 <= 901.0
         {
             assert!(app.screen().matches("text:build-499").expect("last body"));
+            assert!(
+                app.screen()
+                    .matches("id:issue-comment-row-10499 >> text:In reply to Unknown author")
+                    .expect("last reply")
+            );
             return;
         }
     }
@@ -244,7 +325,14 @@ fn ReaderFixture() -> impl IntoElement {
         .flex_col()
         .gap_2()
         .child(when(active, move || {
-            reader_tools(&detail, images, generation, label, &data)
+            reader_tools(
+                &detail,
+                images,
+                generation,
+                label,
+                &data,
+                &image_labels(&detail),
+            )
         }))
         .child(copy_comment("Café — test\nsecond line".into()))
         .child(tool_button("Switch issue", "switch", move || {
@@ -351,6 +439,7 @@ fn find_selects_continuous_text_and_reveals_wrapped_matches() {
     assert_eq!(full.text.selectable, Some(true));
     assert!(full.text.text.contains("Fix the café menu"));
     assert!(full.text.text.contains("build-31"));
+    assert!(full.text.text.contains("In reply to Unknown author"));
     assert!((full.content.size.width.0 - (390.0 - 24.0)).abs() <= 1.0);
     app.set_viewport(Size::new(px(980.0), px(800.0)))
         .expect("wide dialog");
@@ -441,6 +530,16 @@ fn separate_window_keeps_snapshot_until_session_changes() {
         app.wait_for("text:Check the build")
             .expect("description retained");
         app.wait_for("text:build-0").expect("comment retained");
+        assert!(
+            app.screen()
+                .matches("id:issue-comment-row-10001 >> text:In reply to Unknown author")
+                .expect("reply context")
+        );
+        assert!(
+            !app.screen()
+                .matches("id:issue-comment-reply-10000")
+                .expect("read-only window")
+        );
         let code = app
             .screen()
             .span_style("text:Check the build")

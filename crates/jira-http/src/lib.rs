@@ -905,13 +905,14 @@ impl JiraHttpClient {
         url: Url,
         credentials: ApiTokenCredentials,
         body: String,
+        parent_id: Option<u64>,
         max_response_bytes: usize,
     ) -> Result<IssueComment, ApplicationError> {
         let response = Self::create_comment_request_builder(
             &client,
             url,
             &credentials,
-            jira_adapter::comment_create_request_body(&body),
+            jira_adapter::comment_create_request_body(&body, parent_id),
         )
         .send()
         .await
@@ -1317,6 +1318,10 @@ impl JiraCommentWritePort for JiraHttpClient {
             return Box::pin(std::future::ready(Err(error)));
         }
         let body = request.body.trim().to_owned();
+        let parent_id = match request.parent_number() {
+            Ok(parent) => parent,
+            Err(error) => return Box::pin(std::future::ready(Err(error))),
+        };
         if body.is_empty() {
             return Box::pin(std::future::ready(Err(ApplicationError::invalid_input(
                 "comment body must not be empty",
@@ -1330,7 +1335,7 @@ impl JiraCommentWritePort for JiraHttpClient {
         let credentials = self.credentials.clone();
         let max = self.config.max_response_bytes;
         self.submit_write(cancellation, async move {
-            Self::create_comment_request(client, url, credentials, body, max).await
+            Self::create_comment_request(client, url, credentials, body, parent_id, max).await
         })
     }
 }
