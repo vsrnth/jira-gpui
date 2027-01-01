@@ -8,7 +8,9 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use jira_domain::{RichBlock, RichInline, RichMark, RichTextDocument};
 use nsh_base::text_view::{MarkdownOptions, TextViewLinkPressEvent, TextViewLinks, text_view};
+use nsh_core::desktop::MenuRole;
 use nsh_core::element::ImageSrc;
+use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
 use url::Url;
 
@@ -53,12 +55,6 @@ fn tool_button(label: &'static str, id: &'static str, action: impl Fn() + 'stati
         .into_element()
 }
 
-pub(super) fn copy_comment(body: String) -> AnyElement {
-    tool_button("Copy comment", "issue-copy-comment", move || {
-        drop(set_clipboard_text(body.clone()))
-    })
-}
-
 fn comment_row(
     comment: &CommentViewModel,
     images: Signal<Vec<(String, ImageSrc)>>,
@@ -93,12 +89,27 @@ fn comment_row(
                 .line_height(nsh_core::LineHeight::Multiple(1.5))
                 .into_element()
         });
+    let plain_text = comment.body.clone();
+    let copy_comment = MenuItem::new("Copy comment")
+        .on_select(move || drop(set_clipboard_text(plain_text.clone())));
     let row = view()
         .test_id(&format!("issue-comment-row-{}", comment.id))
         .role(AccessibilityRole::Group)
         .label(match &comment.reply_context {
             Some(context) => format!("{} · {context}", comment.author),
             None => format!("Comment by {}", comment.author),
+        })
+        .on_context_menu(move |event: &ContextMenuEvent| {
+            // A row menu replaces the desktop's selection menu. Keep its native commands.
+            drop(popup_menu_at(
+                vec![
+                    MenuItem::role(MenuRole::Copy),
+                    MenuItem::role(MenuRole::SelectAll),
+                    MenuItem::separator(),
+                    copy_comment.clone(),
+                ],
+                event.page_position,
+            ));
         })
         .flex_col()
         .w_full()
@@ -125,8 +136,7 @@ fn comment_row(
                         .child(text(comment.author.clone()).font_weight(FontWeight(600)))
                         .child(text(comment.created.clone()).text_size(px(12.0))),
                 )
-                .child(reply)
-                .child(copy_comment(comment.body.clone())),
+                .child(reply),
         )
         .child(comment.reply_context.as_ref().map(|context| {
             text(context.clone())

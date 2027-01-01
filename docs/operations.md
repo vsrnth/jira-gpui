@@ -215,8 +215,9 @@ On Wayland the compositor decides placement.
 Tab to the issue list and use ↑, ↓, Home or End to move. In a single pane,
 press Enter to open the selected issue. Use **Find / Select** to search or
 select text across a description and comments, or **Open in window** for a
-read-only snapshot. Copy controls put the key, summary, Jira URL or comment
-text on the clipboard. Select an image preview to zoom or pan the loaded image.
+read-only snapshot. The issue toolbar lets you copy the key, summary or Jira URL.
+Right-click a comment and choose **Copy comment** to copy its full text.
+Select an image preview to zoom or pan the loaded image.
 
 Reopening the installed app targets the running instance. To open an issue
 on the connected Jira site, use `open 'jiradesk://issue/ABC-123'` on macOS or

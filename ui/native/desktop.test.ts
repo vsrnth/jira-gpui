@@ -92,6 +92,9 @@ for (const scenario of scenarios) {
       }
     }
     if (scenario === "threads") {
+      await app.rightClick(ready);
+      expect(app.menu()?.some((item) => item.label === "Copy comment" && !item.disabled)).toBe(true);
+      await app.closeMenu();
       // The last viewport is a narrow, single-pane reader. Exercise the
       // confirmation flow without ever accepting a remote write.
       await app.press("label:Reply to Devon Park");

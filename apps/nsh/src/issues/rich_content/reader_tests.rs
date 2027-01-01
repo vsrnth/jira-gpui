@@ -129,7 +129,7 @@ fn DocumentFixture() -> impl IntoElement {
 fn headings_descend_and_comment_metadata_stays_legible() -> Result<(), String> {
     let mut app = crate::ui_test::start(config(windowed_root::<DocumentFixture>(), 900.0))
         .expect("local document fixture");
-    app.wait_for("role:button[Copy comment]")?;
+    app.wait_for("role:group[Comment by Amina Yusuf]")?;
     let screen = app.screen();
     let mut previous = screen.span_style("text:Description")?;
     for level in 1..=6 {
@@ -202,6 +202,7 @@ fn comment_threads_keep_actions_and_indents_inside_the_reader() -> Result<(), St
         let mut app = crate::ui_test::start(options).expect("local reply fixture");
         app.wait_for("label:Marco Silva · In reply to Devon Park")?;
         app.wait_for("label:Amina Yusuf · Reply · Original comment unavailable")?;
+        assert!(!app.screen().matches("role:button[Copy comment]")?);
         assert!(!app.screen().matches("id:issue-comment-reply-10002")?);
         assert!(!app.screen().matches("id:issue-comment-reply-10006")?);
         app.press("label:Reply to Devon Park")?;
@@ -239,6 +240,29 @@ fn comment_threads_keep_actions_and_indents_inside_the_reader() -> Result<(), St
                 "overflow at {width}"
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn comment_menu_copies_the_clicked_reply_and_keeps_text_selection() -> Result<(), String> {
+    let expected = &thread(2).comments[1].body;
+    for os in [nsh_core::platform::Os::MacOs, nsh_core::platform::Os::Linux] {
+        let mut options = config(windowed_root::<LongThread>(), 320.0);
+        options.environment.os = os;
+        options.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        let (mut app, network, storage) = crate::ui_test::start_isolated(options).expect("fixture");
+        let paragraph = "id:issue-comment-row-10001 >> id:rich-content-paragraph";
+        app.wait_for(paragraph)?;
+        app.drag(paragraph, point(px(-34.0), px(0.0)), Default::default())?;
+        app.press_key("mod+c")?;
+        let selection = app.screen().clipboard().expect("selected text");
+        assert!(!selection.is_empty() && selection != expected && expected.contains(selection));
+        app.right_click("text:build-1")?;
+        app.choose_menu_item("Copy comment")?;
+        assert_eq!(app.screen().clipboard(), Some(expected.as_str()));
+        assert!(app.menu().is_none());
+        assert!(network.requests().is_empty() && storage.entries().is_empty());
     }
     Ok(())
 }
@@ -334,7 +358,6 @@ fn ReaderFixture() -> impl IntoElement {
                 &image_labels(&detail),
             )
         }))
-        .child(copy_comment("Café — test\nsecond line".into()))
         .child(tool_button("Switch issue", "switch", move || {
             active.set(false)
         }))
@@ -402,7 +425,6 @@ fn copy_uses_displayed_identity_and_rejects_untrusted_site_and_key() {
             "id:issue-copy-url",
             format!("https://team-one.atlassian.net/browse/{}", issue.key),
         ),
-        ("id:issue-copy-comment", "Café — test\nsecond line".into()),
     ] {
         app.press(selector).expect("copy");
         assert_eq!(app.screen().clipboard(), Some(expected.as_str()));
