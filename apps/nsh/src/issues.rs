@@ -17,7 +17,9 @@ pub(crate) use visuals::{issue_type as issue_type_label, search_mark};
 
 use std::sync::Arc;
 
-use jira_application::{CancellationToken, IssueLocator, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS};
+use jira_application::{
+    CancellationToken, ErrorKind, IssueLocator, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS,
+};
 use jira_domain::{Issue, IssueDetail, IssueId, User};
 use nsh_base::{button, input};
 use nsh_core::element::ImageSrc;
@@ -32,7 +34,7 @@ use crate::{
 use self::filter::{StatusFilter, filter_issues, normalized_issue_key};
 use self::writes::{
     AssigneeState, TransitionState, WatchState, consume_watch, finish_assignee_recovery,
-    finish_transition_recovery,
+    finish_transition_recovery, recovery_guidance,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -177,6 +179,25 @@ fn apply_issue_recovery_result(
             false
         }
     }
+}
+
+/// A failed follow-up read must not obscure Jira's confirmation of the write.
+fn finish_confirmed_edit(
+    context: WorkspaceContext,
+    issue_id: &IssueId,
+    refreshed: Result<IssueDetail, jira_application::ApplicationError>,
+    confirmation: &str,
+) {
+    let detail = context.issue_state.detail;
+    if detail.with(|state| state.issue_id.as_ref() != Some(issue_id)) {
+        return;
+    }
+    let message = if apply_issue_recovery_result(detail, issue_id, refreshed) {
+        confirmation.to_owned()
+    } else {
+        format!("{confirmation} Refresh Jira to see the latest details.")
+    };
+    context.status.set(message);
 }
 
 fn issue_refresh_button(
@@ -1659,7 +1680,7 @@ fn comment_options_menu(
                     move || if comments_open.get() {
                         "Hide comments and attachments"
                     } else {
-                        "View comments"
+                        "Show comments and attachments"
                     },
                     "issue-comment-view",
                     true,
@@ -1905,13 +1926,7 @@ fn detail_panel(
                             .items_center()
                             .gap_2()
                             .max_w(relative(1.0))
-                            .child(transition_control(
-                                detail,
-                                workspace,
-                                owner,
-                                transitions,
-                                request_generation,
-                            ))
+                            .child(transition_control(context))
                             .child(assignee_control(context))
                             .child(watch_control(context))
                             .into_element()
@@ -2392,6 +2407,136 @@ mod accessibility_fixture_tests {
     use super::*;
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
+
+    #[component]
+    fn EditFeedbackFixture() -> impl IntoElement {
+        let context = WorkspaceContext::new();
+        let state = context.issue_state;
+        let issue = crate::sample_data::sample_issues().remove(0);
+        let id = issue.id.clone();
+        let key = issue.key.to_string();
+        context
+            .authenticated_user
+            .set(Some(crate::sample_data::sample_users().remove(0)));
+        let watch_id = id.clone();
+        let watch = move |watching| WatchState::Ready {
+            issue_id: watch_id.clone(),
+            issue_key: key.clone(),
+            watching,
+        };
+        state.watch.set(watch(false));
+        let status_id = id.clone();
+        state.transitions.set(TransitionState::Ready {
+            issue_id: id.clone(),
+            items: vec![jira_application::IssueTransition {
+                id: "1".into(),
+                name: "Resolve".into(),
+                to: jira_domain::Status {
+                    id: "2".into(),
+                    name: "Done".into(),
+                    category: Some("Done".into()),
+                },
+            }],
+        });
+        state.detail.set(DetailState {
+            issue_id: Some(id.clone()),
+            detail: Some(IssueDetail::new(
+                jira_domain::IssueDetailCore::new(issue, Vec::new()),
+                Vec::new(),
+            )),
+            complete: true,
+            ..DetailState::default()
+        });
+        view()
+            .flex_col()
+            .child(watch_control(context))
+            .child(transition_control(context))
+            .child(
+                button()
+                    .test_id("fixture-watching")
+                    .child(text("Watching"))
+                    .on_press(move || {
+                        state.watch.set(watch(true));
+                    }),
+            )
+            .child(
+                button()
+                    .test_id("fixture-empty-options")
+                    .child(text("No options"))
+                    .on_press(move || {
+                        state.transitions.set(TransitionState::Ready {
+                            issue_id: status_id.clone(),
+                            items: vec![],
+                        });
+                    }),
+            )
+            .child(
+                button()
+                    .test_id("fixture-stale-status")
+                    .child(text("Failed refresh"))
+                    .on_press(move || {
+                        finish_confirmed_edit(
+                            context,
+                            &id,
+                            Err(jira_application::ApplicationError::new(
+                                ErrorKind::Offline,
+                                "fixture",
+                            )),
+                            "Status changed.",
+                        );
+                    }),
+            )
+            .child(text(move || context.status.get()))
+    }
+
+    #[test]
+    fn edit_actions_name_the_change_and_explain_empty_or_stale_results() -> Result<(), String> {
+        let mut config = EngineConfig::new(Root::of::<EditFeedbackFixture>());
+        config.viewport = Size::new(px(320.), px(600.));
+        config.environment.window = config.viewport;
+        let mut app = crate::ui_test::start(config).map_err(|err| err.to_string())?;
+        app.wait_for("label:Watch issue")?;
+        for (opener, title, accept) in [
+            ("Watch issue", "Watch DESK-184?", "Watch issue"),
+            ("Stop watching", "Stop watching DESK-184?", "Stop watching"),
+            (
+                "Choose status change Resolve → Done",
+                "Move DESK-184 to Done?",
+                "Change status",
+            ),
+        ] {
+            app.press(&format!("label:{opener}"))?;
+            app.wait_for(&format!("label:{title}"))?;
+            assert!(
+                app.screen()
+                    .matches(&format!("id:issue-confirmation >> label:{accept}"))?
+            );
+            let bounds = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.test_id.as_deref() == Some("issue-confirm-accept"))
+                .expect("confirmation action")
+                .bounds;
+            assert!(
+                bounds.size.width.0 > 0.
+                    && bounds.origin.x.0 >= 0.
+                    && bounds.origin.x.0 + bounds.size.width.0 <= 320.
+            );
+            app.press("id:issue-confirm-cancel")?;
+            if opener == "Watch issue" {
+                app.press("id:fixture-watching")?;
+            }
+        }
+        app.press("id:fixture-empty-options")?;
+        app.wait_for("text:No status changes are available for this issue. Check its workflow or your Jira permissions.")?;
+        assert!(!app.screen().matches("text:Available status changes")?);
+        app.press("label:Close status options")?;
+        app.wait_for("label:Change status")?;
+        app.press("id:fixture-stale-status")?;
+        app.wait_for("text:Status changed. Refresh Jira to see the latest details.")?;
+        Ok(())
+    }
 
     fn issue_layout_fixture(detail_width: f32, window_width: f32) -> impl IntoElement {
         use jira_domain::{
@@ -3065,8 +3210,8 @@ mod accessibility_fixture_tests {
             .expect("pointer press mounts the options menu");
         assert!(
             app.screen()
-                .matches("label:View comments")
-                .expect("View comments action is accessible")
+                .matches("label:Show comments and attachments")
+                .expect("the menu names both sections it opens")
         );
         assert!(
             app.screen()
@@ -3400,7 +3545,7 @@ fn watch_control(context: WorkspaceContext) -> impl IntoElement {
                         let Some(workspace) = workspace.get() else {
                             watch.set(WatchState::Error {
                                 issue_id: issue_id.clone(),
-                                message: "Live Jira workspace is unavailable.".to_owned(),
+                                message: "Connect to Jira to load watch status.".to_owned(),
                                 unknown: false,
                             });
                             return;
@@ -3431,9 +3576,12 @@ fn watch_control(context: WorkspaceContext) -> impl IntoElement {
                                         issue_key: request_key,
                                         watching,
                                     },
-                                    Err(_) => WatchState::Error {
+                                    Err(error) => WatchState::Error {
                                         issue_id: request_id,
-                                        message: "Could not load watcher status.".to_owned(),
+                                        message: format!(
+                                            "Couldn’t load watch status. {}",
+                                            recovery_guidance(error.kind())
+                                        ),
                                         unknown: false,
                                     },
                                 });
@@ -3482,9 +3630,12 @@ fn watch_control(context: WorkspaceContext) -> impl IntoElement {
                                         issue_key: request_key,
                                         watching,
                                     },
-                                    Err(_) => WatchState::Error {
+                                    Err(error) => WatchState::Error {
                                         issue_id: request_id,
-                                        message: "Could not reload watcher status.".to_owned(),
+                                        message: format!(
+                                            "Couldn’t reload watch status. {}",
+                                            recovery_guidance(error.kind())
+                                        ),
                                         unknown,
                                     },
                                 });
@@ -3504,19 +3655,16 @@ fn watch_control(context: WorkspaceContext) -> impl IntoElement {
                 issue_key: ready_key,
                 watching,
             } if ready_id == issue_id => {
-                let label = if watching {
-                    "Unwatch issue"
+                let (label, question) = if watching {
+                    ("Stop watching", format!("Stop watching {ready_key}?"))
                 } else {
-                    "Watch issue"
+                    ("Watch issue", format!("Watch {ready_key}?"))
                 };
                 confirm_action(
                     label.to_owned(),
                     label.to_owned(),
-                    format!(
-                        "{} {ready_key}?",
-                        if watching { "Unwatch" } else { "Watch" }
-                    ),
-                    "Confirm watch change",
+                    question,
+                    label,
                     || true,
                     String::new,
                     move |_| {
@@ -3535,7 +3683,7 @@ fn watch_control(context: WorkspaceContext) -> impl IntoElement {
                         let Some(workspace) = workspace.get() else {
                             watch.set(WatchState::Error {
                                 issue_id: write_issue,
-                                message: "Live Jira workspace is unavailable.".to_owned(),
+                                message: "Connect to Jira to change watch status.".to_owned(),
                                 unknown: false,
                             });
                             return;
@@ -3560,8 +3708,12 @@ fn watch_control(context: WorkspaceContext) -> impl IntoElement {
                                         Ok(()) => WatchState::Ready { issue_id: write_issue, issue_key: confirmed_key, watching: write_target },
                                         Err(error) => WatchState::Error {
                                             issue_id: write_issue,
-                                            message: if error.kind() == jira_application::ErrorKind::UnknownOutcome { "Jira's watch change outcome is unknown. Refresh the watch status before another change.".to_owned() } else { "Jira could not change watcher status.".to_owned() },
-                                            unknown: error.kind() == jira_application::ErrorKind::UnknownOutcome,
+                                            message: if error.kind() == ErrorKind::UnknownOutcome {
+                                                "Jira may have changed your watch status. Reload watch status before another change.".to_owned()
+                                            } else {
+                                                format!("Watch status unchanged. {}", recovery_guidance(error.kind()))
+                                            },
+                                            unknown: error.kind() == ErrorKind::UnknownOutcome,
                                         },
                                     });
                                 }
@@ -3583,13 +3735,13 @@ fn watch_control(context: WorkspaceContext) -> impl IntoElement {
     })
 }
 
-fn transition_control(
-    detail: Signal<DetailState>,
-    workspace: Signal<Option<Arc<LiveWorkspace>>>,
-    owner: Owner,
-    state: Signal<TransitionState>,
-    request_generation: Signal<u64>,
-) -> impl IntoElement {
+fn transition_control(context: WorkspaceContext) -> impl IntoElement {
+    let issue_state = context.issue_state;
+    let detail = issue_state.detail;
+    let workspace = context.workspace;
+    let owner = issue_state.owner;
+    let state = issue_state.transitions;
+    let request_generation = issue_state.generation;
     dynamic(move || {
         let current_detail = detail.get();
         let Some(issue) = current_detail.detail.map(|detail| detail.core.issue) else {
@@ -3625,7 +3777,7 @@ fn transition_control(
                         let Some(workspace) = workspace.get() else {
                             state.set(TransitionState::Error {
                                 issue_id: issue_id.clone(),
-                                message: "Live Jira workspace is unavailable.".to_owned(),
+                                message: "Connect to Jira to load status changes.".to_owned(),
                                 unknown: false,
                             });
                             return;
@@ -3653,10 +3805,9 @@ fn transition_control(
                                         issue_id: request_id,
                                         items,
                                     },
-                                    Err(_) => TransitionState::Error {
+                                    Err(error) => TransitionState::Error {
                                         issue_id: request_id,
-                                        message: "Could not load Jira status transitions."
-                                            .to_owned(),
+                                        message: format!("Couldn’t load status changes. {}", recovery_guidance(error.kind())),
                                         unknown: false,
                                     },
                                 });
@@ -3714,6 +3865,15 @@ fn transition_control(
                     .child(action)
                     .into_element()
             }
+            TransitionState::Ready { issue_id: ready_id, items }
+                if ready_id == issue_id && items.is_empty() => view()
+                .flex_col()
+                .gap_1()
+                .child(text("No status changes are available for this issue. Check its workflow or your Jira permissions."))
+                .child(issue_action("Close status options")
+                    .on_press(move || state.set(TransitionState::Idle))
+                    .child(text("Close")))
+                .into_element(),
             TransitionState::Ready {
                 issue_id: ready_id,
                 items,
@@ -3726,7 +3886,7 @@ fn transition_control(
                     let write_issue = issue_id.clone();
                     confirm_action(label.clone(), format!("Choose status change {label}"),
                         format!("Move {issue_key} to {}?", transition.to.name),
-                        "Confirm status transition", || true, String::new, move |_| {
+                        "Change status", || true, String::new, move |_| {
                         let write_id = write_issue.clone();
                         if detail.with(|detail| detail.issue_id.as_ref() != Some(&write_id))
                             || !matches!(state.get(), TransitionState::Ready { issue_id, items } if issue_id == write_id && items.contains(&transition)) {
@@ -3735,7 +3895,7 @@ fn transition_control(
                         let transition_id = transition.id.clone();
                         state.set(TransitionState::Submitting { issue_id: write_id.clone(), transition_id: transition_id.clone() });
                         let Some(workspace) = workspace.get() else {
-                            state.set(TransitionState::Error { issue_id: write_id, message: "Live Jira workspace is unavailable.".to_owned(), unknown: false });
+                            state.set(TransitionState::Error { issue_id: write_id, message: "Connect to Jira to change the status.".to_owned(), unknown: false });
                             return;
                         };
                         let transition_name = transition.to.name.clone();
@@ -3754,16 +3914,18 @@ fn transition_control(
                                     Ok(()) => {
                                         let refreshed = workspace.fetch_issue_detail(IssueLocator::Id(write_id.clone()), &CancellationToken::new()).await;
                                         if !owner.is_live() || detail.get().issue_id != Some(write_id.clone()) || request_generation.get() != generation { return; }
-                                        if let Ok(updated) = refreshed {
-                                            detail.set(DetailState { issue_id: Some(write_id.clone()), detail: Some(updated), complete: true, loading: false, error: None });
-                                        }
+                                        finish_confirmed_edit(context, &write_id, refreshed, "Status changed.");
                                         state.set(TransitionState::Idle);
                                     }
                                     Err(error) => {
-                                        let unknown = error.kind() == jira_application::ErrorKind::UnknownOutcome;
+                                        let unknown = error.kind() == ErrorKind::UnknownOutcome;
                                         state.set(TransitionState::Error {
                                             issue_id: write_id,
-                                            message: if unknown { format!("Jira's transition to {transition_name} may have completed. Refresh the issue before another change.") } else { "Jira could not change the issue status.".to_owned() },
+                                            message: if unknown {
+                                                format!("Jira may have changed the status to {transition_name}. Refresh the issue before another change.")
+                                            } else {
+                                                format!("Status unchanged. {}", recovery_guidance(error.kind()))
+                                            },
                                             unknown,
                                         });
                                     }

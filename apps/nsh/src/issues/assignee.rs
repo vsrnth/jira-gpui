@@ -9,7 +9,8 @@ use super::*;
 enum Matches {
     Loading,
     Found(Vec<User>),
-    Failed,
+    Unavailable,
+    Failed(ErrorKind),
 }
 
 #[derive(Clone, Copy)]
@@ -49,7 +50,7 @@ pub(super) fn picker(context: WorkspaceContext, issue: IssueId, key: String) -> 
         let value = raw.trim().to_owned();
         let epoch = search.start();
         let Some(workspace) = context.workspace.get() else {
-            search.finish(epoch, Matches::Failed);
+            search.finish(epoch, Matches::Unavailable);
             return;
         };
         let id = request_id.clone();
@@ -72,7 +73,10 @@ pub(super) fn picker(context: WorkspaceContext, issue: IssueId, key: String) -> 
             {
                 return;
             }
-            search.finish(epoch, result.map_or(Matches::Failed, Matches::Found));
+            search.finish(
+                epoch,
+                result.map_or_else(|err| Matches::Failed(err.kind()), Matches::Found),
+            );
         });
     });
     picker_view(context, issue, key, query, search)
@@ -115,8 +119,14 @@ fn picker_view(
             Matches::Loading => text("Searching Jira…")
                 .test_id("issue-assignee-loading")
                 .into_element(),
-            Matches::Failed => {
-                text("Could not search assignable Jira users. Try another search.").into_element()
+            Matches::Unavailable => text("Connect to Jira to search assignees.").into_element(),
+            Matches::Failed(kind) => {
+                let guidance = if kind == ErrorKind::InvalidInput {
+                    "Try another name or email."
+                } else {
+                    recovery_guidance(kind)
+                };
+                text(format!("Couldn’t search assignees. {guidance}")).into_element()
             }
             Matches::Found(users) => {
                 let mut results = view().flex_col().items_start().gap_1().child(choice(
@@ -124,10 +134,11 @@ fn picker_view(
                     &issue,
                     &key,
                     None,
-                    "Unassigned".to_owned(),
+                    "Unassign issue".to_owned(),
                 ));
                 if users.is_empty() {
-                    results = results.child(text("No matching assignees"));
+                    results =
+                        results.child(text("No matching assignees. Try another name or email."));
                 }
                 scroll()
                     .bounces(|| !reduce_motion())
@@ -155,11 +166,24 @@ fn choice(
     name: String,
 ) -> AnyElement {
     let id = id.clone();
+    let (label, title, confirm) = if account.is_some() {
+        (
+            format!("Assign to {name}"),
+            format!("Assign {key} to {name}?"),
+            "Assign issue",
+        )
+    } else {
+        (
+            name.clone(),
+            format!("Remove the assignee from {key}?"),
+            "Unassign issue",
+        )
+    };
     confirm_action(
         name.clone(),
-        format!("Assign to {name}"),
-        format!("Assign {key} to {name}?"),
-        "Confirm assignee change",
+        label,
+        title,
+        confirm,
         || true,
         String::new,
         move |_| assign(context, id.clone(), account.clone(), name.clone()),
@@ -181,25 +205,30 @@ fn assign(context: WorkspaceContext, id: IssueId, account: Option<AccountId>, na
         issue_id: id.clone(),
         display_name: name.clone(),
     });
+    let removing = account.is_none();
     Owner::detached().run(|| spawn(async move {
         let result = workspace.assign_issue(IssueLocator::Id(id.clone()), account, &CancellationToken::new()).await;
         if !state.owner.is_live() || state.generation.get() != generation {
             return;
         }
         if let Err(error) = result {
-            let unknown = error.kind() == jira_application::ErrorKind::UnknownOutcome;
+            let unknown = error.kind() == ErrorKind::UnknownOutcome;
             state.assignee.set(AssigneeState::Error {
                 issue_id: id,
-                message: if unknown {
-                    format!("Jira's assignment to {name} may have completed. Refresh the issue before another change.")
-                } else { "Jira could not change the assignee.".to_owned() },
+                message: if unknown && removing {
+                    "Jira may have removed the assignee. Refresh the issue before another change.".to_owned()
+                } else if unknown {
+                    format!("Jira may have assigned the issue to {name}. Refresh the issue before another change.")
+                } else {
+                    format!("Assignee unchanged. {}", recovery_guidance(error.kind()))
+                },
                 unknown,
             });
             return;
         }
         let refreshed = workspace.fetch_issue_detail(IssueLocator::Id(id.clone()), &CancellationToken::new()).await;
         if state.owner.is_live() && state.generation.get() == generation {
-            apply_issue_recovery_result(state.detail, &id, refreshed);
+            finish_confirmed_edit(context, &id, refreshed, if removing { "Assignee removed." } else { "Assignee changed." });
             state.assignee.set(AssigneeState::Idle);
         }
     }));
@@ -236,7 +265,7 @@ mod fixtures {
                 button()
                     .test_id("stale-search")
                     .child(text("Old result"))
-                    .on_press(move || search.finish(stale, Matches::Failed)),
+                    .on_press(move || search.finish(stale, Matches::Failed(ErrorKind::Offline))),
             )
             .child(picker_view(
                 context,
@@ -270,7 +299,26 @@ mod fixtures {
             .expect("bounded picker");
         assert!(picker.bounds.origin.x.0 >= 0. && picker.bounds.size.width.0 <= 320.);
         app.press("label:Assign to Amina Yusuf")?;
-        app.wait_for("label:Confirm assignee change")?;
+        app.wait_for("label:Assign DESK-184 to Amina Yusuf?")?;
+        assert!(
+            app.screen()
+                .matches("id:issue-confirmation >> label:Assign issue")?
+        );
+        app.press("id:issue-confirm-cancel")?;
+        app.press("label:Unassign issue")?;
+        app.wait_for("label:Remove the assignee from DESK-184?")?;
+        assert!(
+            app.screen()
+                .matches("id:issue-confirmation >> label:Unassign issue")?
+        );
+        let confirm = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.test_id.as_deref() == Some("issue-confirm-accept"))
+            .expect("unassign confirmation")
+            .bounds;
+        assert!(confirm.size.width.0 > 0. && confirm.origin.x.0 + confirm.size.width.0 <= 320.);
         app.press("id:issue-confirm-cancel")?;
         assert!(app.screen().matches("label:Assign to Amina Yusuf")?);
         Ok(())
