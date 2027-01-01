@@ -109,6 +109,23 @@ cargo test-e2e --offline activity_read_opens_linked_issue
 cargo test-ui --offline
 ```
 
+## Optional desktop evidence check
+
+The local reviewer supplies a `uizze.visual-evidence.v1` receipt alongside
+native captures of the existing system and its changes. Test commands do not
+generate this receipt. Run from the repository root with the local receipt path.
+
+```bash
+python3 ui/verify_desktop_evidence.py target/ui-review/verified/visual-evidence.json
+python3 -B -m unittest ui.test_verify_desktop_evidence
+```
+
+Use `macos` or `linux-wayland`, a `device` environment with logical dimensions
+and the display scale in its name (e.g. `macOS at 2×`, default 1×). Each visual
+check needs a result PNG and may include a before PNG. The checker verifies
+declared passes, dimensions and local source and screenshot hashes. Inspect the
+images separately and recapture affected views after source changes.
+
 ## Scope and limits
 
 Headless tests cover deterministic component rendering, accessibility identity,
