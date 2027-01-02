@@ -55,12 +55,21 @@ fn tool_button(label: &'static str, id: &'static str, action: impl Fn() + 'stati
         .into_element()
 }
 
+#[derive(Clone)]
+pub(super) struct ReplyControls {
+    pub(super) on_reply: Option<Rc<dyn Fn(String)>>,
+    pub(super) composer: Rc<dyn Fn(String) -> AnyElement>,
+    pub(super) list_ref: ElementRef,
+    pub(super) pending_row: Stored<Option<u32>>,
+}
+
 fn comment_row(
     comment: &CommentViewModel,
     images: Signal<Vec<(String, ImageSrc)>>,
-    on_reply: Option<&Rc<dyn Fn(String)>>,
+    controls: Option<&ReplyControls>,
 ) -> AnyElement {
-    let reply = on_reply.filter(|_| comment.can_reply()).map(|callback| {
+    let controls = controls.filter(|_| comment.can_reply());
+    let reply = controls.and_then(|c| c.on_reply.as_ref()).map(|callback| {
         let callback = callback.clone();
         let id = comment.id.clone();
         nsh_base::button()
@@ -116,8 +125,6 @@ fn comment_row(
         .min_w(px(0.0))
         .gap_1()
         .p_2()
-        .border_b_1()
-        .border_color(move || nsh_base::theme().border)
         .child(
             view()
                 .flex_row()
@@ -151,6 +158,16 @@ fn comment_row(
                 .map(|updated| text(format!("Edited {updated}")).text_size(px(12.0))),
         )
         .into_element();
+    // Keep the editor outside the comment's text-selection and copy menu.
+    let row = view()
+        .flex_col()
+        .min_w(px(0.0))
+        .w_full()
+        .border_b_1()
+        .border_color(move || nsh_base::theme().border)
+        .child(row)
+        .child(controls.map(|controls| (controls.composer)(comment.id.clone())))
+        .into_element();
     if comment.is_attached_reply {
         view()
             .pl_3()
@@ -172,7 +189,7 @@ fn comment_row(
 pub(super) fn render_comments(
     comments: Rc<Vec<CommentViewModel>>,
     images: Signal<Vec<(String, ImageSrc)>>,
-    on_reply: Option<Rc<dyn Fn(String)>>,
+    controls: Option<ReplyControls>,
 ) -> AnyElement {
     // Keep small threads mounted for native selection across the entire thread.
     // Larger snapshots use the enclosing issue scroll view, never a nested scroller.
@@ -183,22 +200,35 @@ pub(super) fn render_comments(
             .children(
                 comments
                     .iter()
-                    .map(|comment| comment_row(comment, images, on_reply.as_ref())),
+                    .map(|comment| comment_row(comment, images, controls.as_ref())),
             )
             .into_element();
     }
     let count = comments.len();
-    list(count, move |position| {
+    let resume = controls
+        .as_ref()
+        .map(|controls| (controls.list_ref, controls.pending_row));
+    let list = list(count, move |position| {
         let comments = comments.clone();
-        let on_reply = on_reply.clone();
-        dynamic(move || comment_row(&comments[position.index()], images, on_reply.as_ref()))
+        let controls = controls.clone();
+        dynamic(move || comment_row(&comments[position.index()], images, controls.as_ref()))
     })
     .test_id("issue-comment-thread")
     .keys(move || 0..count)
     .viewport(ListViewport::Parent)
     .estimated_item_size(px(120.0))
-    .w_full()
-    .into_element()
+    .w_full();
+    if let Some((list_ref, pending)) = resume {
+        list.element_ref(&list_ref)
+            .on_content_size_change(move |_: &Size<Points>| {
+                if let Some(index) = pending.replace(None) {
+                    list_ref.scroll_to_index(index, Percentage(0.0), px(0.), false);
+                }
+            })
+            .into_element()
+    } else {
+        list.into_element()
+    }
 }
 
 const CONTENT_IMAGE_OUTLINE: &str =

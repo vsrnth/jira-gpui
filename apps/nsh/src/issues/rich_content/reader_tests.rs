@@ -191,7 +191,12 @@ fn comment_threads_keep_actions_and_indents_inside_the_reader() -> Result<(), St
             .child(render_comments(
                 Rc::new(data.comments),
                 signal(vec![]),
-                Some(Rc::new(move |id| target.set(id))),
+                Some(ReplyControls {
+                    on_reply: Some(Rc::new(move |id| target.set(id))),
+                    composer: Rc::new(|_| view().into_element()),
+                    list_ref: element_ref(),
+                    pending_row: stored(None),
+                }),
             ))
             .child(text(move || target.get()))
     }
@@ -203,7 +208,8 @@ fn comment_threads_keep_actions_and_indents_inside_the_reader() -> Result<(), St
         app.wait_for("label:Marco Silva · In reply to Devon Park")?;
         app.wait_for("label:Amina Yusuf · Reply · Original comment unavailable")?;
         assert!(!app.screen().matches("role:button[Copy comment]")?);
-        assert!(!app.screen().matches("id:issue-comment-reply-10002")?);
+        app.press("id:issue-comment-row-10002 >> label:Reply to Marco Silva")?;
+        app.wait_for("text:10002")?;
         assert!(!app.screen().matches("id:issue-comment-reply-10006")?);
         app.press("label:Reply to Devon Park")?;
         app.wait_for("text:10001")?;
@@ -233,6 +239,7 @@ fn comment_threads_keep_actions_and_indents_inside_the_reader() -> Result<(), St
             assert_eq!(root.left(), orphan.left());
             assert_eq!(root.right(), orphan.right());
             assert!(bounds("issue-comment-reply-10001").is_contained_within(&root));
+            assert!(bounds("issue-comment-reply-10002").is_contained_within(&first));
             assert!(
                 nodes.iter().all(
                     |node| node.bounds.left().0 >= -1.0 && node.bounds.right().0 <= width + 1.0

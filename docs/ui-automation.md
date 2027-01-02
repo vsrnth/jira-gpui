@@ -120,6 +120,7 @@ scenario covers light and dark appearances at 720, 1020, 1360, 1366, 1440,
 | `wide` | DESK-184 with a long description and list items |
 | `comments` | An unsent comment draft on DESK-184 |
 | `threads` | Two conversations with interleaved replies on DESK-179 |
+| `inline-reply` | Unsent reply beneath Marco Silva’s child comment on DESK-179 |
 | `reply-menu` | Comment options and a reply with an unavailable parent on DESK-176 |
 | `activity` | DESK-184 in the Activity reader |
 | `team` | DESK-184 in Team tracker |

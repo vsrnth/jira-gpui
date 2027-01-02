@@ -145,10 +145,18 @@ fn review_draft(app: &mut Headless) -> Result<(), String> {
     inside(app, "issue-confirm-cancel", WIDTH, HEIGHT);
     app.press("id:issue-confirm-cancel")?;
     assert!(!app.screen().matches("id:issue-confirmation")?);
+    app.press("label:Close comment")?;
+    assert!(!app.screen().matches("id:issue-comment-editor")?);
+    app.press("label:Resume draft")?;
     assert_eq!(
         app.screen().input_text("id:issue-comment-text")?,
         Some(DRAFT)
     );
+    assert!(!app.screen().matches("label:Discard draft")?);
+    app.clear("label:Comment text")?;
+    assert!(!app.screen().enabled("label:Review comment")?);
+    app.press("label:Close comment")?;
+    assert!(!app.screen().matches("label:Resume draft")?);
     Ok(())
 }
 
@@ -187,12 +195,49 @@ fn review_reply(app: &mut Headless) -> Result<(), String> {
     inside(app, "issue-confirm-accept", WIDTH, HEIGHT);
     app.press("id:issue-confirm-cancel")?;
     app.wait_for(TARGET)?;
-    app.press("label:Cancel reply")?;
-    assert!(!app.screen().matches("id:issue-reply-context")?);
+    app.press("label:Close reply")?;
+    assert!(!app.screen().matches("id:issue-comment-editor")?);
+    app.press("label:Resume draft")?;
+    app.wait_for(TARGET)?;
     assert_eq!(app.screen().input_text("label:Comment text")?, Some(DRAFT));
-    app.press("label:Review comment")?;
-    app.wait_for("label:Post this comment to DESK-179?")?;
-    app.press("id:issue-confirm-cancel")?;
+    Ok(())
+}
+
+#[test]
+fn child_reply_opens_inline_and_escape_keeps_its_draft() -> Result<(), String> {
+    both_desktop_profiles(|os| workspace(os, child_reply))
+}
+
+fn child_reply(app: &mut Headless) -> Result<(), String> {
+    const TARGET: &str = "id:issue-reply-context >> text:Replying to Marco Silva";
+    app.press(PACKAGE)?;
+    app.scroll("id:issue-detail-heading", px(5000.0))?;
+    app.press("label:Reply to Marco Silva")?;
+    app.wait_for(TARGET)?;
+    app.press_key("escape")?;
+    assert!(!app.screen().matches("id:issue-comment-editor")?);
+    assert!(!app.screen().matches("label:Resume draft")?);
+
+    app.press("label:Reply to Marco Silva")?;
+    app.wait_for(TARGET)?;
+    let reply = bounds(app, "issue-comment-row-10002");
+    let editor = bounds(app, "issue-comment-editor");
+    let next = bounds(app, "issue-comment-row-10004");
+    assert!(reply.origin.y.0 + reply.size.height.0 <= editor.origin.y.0);
+    assert!(editor.origin.y.0 + editor.size.height.0 <= next.origin.y.0);
+    assert_comment_actions_visible(app);
+    app.press_key("x")?;
+    assert_eq!(app.screen().input_text("label:Comment text")?, Some("x"));
+    app.press_key("escape")?;
+    assert!(!app.screen().matches("id:issue-comment-editor")?);
+    app.press("label:Resume draft")?;
+    app.wait_for(TARGET)?;
+    assert_eq!(app.screen().input_text("label:Comment text")?, Some("x"));
+    app.press("label:Review reply")?;
+    app.wait_for("label:Post reply to Marco Silva in Devon Park’s thread on DESK-179?\n“Tested on Ubuntu. The window opens and keyboard navigation works.”")?;
+    app.press_key("escape")?;
+    app.wait_for(TARGET)?;
+    assert!(!app.screen().matches("id:issue-confirmation")?);
     Ok(())
 }
 
@@ -202,14 +247,16 @@ fn reply_targets_remain_clear_when_switching_threads_in_a_narrow_reader() -> Res
         let mut app = start(windowed_root::<CompactRoot>(), 320.0, HEIGHT, os);
         app.wait_for(PACKAGE)?;
         app.press(PACKAGE)?;
-        for (author, key, draft) in [("Devon Park", "x", "x"), ("Amina Yusuf", "y", "xy")] {
+        for (id, author, key) in [("10002", "Marco Silva", "x"), ("10003", "Amina Yusuf", "y")] {
             app.scroll("id:issue-detail-heading", px(5000.0))?;
-            app.press(&format!("label:Reply to {author}"))?;
+            app.press(&format!(
+                "id:issue-comment-row-{id} >> label:Reply to {author}"
+            ))?;
             app.wait_for(&format!(
                 "id:issue-reply-context >> text:Replying to {author}"
             ))?;
             app.press_key(key)?;
-            assert_eq!(app.screen().input_text("label:Comment text")?, Some(draft));
+            assert_eq!(app.screen().input_text("label:Comment text")?, Some(key));
             inside(&app, "issue-reply-context", 320.0, HEIGHT);
             inside(&app, "issue-comment-actions", 320.0, HEIGHT);
             assert_comment_actions_visible(&app);
@@ -218,11 +265,18 @@ fn reply_targets_remain_clear_when_switching_threads_in_a_narrow_reader() -> Res
         app.wait_for("label:Post reply to Amina Yusuf on DESK-179?\n“I added the build steps to the release notes.”")?;
         inside(&app, "issue-confirm-accept", 320.0, HEIGHT);
         app.press_key("escape")?;
-        app.press("label:Discard draft")?;
-        app.press("id:issue-confirm-accept")?;
+        assert!(!app.screen().matches("label:Discard draft")?);
+        app.clear("label:Comment text")?;
+        assert!(!app.screen().enabled("label:Review reply")?);
+        app.press("label:Close reply")?;
         assert!(!app.screen().matches("id:issue-comment-editor")?);
         app.press("id:issue-comment-options-toggle")?;
         app.wait_for("label:Write comment")?;
+        app.press_key("escape")?;
+        app.press("label:Resume draft")?;
+        app.wait_for("id:issue-reply-context >> text:Replying to Marco Silva")?;
+        assert_eq!(app.screen().input_text("label:Comment text")?, Some("x"));
+        assert!(!app.screen().matches("label:Resume draft")?);
         Ok(())
     })
 }

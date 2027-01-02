@@ -14,28 +14,46 @@ pub(super) fn confirm_action(
     preview: impl Fn() -> String + 'static,
     dispatch: impl Fn(String) + 'static,
 ) -> AnyElement {
+    confirm_button(
+        button()
+            .accessibility_label(accessible_label)
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .border_1()
+            .border_color(crate::layout::CONTROL_OUTLINE)
+            .app_class("hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary")
+            .child(text(label)),
+        title,
+        confirm,
+        valid,
+        preview,
+        dispatch,
+    )
+}
+
+pub(super) fn confirm_button(
+    trigger: nsh_base::ButtonElement,
+    title: String,
+    confirm: &'static str,
+    valid: impl Fn() -> bool + Clone + 'static,
+    preview: impl Fn() -> String + 'static,
+    dispatch: impl Fn(String) + 'static,
+) -> AnyElement {
     let review = signal(None::<String>);
     let enabled = valid.clone();
     let dispatch = Rc::new(dispatch);
     view()
         .min_w(px(0.))
         .child(
-            button()
-                .accessibility_label(accessible_label)
+            trigger
                 .disabled(move || !enabled())
                 .disabled_style(|style| style.opacity(0.5))
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .border_1()
-                .border_color(crate::layout::CONTROL_OUTLINE)
-                .app_class("hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary")
                 .on_press(move || {
                     if valid() && review.get_untracked().is_none() {
                         review.set(Some(preview()));
                     }
-                })
-                .child(text(label)),
+                }),
         )
         .child(dynamic(move || {
             let Some(body) = review.get() else {
