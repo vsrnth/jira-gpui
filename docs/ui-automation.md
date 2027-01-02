@@ -116,6 +116,7 @@ scenario covers light and dark appearances at 720, 1020, 1360, 1366, 1440,
 | Scenario | Fixture state |
 | --- | --- |
 | `issues` | DESK-184 in the demo workspace |
+| `epic` | DESK-171 with its direct child DESK-184 |
 | `wide` | DESK-184 with a long description and list items |
 | `comments` | An unsent comment draft on DESK-184 |
 | `threads` | Two conversations with interleaved replies on DESK-179 |

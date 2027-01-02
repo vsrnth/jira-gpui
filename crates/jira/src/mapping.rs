@@ -238,6 +238,7 @@ impl IssueMapper {
             updated_at,
             due_date,
         );
+        domain_issue.hierarchy_level = issue_type.hierarchy_level;
         domain_issue.assignee_display_name = assignee_display_name;
         domain_issue.reporter_display_name = reporter_display_name;
         domain_issue.resolution_name = issue.fields.resolution.map(|resolution| resolution.name);

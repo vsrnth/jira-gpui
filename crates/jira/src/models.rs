@@ -314,6 +314,8 @@ pub struct JiraNamedEntity {
     pub id: Option<String>,
     pub name: String,
     #[serde(default)]
+    pub hierarchy_level: Option<i32>,
+    #[serde(default)]
     pub icon_url: Option<String>,
     #[serde(default)]
     pub status_category: Option<JiraStatusCategory>,

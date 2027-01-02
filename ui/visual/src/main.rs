@@ -16,6 +16,7 @@ mod tests;
 const NSH_VERSION: &str = "0.12.0";
 const SCENARIOS: &[&str] = &[
     "issues",
+    "epic",
     "wide",
     "comments",
     "threads",
@@ -35,7 +36,7 @@ const SIZES: &[(u32, u32)] = &[
 ];
 const OUTPUT: &str = "target/ui-review/native";
 const RECEIPT: &str = "visual-evidence.json";
-const USAGE: &str = "cargo test-visual [--before] [scenario]\ncargo test-visual-diff [scenario]\nScenarios: issues, wide, comments, threads, reply-menu, activity, team, settings. Omit to run all.";
+const USAGE: &str = "cargo test-visual [--before] [scenario]\ncargo test-visual-diff [scenario]\nScenarios: issues, epic, wide, comments, threads, reply-menu, activity, team, settings. Omit to run all.";
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();

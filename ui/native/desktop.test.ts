@@ -9,7 +9,7 @@ const sizes = [
   [1020, 800],
   [720, 900],
 ] as const;
-const scenarios = ["issues", "wide", "comments", "threads", "reply-menu", "activity", "team", "settings"] as const;
+const scenarios = ["issues", "epic", "wide", "comments", "threads", "reply-menu", "activity", "team", "settings"] as const;
 const draft = "Local fixture draft. Check wrapping and keep this text while resizing.";
 
 for (const scenario of scenarios) {
@@ -26,6 +26,10 @@ for (const scenario of scenarios) {
 
     let ready: string;
     switch (scenario) {
+      case "epic":
+        await app.press("id:issue-row-DESK-171");
+        ready = "text:Developer Experience  /  DESK-171";
+        break;
       case "reply-menu":
         await app.press("id:issue-row-DESK-176");
         ready = "text:Reply · Original comment unavailable";

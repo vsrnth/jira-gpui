@@ -24,6 +24,9 @@ Wayland compositors control window placement. X11 and Windows are unsupported.
 - Adapts from a single pane in narrow windows to a resizable desktop split.
 - Filters status categories, keys and summaries locally as you type. In a live
   session, **Find key** queries Jira even if the issue is already cached.
+- Open an Epic in **Issues** to see all direct children your account can view,
+  regardless of your filters. Select a child to open it. Use **Find key** for
+  Epics outside your sync scope.
 - Tracks teammates' in-progress issues separately. Team and assignee searches
   query Jira, so typing can find people beyond the initial assignee list.
 - Loads selected-issue descriptions, paginated comments, and attachment

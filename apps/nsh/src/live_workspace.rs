@@ -15,11 +15,12 @@ use jira_application::{
     CancellationToken, Clock, CommentService, DEFAULT_JQL_SCOPE, DefaultDesktopNotificationPolicy,
     DefaultIssueDiffer, IssueCachePort, IssueCatalogService, IssueDetailConfig, IssueDetailRequest,
     IssueDetailService, IssueEditCachePort, IssueEditService, IssueListQuery, IssueLocator,
-    IssueMediaConfig, IssueMediaService, IssueTransitionsRequest, IssueWatchRequest,
-    IssueWatchService, JiraCommentWritePort, JiraIssueEditPort, JiraIssueWatchPort, JiraReadPort,
-    NoopEventSink, SetIssueWatchingRequest, SyncConfig, SyncMode, SyncOutcome, SyncService,
-    TransitionIssueRequest, UpdateFeedQuery, UpdateFeedService, UserSearchRequest, UserSetDraft,
-    UserSetPort, UserSetService, validate_jql_scope,
+    IssueMediaConfig, IssueMediaService, IssuePullConfig, IssuePullRequest, IssuePullService,
+    IssueTransitionsRequest, IssueWatchRequest, IssueWatchService, JiraCommentWritePort,
+    JiraIssueEditPort, JiraIssueWatchPort, JiraReadPort, NoopEventSink, SetIssueWatchingRequest,
+    SyncConfig, SyncMode, SyncOutcome, SyncService, TransitionIssueRequest, UpdateFeedQuery,
+    UpdateFeedService, UserSearchRequest, UserSetDraft, UserSetPort, UserSetService,
+    validate_jql_scope,
 };
 use jira_desktop_notifications::FreedesktopNotificationPort;
 use jira_domain::{
@@ -73,6 +74,7 @@ pub struct LiveWorkspace {
     scope_state: Arc<RwLock<ScopeState>>,
     team_state: Arc<RwLock<TeamState>>,
     catalog: IssueCatalogService,
+    issue_pull: IssuePullService,
     feed: UpdateFeedService,
     detail: IssueDetailService,
     detail_cache: detail_cache::DetailResponseCache,
@@ -232,6 +234,7 @@ impl LiveWorkspace {
 
         let cache_port: Arc<dyn IssueCachePort> = cache.clone();
         let catalog = IssueCatalogService::new(jira.clone(), cache_port.clone());
+        let issue_pull = IssuePullService::new(jira.clone(), IssuePullConfig::default());
         let detail = IssueDetailService::new(jira.clone(), IssueDetailConfig::default());
         let detail_cache = detail_cache::DetailResponseCache::new(MAX_DETAIL_SNAPSHOTS);
         let media = IssueMediaService::new_with_cache(
@@ -272,6 +275,7 @@ impl LiveWorkspace {
                 members: team_members,
             })),
             catalog,
+            issue_pull,
             feed,
             detail,
             detail_cache,
@@ -443,6 +447,36 @@ impl LiveWorkspace {
             normalized_scope,
         };
         Ok(())
+    }
+
+    /// Read every visible direct child independently of sync filters and cache membership.
+    pub async fn fetch_epic_children(
+        &self,
+        epic: &Issue,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<Issue>, ApplicationError> {
+        if epic.site_id != self.site_id || !epic.is_epic() {
+            return Err(ApplicationError::invalid_input(
+                "child issues require an epic from this Jira site",
+            ));
+        }
+        // Cached keys can be deserialized without going through the domain constructor.
+        let key = IssueKey::new(epic.key.as_str())
+            .map_err(|_| ApplicationError::invalid_input("invalid epic key"))?;
+        let children = self
+            .issue_pull
+            .pull(
+                IssuePullRequest {
+                    site_id: self.site_id.clone(),
+                    jql_scope: Some(format!("parent = \"{key}\"")),
+                    assignees: None,
+                    watchers: None,
+                    updated_since: None,
+                },
+                cancellation,
+            )
+            .await?;
+        Ok(children.issues)
     }
 
     /// Fetch one issue's complete read-only detail through the application service.
@@ -2552,6 +2586,93 @@ mod tests {
         );
         assert_eq!(all.events.len(), mine.events.len());
         assert_eq!(jira.request_count(), requests_after_sync);
+    }
+
+    #[test]
+    fn epic_children_use_only_parent_scope_and_deduplicate_across_pages_without_syncing() {
+        let jira = Arc::new(FakeJira::default());
+        let workspace = make_workspace(
+            jira.clone(),
+            Arc::new(SqliteStore::in_memory().expect("store")),
+        );
+        block_on(workspace.set_jql_scope(Some("project = APP".into()))).expect("custom scope");
+        let mut epic = issue("Epic");
+        epic.hierarchy_level = Some(1);
+        let first = issue_for("Assigned to someone else", "account-b");
+        let second = issue_with_identity("Cross-project child", "10003", "OPS-3", "account-c");
+        jira.push_page(IssuePage {
+            next_cursor: Some(jira_application::PageCursor("next".into())),
+            ..page(first.clone())
+        });
+        jira.push_page(IssuePage {
+            issues: vec![first.clone(), second.clone()],
+            next_cursor: None,
+            server_time: None,
+        });
+
+        let children = block_on(workspace.fetch_epic_children(&epic, &CancellationToken::new()))
+            .expect("all children");
+        assert_eq!(children, vec![first, second]);
+        assert_eq!(
+            jira.jql_scopes(),
+            vec![Some("parent = \"APP-1\"".into()); 2]
+        );
+        assert_eq!(jira.assignee_filters(), vec![None, None]);
+        assert_eq!(jira.watcher_filters(), vec![None, None]);
+        assert_eq!(workspace.jql_scope().as_deref(), Some("project = APP"));
+        assert!(
+            block_on(workspace.load_cached())
+                .expect("cache")
+                .issues
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn epic_children_reject_invalid_or_cancelled_requests_before_search() {
+        let jira = Arc::new(FakeJira::default());
+        let workspace = make_workspace(
+            jira.clone(),
+            Arc::new(SqliteStore::in_memory().expect("store")),
+        );
+        let cancellation = CancellationToken::new();
+        let fetch_error = |issue: &Issue| {
+            block_on(workspace.fetch_epic_children(issue, &cancellation))
+                .expect_err("search must fail")
+                .kind()
+        };
+        let mut parent = issue("Task");
+        assert_eq!(fetch_error(&parent), ErrorKind::InvalidInput);
+        parent.issue_type.name = "Epic".into();
+        let mut foreign = parent.clone();
+        foreign.site_id = JiraSiteId::new("other").expect("site");
+        assert_eq!(fetch_error(&foreign), ErrorKind::InvalidInput);
+        let mut unsafe_key = parent.clone();
+        unsafe_key.key = serde_json::from_value(serde_json::json!("APP-1\" OR project = OPS"))
+            .expect("deserialized key");
+        assert_eq!(fetch_error(&unsafe_key), ErrorKind::InvalidInput);
+        cancellation.cancel();
+        assert_eq!(fetch_error(&parent), ErrorKind::Cancelled);
+        assert_eq!(jira.request_count(), 0);
+    }
+
+    #[test]
+    fn epic_children_propagate_later_page_failures_instead_of_returning_partial_results() {
+        let jira = Arc::new(FakeJira::default());
+        let workspace = make_workspace(
+            jira.clone(),
+            Arc::new(SqliteStore::in_memory().expect("store")),
+        );
+        let mut epic = issue("Epic");
+        epic.issue_type.name = "Epic".into();
+        jira.push_page(IssuePage {
+            next_cursor: Some(jira_application::PageCursor("next".into())),
+            ..page(issue_for("First child", "account-b"))
+        });
+        let error = block_on(workspace.fetch_epic_children(&epic, &CancellationToken::new()))
+            .expect_err("missing second page");
+        assert_eq!(error.kind(), ErrorKind::Upstream);
+        assert_eq!(jira.request_count(), 2);
     }
 
     #[test]

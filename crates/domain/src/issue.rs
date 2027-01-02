@@ -73,6 +73,9 @@ pub struct Issue {
     pub key: IssueKey,
     pub project: Project,
     pub issue_type: IssueType,
+    /// Jira's issue type hierarchy level, absent in older snapshots and some responses.
+    #[serde(default)]
+    pub hierarchy_level: Option<i32>,
     pub summary: String,
     pub status: Status,
     pub priority: Priority,
@@ -134,6 +137,7 @@ impl Issue {
             key,
             project,
             issue_type,
+            hierarchy_level: None,
             summary: summary.into(),
             status,
             priority,
@@ -157,6 +161,14 @@ impl Issue {
 
     pub fn is_assigned_to(&self, account_id: &AccountId) -> bool {
         self.assignee.as_ref() == Some(account_id)
+    }
+
+    /// Jira sites can rename the Epic type. Prefer its hierarchy level when available.
+    pub fn is_epic(&self) -> bool {
+        match self.hierarchy_level {
+            Some(level) => level == 1,
+            None => self.issue_type.name.trim().eq_ignore_ascii_case("epic"),
+        }
     }
 }
 
@@ -221,6 +233,21 @@ mod tests {
     }
 
     #[test]
+    fn epic_detection_prefers_hierarchy_and_falls_back_to_the_type_name() {
+        let mut issue = issue();
+        assert!(!issue.is_epic());
+        issue.issue_type.name = " ePiC ".into();
+        assert!(issue.is_epic());
+        for level in [-1, 0, 2] {
+            issue.hierarchy_level = Some(level);
+            assert!(!issue.is_epic());
+        }
+        issue.issue_type.name = "Feature".into();
+        issue.hierarchy_level = Some(1);
+        assert!(issue.is_epic());
+    }
+
+    #[test]
     fn new_issue_is_not_detail_loaded_and_legacy_snapshots_default_safely() {
         let issue = issue();
         assert!(!issue.detail_loaded);
@@ -230,8 +257,10 @@ mod tests {
         let mut legacy = object.clone();
         legacy.remove("detail_loaded");
         legacy.remove("linked_issues");
+        legacy.remove("hierarchy_level");
         let restored: Issue = serde_json::from_value(legacy.into()).expect("legacy issue");
         assert!(!restored.detail_loaded);
         assert!(restored.linked_issues.is_empty());
+        assert_eq!(restored.hierarchy_level, None);
     }
 }
