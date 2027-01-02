@@ -231,13 +231,8 @@ impl CommentViewModel {
     }
 }
 
-/// Resolve the full snapshot once, before either reader virtualizes its rows.
-/// Do not guess a relationship when two comments have the same ID.
-fn thread_comments(
-    comments: &[IssueComment],
-    identities: &IdentityDirectory,
-    offset: Option<time::UtcOffset>,
-) -> Vec<CommentViewModel> {
+/// Missing and ambiguous IDs must never resolve to a Jira write destination.
+fn comment_indices(comments: &[IssueComment]) -> HashMap<&str, Option<usize>> {
     let mut by_id = HashMap::with_capacity(comments.len());
     for (index, comment) in comments.iter().enumerate() {
         by_id
@@ -245,6 +240,33 @@ fn thread_comments(
             .and_modify(|entry| *entry = None)
             .or_insert(Some(index));
     }
+    by_id
+}
+
+/// Recheck the selected row against the current snapshot before dispatch.
+/// Stop at the snapshot length even for a cycle of otherwise valid IDs.
+pub(crate) fn comment_thread_root(comments: &[IssueComment], target: &str) -> Option<String> {
+    let by_id = comment_indices(comments);
+    let mut id = target;
+    for _ in 0..comments.len() {
+        jira_application::parse_comment_parent_id(id)?;
+        let comment = &comments[by_id.get(id).copied().flatten()?];
+        match comment.parent_id.as_deref() {
+            None => return Some(comment.id.clone()),
+            Some(parent) => id = parent,
+        }
+    }
+    None
+}
+
+/// Resolve the full snapshot once, before either reader virtualizes its rows.
+/// Do not guess a relationship when two comments have the same ID.
+fn thread_comments(
+    comments: &[IssueComment],
+    identities: &IdentityDirectory,
+    offset: Option<time::UtcOffset>,
+) -> Vec<CommentViewModel> {
+    let by_id = comment_indices(comments);
     let mut children = vec![Vec::new(); comments.len()];
     for (index, comment) in comments.iter().enumerate() {
         if let Some(parent) = comment
@@ -260,16 +282,26 @@ fn thread_comments(
     // cycle, and the explicit queue keeps even long chains off the call stack.
     let mut threads = Vec::new();
     let mut attached = vec![false; comments.len()];
+    let mut can_reply = vec![false; comments.len()];
     for (root, comment) in comments.iter().enumerate() {
         if comment.parent_id.is_some() {
             continue;
         }
         let mut rows = vec![root];
+        can_reply[root] = true;
         let mut latest = comment.created_at;
         let mut cursor = 0;
         while cursor < rows.len() {
             let index = rows[cursor];
             attached[index] = true;
+            // A readable row can still have an invalid ancestor. Pass reply
+            // eligibility down the queue without rewalking each parent chain.
+            let id = comments[index].id.as_str();
+            can_reply[index] &=
+                by_id[id].is_some() && jira_application::parse_comment_parent_id(id).is_some();
+            for &child in &children[index] {
+                can_reply[child] = can_reply[index];
+            }
             latest = latest.max(comments[index].created_at);
             rows.extend_from_slice(&children[index]);
             cursor += 1;
@@ -303,9 +335,7 @@ fn thread_comments(
                 id: comment.id.clone(),
                 reply_context,
                 is_attached_reply: attached[index] && comment.parent_id.is_some(),
-                can_reply: comment.parent_id.is_none()
-                    && by_id[comment.id.as_str()].is_some()
-                    && jira_application::parse_comment_parent_id(&comment.id).is_some(),
+                can_reply: can_reply[index],
                 author: identities.display_author(comment.author.as_ref()),
                 body: comment.body.clone(),
                 rich_body: comment.rich_body.clone(),

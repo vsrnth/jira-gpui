@@ -7,7 +7,9 @@ use super::*;
 #[derive(Clone, Default, Eq, PartialEq)]
 pub(super) struct CommentDraft {
     pub(super) body: String,
+    /// The row the user selected and the Jira root at the time of selection.
     pub(super) parent_id: Option<String>,
+    pub(super) thread_id: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -29,6 +31,7 @@ pub(crate) struct IssueState {
     pub(super) comment_options: Signal<bool>,
     pub(super) comments_open: Signal<bool>,
     pub(super) drafts: Signal<HashMap<IssueId, CommentDraft>>,
+    pub(super) parked: Signal<HashMap<IssueId, Vec<CommentDraft>>>,
     pub(super) posts: Signal<HashMap<IssueId, CommentPostState>>,
     pub(super) pending_watch: Signal<HashSet<IssueId>>,
 }
@@ -53,14 +56,17 @@ impl IssueState {
             comment_options: signal(false),
             comments_open: signal(true),
             drafts: signal(HashMap::new()),
+            parked: signal(HashMap::new()),
             posts: signal(HashMap::new()),
             pending_watch: signal(HashSet::new()),
         }
     }
 
     pub(crate) fn has_drafts(&self) -> bool {
-        self.drafts
-            .with_untracked(|drafts| drafts.values().any(|draft| !draft.body.is_empty()))
+        self.parked.with_untracked(|parked| !parked.is_empty())
+            || self
+                .drafts
+                .with_untracked(|drafts| drafts.values().any(|draft| !draft.body.is_empty()))
     }
 
     pub(crate) fn clear(&self) {
@@ -68,6 +74,7 @@ impl IssueState {
         self.query.set(String::new());
         self.filter.set(StatusFilter::ALL);
         self.drafts.set(HashMap::new());
+        self.parked.set(HashMap::new());
         self.posts.set(HashMap::new());
         self.pending_watch.set(HashSet::new());
         self.comments_open.set(true);
@@ -124,6 +131,55 @@ impl IssueState {
         self.drafts.update(|drafts| {
             drafts.remove(id);
         });
+    }
+
+    /// Only the active editor participates in confirmation and post recovery.
+    /// Keep other unsent text bound to its original row until explicitly resumed.
+    pub(super) fn close_composer(self, id: &IssueId) {
+        if let Some(draft) = self.drafts.with_untracked(|map| map.get(id).cloned())
+            && !draft.body.is_empty()
+        {
+            self.parked
+                .update(|map| map.entry(id.clone()).or_default().push(draft));
+        }
+        self.clear_draft(id);
+        self.composer.set(false);
+    }
+
+    pub(super) fn open_composer(self, id: &IssueId) {
+        if !self.composer.get_untracked() {
+            self.activate_draft(id, None, None);
+        }
+    }
+
+    pub(super) fn activate_draft(
+        self,
+        id: &IssueId,
+        parent_id: Option<String>,
+        thread_id: Option<String>,
+    ) {
+        if self.composer.get_untracked() {
+            self.close_composer(id);
+        }
+        let mut restored = None;
+        self.parked.update(|map| {
+            if let Some(saved) = map.get_mut(id)
+                && let Some(index) = saved.iter().position(|d| d.parent_id == parent_id)
+            {
+                restored = Some(saved.remove(index));
+                if saved.is_empty() {
+                    map.remove(id);
+                }
+            }
+        });
+        self.edit_draft(id, |draft| {
+            *draft = restored.unwrap_or_else(|| CommentDraft {
+                parent_id,
+                thread_id,
+                ..Default::default()
+            });
+        });
+        self.composer.set(true);
     }
 
     pub(super) fn post_state(self, id: &IssueId) -> CommentPostState {

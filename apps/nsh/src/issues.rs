@@ -1701,7 +1701,6 @@ fn detail_panel(
     let detail = issue_state.detail;
     let comments_open = issue_state.comments_open;
     let comment_options_open = issue_state.comment_options;
-    let comment_composer_open = issue_state.composer;
     let transitions = issue_state.transitions;
     let assignee = issue_state.assignee;
     let request_generation = issue_state.generation;
@@ -2031,6 +2030,27 @@ fn detail_panel(
                     });
                     let reply_target = issue_state.reply_target(issue.id.clone());
                     let comments = std::rc::Rc::new(detail_view.comments.clone());
+                    let menu_issue_id = issue.id.clone();
+                    let menu_comments = comments.clone();
+                    let list_ref = element_ref();
+                    let pending_row = stored(None);
+                    let composer = {
+                        let id = issue.id.clone();
+                        let key = issue.key.to_string();
+                        let comments = comments.clone();
+                        move |slot| {
+                            comments::composer(
+                                context,
+                                id.clone(),
+                                key.clone(),
+                                state.complete,
+                                editor_focus,
+                                comments.clone(),
+                                reply_target,
+                                slot,
+                            )
+                        }
+                    };
                     let content = view()
                         .selectable(true)
                         .flex_col()
@@ -2139,7 +2159,24 @@ fn detail_panel(
                                     move || {
                                         comments_open.set(true);
                                         comments_chevron_rotation.set(90.0);
-                                        comment_composer_open.set(true);
+                                        issue_state.open_composer(&menu_issue_id);
+                                        // Resume can point to an unmounted row in a long thread.
+                                        if let Some(target) = reply_target.get_untracked()
+                                            && let Some(index) = menu_comments
+                                                .iter()
+                                                .position(|row| row.id == target && row.can_reply())
+                                        {
+                                            if list_ref.node().is_some() {
+                                                list_ref.scroll_to_index(
+                                                    index as u32,
+                                                    Percentage(0.0),
+                                                    px(0.),
+                                                    false,
+                                                );
+                                            } else {
+                                                pending_row.replace(Some(index as u32));
+                                            }
+                                        }
                                         editor_focus.request();
                                     },
                                 ))
@@ -2147,25 +2184,23 @@ fn detail_panel(
                         } else {
                             view().into_element()
                         })
-                        .child(comments::composer(
-                            context,
-                            issue.id.clone(),
-                            issue.key.to_string(),
-                            state.complete,
-                            editor_focus,
-                            comments.clone(),
-                            reply_target,
-                        ))
+                        .child(composer(None))
                         .child(dynamic({
                             let reply =
                                 comments::reply_action(issue_state, issue.id.clone(), editor_focus);
+                            let inline = std::rc::Rc::new(move |id| composer(Some(id)));
                             move || {
                                 (state.complete && comments_open.get() && !comments.is_empty())
                                     .then(|| {
                                         rich_content::render_comments(
                                             comments.clone(),
                                             preview_images,
-                                            can_write.get().then(|| reply.clone()),
+                                            Some(rich_content::ReplyControls {
+                                                on_reply: can_write.get().then(|| reply.clone()),
+                                                composer: inline.clone(),
+                                                list_ref,
+                                                pending_row,
+                                            }),
                                         )
                                     })
                             }
@@ -2935,6 +2970,7 @@ mod accessibility_fixture_tests {
         );
         state.edit_draft(&id, |draft| {
             draft.parent_id = Some("10001".into());
+            draft.thread_id = Some("10001".into());
             draft.body = "Draft reply".into();
         });
         publish_lookup(

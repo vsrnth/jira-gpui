@@ -299,10 +299,18 @@ local destination you select.
 The composer accepts nonblank plain text up to 10,000 Unicode scalar values
 and 64 KiB UTF-8. Jira Desk sends the confirmed text as one Jira ADF paragraph.
 Drafts stay in memory for each issue as you switch issues or sections. Use
-**Review comment** to check the text before **Post comment**. To join an
-existing thread, choose **Reply** on its original comment and verify the
-target and text before confirming. Quitting with drafts prompts you to
-discard them or keep editing.
+**Review comment** to check the text before **Post comment**.
+
+Choose **Reply** on the original comment or a reply to write directly
+below it. **Review reply** shows who you’re answering and, for a child
+comment, the original thread where Jira will post your reply. Verify
+the destination and text before choosing **Post reply**.
+
+Close the editor with **×** or press **Escape** while typing. In the
+review dialog, **Escape** returns you to the editor. Choose **Resume draft**
+to continue where you left off. Replies to different comments keep separate
+drafts. To delete one, clear its text and close the editor. Quitting with
+drafts prompts you to discard them or keep editing.
 
 **If a post's outcome is unknown, Jira may already have saved it.** Jira Desk
 keeps the draft and blocks another post until **Refresh issue** succeeds.

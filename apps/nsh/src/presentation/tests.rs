@@ -813,8 +813,13 @@ fn comment_threads_use_recent_activity_then_chronological_replies() {
         rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
         ["10001", "10002", "10004", "10003"]
     );
-    assert!(rows[0].can_reply() && rows[3].can_reply());
-    assert!(!rows[1].can_reply() && !rows[2].can_reply());
+    assert!(rows.iter().all(CommentViewModel::can_reply));
+    for row in &rows[..3] {
+        assert_eq!(
+            comment_thread_root(&detail.comments, &row.id).as_deref(),
+            Some("10001")
+        );
+    }
     assert!(rows[1].is_attached_reply && rows[2].is_attached_reply);
     assert_eq!(
         rows[1].reply_context.as_deref(),
@@ -861,6 +866,7 @@ fn comment_threads_keep_unresolved_rows_and_reject_ambiguous_targets() {
     for row in &rows {
         assert!(seen.insert(&row.body));
         assert!(!row.can_reply());
+        assert_eq!(comment_thread_root(&detail.comments, &row.id), None);
         assert!(!row.is_attached_reply);
         if !matches!(row.id.as_str(), "5" | "not-a-number") {
             assert_eq!(
@@ -868,6 +874,24 @@ fn comment_threads_keep_unresolved_rows_and_reject_ambiguous_targets() {
                 Some("Reply · Original comment unavailable")
             );
         }
+    }
+}
+
+#[test]
+fn invalid_intermediate_comment_keeps_its_children_readable_but_not_replyable() {
+    let mut comments = crate::sample_data::package_comments();
+    comments[2].id = "001".into();
+    comments[0].parent_id = Some("001".into());
+    let detail = IssueDetail::new(
+        IssueDetailCore::new(sample_issues().remove(1), vec![]),
+        comments,
+    );
+    let rows = IssueDetailViewModel::from_domain(&detail, &[]).comments;
+    assert!(rows[0].can_reply());
+    for row in &rows[1..3] {
+        assert!(row.is_attached_reply);
+        assert!(!row.can_reply());
+        assert_eq!(comment_thread_root(&detail.comments, &row.id), None);
     }
 }
 
