@@ -1,6 +1,9 @@
 //! Drafts and post receipts belong to the session and issue, independently
 //! of whether its composer is currently mounted.
+use std::rc::Rc;
+
 use super::*;
+use crate::presentation::CommentViewModel;
 
 fn body_valid(body: &str) -> bool {
     let body = body.trim();
@@ -16,7 +19,7 @@ fn character_count(body: &str) -> String {
     }
 }
 
-/// Only an explicit Write action should move focus. A draft restored by
+/// Only an explicit write or reply action should move focus. A draft restored by
 /// selecting an issue or by a refresh must leave keyboard navigation alone.
 #[derive(Clone, Copy)]
 pub(super) struct EditorFocus {
@@ -48,12 +51,61 @@ impl EditorFocus {
     }
 }
 
+// Do not infer a new destination if a refresh removed a parent or made it ambiguous.
+fn valid_target(detail: &DetailState, id: &IssueId, parent_id: Option<&str>) -> bool {
+    if !detail.complete || detail.issue_id.as_ref() != Some(id) {
+        return false;
+    }
+    let Some(snapshot) = detail.detail.as_ref().filter(|d| &d.core.issue.id == id) else {
+        return false;
+    };
+    let Some(parent_id) = parent_id else {
+        return true;
+    };
+    let mut matches = snapshot.comments.iter().filter(|c| c.id == parent_id);
+    jira_application::parse_comment_parent_id(parent_id).is_some()
+        && matches.next().is_some_and(|c| c.parent_id.is_none())
+        && matches.next().is_none()
+}
+
+pub(super) fn reply_action(
+    state: IssueState,
+    id: IssueId,
+    focus: EditorFocus,
+) -> Rc<dyn Fn(String)> {
+    Rc::new(move |parent_id| {
+        if state.selected.get().as_ref() != Some(&id)
+            || state.post_state(&id) != CommentPostState::Idle
+            || !state
+                .detail
+                .with(|detail| valid_target(detail, &id, Some(&parent_id)))
+        {
+            return;
+        }
+        let same_target = state.drafts.with(|drafts| {
+            drafts
+                .get(&id)
+                .is_some_and(|draft| draft.parent_id.as_ref() == Some(&parent_id))
+        });
+        if same_target {
+            focus.request();
+        } else {
+            // Changing the target remounts the editor and its bound confirmation.
+            focus.pending.replace(true);
+            state.edit_draft(&id, |draft| draft.parent_id = Some(parent_id));
+        }
+        state.composer.set(true);
+    })
+}
+
 pub(super) fn composer(
     context: WorkspaceContext,
     id: IssueId,
     key: String,
     complete: bool,
     focus: EditorFocus,
+    comments: Rc<Vec<CommentViewModel>>,
+    reply_target: Memo<Option<String>>,
 ) -> AnyElement {
     let state = context.issue_state;
     // A different issue finishing a post must not remount the active editor.
@@ -88,22 +140,114 @@ pub(super) fn composer(
                     })
                     .into_element()
             }
-            CommentPostState::Idle => editor(context, id.clone(), &key, focus),
+            CommentPostState::Idle => {
+                let parent_id = reply_target.get();
+                let parent = parent_id
+                    .as_ref()
+                    .and_then(|target| comments.iter().find(|c| &c.id == target && c.can_reply()));
+                editor(context, id.clone(), &key, focus, parent_id, parent)
+            }
         }
     })
     .into_element()
 }
 
-fn editor(context: WorkspaceContext, id: IssueId, key: &str, focus: EditorFocus) -> AnyElement {
+fn excerpt(value: &str) -> String {
+    let mut chars = value.trim().chars();
+    let mut preview: String = chars
+        .by_ref()
+        .take(90)
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect();
+    if chars.next().is_some() {
+        preview.push('…');
+    }
+    preview
+}
+
+fn editor(
+    context: WorkspaceContext,
+    id: IssueId,
+    key: &str,
+    focus: EditorFocus,
+    parent_id: Option<String>,
+    parent: Option<&CommentViewModel>,
+) -> AnyElement {
     let state = context.issue_state;
     let draft_id = id.clone();
     let draft = computed(move || {
-        state
-            .drafts
-            .with(|drafts| drafts.get(&draft_id).cloned().unwrap_or_default())
+        state.drafts.with(|drafts| {
+            drafts
+                .get(&draft_id)
+                .map(|draft| draft.body.clone())
+                .unwrap_or_default()
+        })
     });
     let edit_id = id.clone();
     let post_id = id.clone();
+    let replying = parent_id.is_some();
+    let target_available = !replying || parent.is_some();
+    let review = if replying {
+        "Review reply"
+    } else {
+        "Review comment"
+    };
+    let confirm = if replying {
+        "Post reply"
+    } else {
+        "Post comment"
+    };
+    let (heading, question) = if replying {
+        let cancel_id = id.clone();
+        let (title, preview, question) = match parent {
+            Some(comment) => {
+                let preview = excerpt(&comment.body);
+                let author = excerpt(&comment.author);
+                let question = format!("Post reply to {author} on {key}?\n“{preview}”");
+                (format!("Replying to {author}"), preview, question)
+            }
+            None => (
+                "Original comment unavailable".to_owned(),
+                "Choose another comment or cancel the reply to keep editing as a new comment."
+                    .to_owned(),
+                String::new(),
+            ),
+        };
+        let heading = view()
+            .test_id("issue-reply-context")
+            .flex_col()
+            .gap_1()
+            .child(
+                view()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        text(title)
+                            .min_w(px(0.))
+                            .flex_1()
+                            .font_weight(FontWeight(700)),
+                    )
+                    .child(
+                        issue_action("Cancel reply")
+                            .on_press(move || {
+                                focus.pending.replace(true);
+                                state.edit_draft(&cancel_id, |draft| draft.parent_id = None);
+                            })
+                            .child(text("Cancel reply")),
+                    ),
+            )
+            .child(text(preview).text_size(px(13.)).text_color(SECONDARY_TEXT))
+            .into_element();
+        (heading, question)
+    } else {
+        (
+            text("Add comment")
+                .font_weight(FontWeight(700))
+                .into_element(),
+            format!("Post this comment to {key}?"),
+        )
+    };
     view()
         .test_id("issue-comment-editor")
         .element_ref(&focus.panel)
@@ -115,14 +259,18 @@ fn editor(context: WorkspaceContext, id: IssueId, key: &str, focus: EditorFocus)
         .flex_col()
         .gap_2()
         .pb_2()
-        .child(text("Add comment").font_weight(FontWeight(700)))
+        .child(heading)
         .child(
             input()
                 .test_id("issue-comment-text")
                 .element_ref(&focus.input)
                 .app_class("focus-visible:ring-2 focus-visible:ring-primary")
                 .label("Comment text")
-                .placeholder("Write a Jira comment")
+                .placeholder(if replying {
+                    "Write a reply"
+                } else {
+                    "Write a Jira comment"
+                })
                 .multiline(true)
                 .min_h(px(80.))
                 .border_1()
@@ -130,7 +278,9 @@ fn editor(context: WorkspaceContext, id: IssueId, key: &str, focus: EditorFocus)
                 .rounded_md()
                 .p_2()
                 .value(move || draft.get())
-                .on_change(move |value: &str| state.update_draft(&edit_id, value)),
+                .on_change(move |value: &str| {
+                    state.edit_draft(&edit_id, |draft| value.clone_into(&mut draft.body))
+                }),
         )
         .child(
             text(move || character_count(&draft.get()))
@@ -146,13 +296,13 @@ fn editor(context: WorkspaceContext, id: IssueId, key: &str, focus: EditorFocus)
                 .flex_wrap()
                 .gap_2()
                 .child(confirm_action(
-                    "Review comment".to_owned(),
-                    "Review comment".to_owned(),
-                    format!("Post this comment to {key}?"),
-                    "Post comment",
-                    move || body_valid(&draft.get()),
+                    review.to_owned(),
+                    review.to_owned(),
+                    question,
+                    confirm,
+                    move || target_available && body_valid(&draft.get()),
                     move || draft.get().trim().to_owned(),
-                    move |body| post(context, post_id.clone(), body),
+                    move |body| post(context, post_id.clone(), body, parent_id.clone()),
                 ))
                 .child(confirm_action(
                     "Discard draft".to_owned(),
@@ -162,7 +312,7 @@ fn editor(context: WorkspaceContext, id: IssueId, key: &str, focus: EditorFocus)
                     move || !draft.get().is_empty(),
                     String::new,
                     move |_| {
-                        state.update_draft(&id, "");
+                        state.clear_draft(&id);
                         state.composer.set(false);
                     },
                 )),
@@ -170,7 +320,7 @@ fn editor(context: WorkspaceContext, id: IssueId, key: &str, focus: EditorFocus)
         .into_element()
 }
 
-fn post(context: WorkspaceContext, id: IssueId, body: String) {
+fn post(context: WorkspaceContext, id: IssueId, body: String, parent_id: Option<String>) {
     let state = context.issue_state;
     let generation = state.generation.get();
     let session = context.generation.get();
@@ -178,10 +328,12 @@ fn post(context: WorkspaceContext, id: IssueId, body: String) {
         || state.selected.get().as_ref() != Some(&id)
         || !state
             .detail
-            .with(|detail| detail.complete && detail.issue_id.as_ref() == Some(&id))
-        || !state
-            .drafts
-            .with(|drafts| drafts.get(&id).is_some_and(|draft| draft.trim() == body))
+            .with(|detail| valid_target(detail, &id, parent_id.as_deref()))
+        || !state.drafts.with(|drafts| {
+            drafts
+                .get(&id)
+                .is_some_and(|draft| draft.body.trim() == body && draft.parent_id == parent_id)
+        })
         || state.post_state(&id) != CommentPostState::Idle
     {
         return;
@@ -209,7 +361,7 @@ fn post(context: WorkspaceContext, id: IssueId, body: String) {
     Owner::detached().run(|| {
         spawn(async move {
             let result = workspace
-                .create_comment(id.clone(), body, &CancellationToken::new())
+                .create_comment(id.clone(), body, parent_id, &CancellationToken::new())
                 .await;
             if !finish_post(context, &id, session, result.map(|_| ())) {
                 return;
@@ -276,7 +428,7 @@ fn finish_post(
         );
         return false;
     }
-    state.update_draft(id, "");
+    state.clear_draft(id);
     state.set_post(id, CommentPostState::Idle);
     if state.selected.get().as_ref() == Some(id) {
         state.composer.set(false);
@@ -361,6 +513,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_an_unambiguous_original_on_the_current_issue_can_receive_a_reply() {
+        let issue = crate::sample_data::sample_issues().remove(1);
+        let id = issue.id.clone();
+        let mut state = DetailState {
+            issue_id: Some(id.clone()),
+            complete: true,
+            detail: Some(IssueDetail::new(
+                jira_domain::IssueDetailCore::new(issue, vec![]),
+                crate::sample_data::package_comments(),
+            )),
+            ..Default::default()
+        };
+        assert!(valid_target(&state, &id, Some("10001")));
+        assert!(!valid_target(&state, &id, Some("10002")));
+        assert!(!valid_target(&state, &id, Some("missing")));
+        assert!(!valid_target(
+            &state,
+            &IssueId::new("other").unwrap(),
+            Some("10001")
+        ));
+        let comments = &mut state.detail.as_mut().unwrap().comments;
+        comments.extend(crate::sample_data::package_comments());
+        assert!(!valid_target(&state, &id, Some("10001")));
+    }
+
+    #[test]
     fn review_validates_the_trimmed_preview_in_unicode_characters() {
         assert!(!body_valid("\n\t "));
         assert!(body_valid(&"😀".repeat(MAX_COMMENT_CHARS)));
@@ -400,7 +578,7 @@ mod fixtures {
         assert!(!fetch);
         let cached = detail.clone();
         publish_lookup(state, detail);
-        state.update_draft(&id, "A draft");
+        state.edit_draft(&id, |draft| draft.body = "A draft".to_owned());
         state.composer.set(true);
         let start_id = id.clone();
         let done_id = id.clone();
@@ -496,7 +674,15 @@ mod fixtures {
                     .child(text("End session"))
                     .on_press(move || context.clear_session()),
             )
-            .child(composer(context, id, key, true, EditorFocus::new()))
+            .child(composer(
+                context,
+                id.clone(),
+                key,
+                true,
+                EditorFocus::new(),
+                Rc::new(Vec::new()),
+                state.reply_target(id),
+            ))
     }
 
     fn fixture(root: Root, os: Os) -> nsh_testing::Headless {

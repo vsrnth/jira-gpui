@@ -1318,7 +1318,7 @@ fn create_comment_builder_posts_plain_text_as_safe_adf_without_extra_fields() {
         &Client::new(),
         Url::parse("https://example.atlassian.net/rest/api/3/issue/IX-123/comment").unwrap(),
         &credentials,
-        jira_adapter::comment_create_request_body("<b>hello & goodbye</b>\nsecond"),
+        jira_adapter::comment_create_request_body("<b>hello & goodbye</b>\nsecond", None),
     )
     .build()
     .unwrap();
@@ -1345,7 +1345,7 @@ fn create_comment_builder_posts_plain_text_as_safe_adf_without_extra_fields() {
     let json: serde_json::Value = serde_json::from_slice(body).unwrap();
     assert_eq!(
         json,
-        jira_adapter::comment_create_request_body("<b>hello & goodbye</b>\nsecond")
+        jira_adapter::comment_create_request_body("<b>hello & goodbye</b>\nsecond", None)
     );
     assert!(json.get("visibility").is_none());
     assert!(json.get("properties").is_none());
@@ -1355,7 +1355,7 @@ fn create_comment_builder_posts_plain_text_as_safe_adf_without_extra_fields() {
 #[test]
 fn comment_body_is_trimmed_before_adf_serialization() {
     let body = "  hello\nworld  ".trim();
-    let json = jira_adapter::comment_create_request_body(body);
+    let json = jira_adapter::comment_create_request_body(body, None);
 
     assert_eq!(
         json["body"]["content"][0]["content"][0]["text"],
@@ -1423,6 +1423,7 @@ fn cancelled_comment_creation_is_rejected_before_dispatch() {
         site_id: site,
         locator: IssueLocator::Key(jira_domain::IssueKey::new("IX-123").unwrap()),
         body: "hello".to_owned(),
+        parent_id: None,
     };
     let cancellation = CancellationToken::new();
     cancellation.cancel();

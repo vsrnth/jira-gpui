@@ -9,7 +9,7 @@ const sizes = [
   [1020, 800],
   [720, 900],
 ] as const;
-const scenarios = ["issues", "wide", "comments", "activity", "team", "settings"] as const;
+const scenarios = ["issues", "wide", "comments", "threads", "reply-menu", "activity", "team", "settings"] as const;
 const draft = "Local fixture draft. Check wrapping and keep this text while resizing.";
 
 for (const scenario of scenarios) {
@@ -26,6 +26,14 @@ for (const scenario of scenarios) {
 
     let ready: string;
     switch (scenario) {
+      case "reply-menu":
+        await app.press("id:issue-row-DESK-176");
+        ready = "text:Reply · Original comment unavailable";
+        break;
+      case "threads":
+        await app.press("id:issue-row-DESK-179");
+        ready = "text:Can we test the AppImage on a clean Wayland session?";
+        break;
       case "activity":
         await app.press("id:nav-updates");
         await app.press("id:update-select-issue >> nth=0");
@@ -65,18 +73,38 @@ for (const scenario of scenarios) {
         if (scenario === "team") {
           await app.waitFor("id:team-issue-detail >> text:/^Last updated 1d ago · /");
         }
+        if (scenario === "threads" || scenario === "reply-menu" || (scenario === "comments" && width <= 1020)) {
+          // Reveal the entire conversation, or the draft below stacked metadata.
+          await app.scroll("id:issue-detail-heading", scenario === "comments" ? height : 5000);
+          // NSH's 700 ms hold + 300 ms scrollbar fade use real display time.
+          await new Promise<void>((resolve) => setTimeout(resolve, 1100));
+        }
         if (scenario === "comments") {
-          if (width <= 1020) {
-            // Stacked metadata pushes the draft below the fold.
-            await app.scroll("id:issue-detail-heading", height);
-            // NSH's 700 ms hold + 300 ms scrollbar fade use real display time.
-            await new Promise<void>((resolve) => setTimeout(resolve, 1100));
-          }
           expect(app.value("label:Comment text")).toBe(draft);
+        }
+        if (scenario === "reply-menu") {
+          await app.press("id:issue-comment-options-toggle");
+          await app.waitFor("id:issue-comment-options-menu");
         }
         const name = `${scenario}-${theme}-${width}x${height}.png`;
         await app.screenshot(`../../target/ui-review/native/staging/${name}`);
+        if (scenario === "reply-menu") await app.keyboard.press("escape");
       }
+    }
+    if (scenario === "threads") {
+      await app.rightClick(ready);
+      expect(app.menu()?.some((item) => item.label === "Copy comment" && !item.disabled)).toBe(true);
+      await app.closeMenu();
+      // The last viewport is a narrow, single-pane reader. Exercise the
+      // confirmation flow without ever accepting a remote write.
+      await app.press("label:Reply to Devon Park");
+      await app.waitFor("id:issue-reply-context");
+      await app.type("label:Comment text", draft);
+      await app.press("label:Review reply");
+      await app.waitFor("id:issue-confirmation");
+      await app.press("id:issue-confirm-cancel");
+      await app.waitFor("id:issue-reply-context");
+      expect(app.value("label:Comment text")).toBe(draft);
     }
     expect(app.requests()).toEqual([]);
   }, 90_000);

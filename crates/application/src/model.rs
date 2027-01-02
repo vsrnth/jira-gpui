@@ -98,6 +98,8 @@ pub struct AddCommentRequest {
     pub site_id: JiraSiteId,
     pub locator: IssueLocator,
     pub body: String,
+    /// The confirmed root comment for a reply, or None for a new thread.
+    pub parent_id: Option<String>,
 }
 
 /// A bounded search for users that Jira permits as assignees on an issue.

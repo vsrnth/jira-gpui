@@ -34,6 +34,9 @@ impl Thread {
                 comment.author,
                 comment.created
             );
+            if let Some(context) = &comment.reply_context {
+                heading.push_str(&format!(" · {context}"));
+            }
             if let Some(updated) = &comment.updated {
                 heading.push_str(&format!(" · Edited {updated}"));
             }

@@ -44,7 +44,7 @@ for the authenticated account; the workspace trusts that user-set membership
 and infers project labels from returned issue snapshots. A successful first
 refresh is a quiet baseline. Later polls compare normalized snapshots and
 persist deterministic update events. Issue lists follow Jira `updated_at`
-newest first, while issue-detail comments render newest first.
+newest first.
 
 The live Native Shell root and platform options share the packaged
 `dev.jiradesk.JiraDesk` identity. The shell owns window restoration, tray and
@@ -83,8 +83,11 @@ correction.
 Selection can reuse a fresh in-memory detail snapshot by issue ID. A separate
 cancellable detail request loads the description, all bounded comment pages
 and attachment metadata. Remote key lookups bypass the ID cache.
-Comments are ordered newest first for display. Full comment bodies remain in
-memory only; local update metadata stores only a bounded display excerpt.
+The Jira adapter normalizes optional numeric or string `parentId` values to
+comment ID strings. After pagination, the reader groups replies under their
+parents, orders threads by most recent activity and shows replies oldest
+first. Comments without a resolvable parent stay visible. Full comment bodies
+remain in memory only. Local update metadata stores only a bounded display excerpt.
 Description media is resolved conservatively: only a unique alt/filename
 match, or the one-media/one-image case, can trigger an authenticated Jira
 thumbnail read. Jira's documented REST surface does not provide a supported
@@ -179,6 +182,9 @@ uncertain result keeps another post blocked until a fresh detail read succeeds.
 Reopening cached data or a failed refresh cannot release the guard.
 
 The composer serializes confirmed plain text as one safe Jira ADF paragraph.
+Replies use the same comment creation port with a numeric `parentId`. A
+missing or mismatched parent in a reply receipt triggers the same refresh
+guard as any other uncertain write.
 Issue controls show the assignee, transition or watch change for confirmation.
 Watch controls read and change only the authenticated account's watch state.
 

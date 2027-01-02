@@ -7,6 +7,28 @@ use crate::{AddCommentRequest, ApplicationError, CancellationToken, JiraCommentW
 pub const MAX_COMMENT_CHARS: usize = 10_000;
 pub const MAX_COMMENT_BYTES: usize = 64 * 1024;
 
+/// Only canonical positive decimal IDs can be sent as Jira's numeric
+/// `parentId` without changing the identity of the selected comment.
+pub fn parse_comment_parent_id(id: &str) -> Option<u64> {
+    if !matches!(id.as_bytes().first(), Some(b'1'..=b'9')) {
+        return None;
+    }
+    id.parse().ok()
+}
+
+impl AddCommentRequest {
+    /// Never silently downgrade an invalid reply to a top-level comment.
+    pub fn parent_number(&self) -> Result<Option<u64>, ApplicationError> {
+        self.parent_id
+            .as_deref()
+            .map(|id| {
+                parse_comment_parent_id(id)
+                    .ok_or_else(|| ApplicationError::invalid_input("invalid parent comment ID"))
+            })
+            .transpose()
+    }
+}
+
 /// Application orchestration for explicitly confirmed Jira comment creation.
 #[derive(Clone)]
 pub struct CommentService {
@@ -27,8 +49,17 @@ impl CommentService {
         cancellation: &CancellationToken,
     ) -> Result<IssueComment, ApplicationError> {
         validate_body(&request.body)?;
+        request.parent_number()?;
         cancellation.check()?;
-        self.writer.create_comment(&request, cancellation).await
+        let created = self.writer.create_comment(&request, cancellation).await?;
+        if created.parent_id != request.parent_id {
+            // The comment may already exist, even if Jira omitted or ignored parentId.
+            return Err(ApplicationError::new(
+                crate::ErrorKind::UnknownOutcome,
+                "Jira did not confirm the comment thread",
+            ));
+        }
+        Ok(created)
     }
 }
 
@@ -121,6 +152,58 @@ mod tests {
             site_id: JiraSiteId::new("site").expect("site"),
             locator: IssueLocator::Key(IssueKey::new("IX-123").expect("key")),
             body: body.to_owned(),
+            parent_id: None,
+        }
+    }
+
+    #[test]
+    fn rejects_noncanonical_or_invalid_reply_target_before_dispatch() {
+        let writer = FakeWriter::success();
+        let service = CommentService::new(Arc::new(writer.clone()));
+        for id in [
+            "",
+            "0",
+            "+2",
+            "02",
+            "-2",
+            "1.2",
+            " 2",
+            "2\n",
+            "18446744073709551616",
+        ] {
+            let mut reply = request("hello");
+            reply.parent_id = Some(id.into());
+            let error = block_on(service.create(reply, &CancellationToken::new()))
+                .expect_err("invalid parent");
+            assert_eq!(error.kind(), crate::ErrorKind::InvalidInput);
+        }
+        assert_eq!(writer.calls(), 0);
+    }
+
+    #[test]
+    fn replies_dispatch_once_and_require_a_matching_parent_receipt() {
+        for returned in [None, Some("11"), Some("12")] {
+            let writer = FakeWriter::success();
+            writer
+                .result
+                .lock()
+                .expect("receipt")
+                .as_mut()
+                .expect("comment")
+                .parent_id = returned.map(String::from);
+            let service = CommentService::new(Arc::new(writer.clone()));
+            let mut reply = request("hello");
+            reply.parent_id = Some("12".into());
+            let result = block_on(service.create(reply.clone(), &CancellationToken::new()));
+            assert_eq!(*writer.observed.lock().expect("requests"), [reply]);
+            if returned == Some("12") {
+                assert_eq!(result.expect("reply").parent_id.as_deref(), returned);
+            } else {
+                assert_eq!(
+                    result.expect_err("wrong thread").kind(),
+                    crate::ErrorKind::UnknownOutcome
+                );
+            }
         }
     }
 

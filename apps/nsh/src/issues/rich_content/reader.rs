@@ -9,6 +9,7 @@ pub(super) struct Reader {
     pub key: String,
     pub summary: String,
     pub data: IssueDetailViewModel,
+    pub image_labels: HashMap<String, String>,
     pub url: Option<String>,
 }
 
@@ -160,18 +161,6 @@ fn window_body(reader: Rc<Reader>, images: Signal<Vec<(String, ImageSrc)>>) -> A
             .min_w(px(0.0))
             .into_element(),
     };
-    let docs = data
-        .rich_description
-        .iter()
-        .chain(data.comments.iter().filter_map(|c| c.rich_body.as_ref()))
-        .collect::<Vec<_>>();
-    let labels = image_ids(&docs)
-        .into_iter()
-        .map(|(id, filename, alt, ..)| {
-            let name = image_accessible_name(alt.as_deref(), &filename, &id);
-            (id, name)
-        })
-        .collect();
     view()
         .test_id("issue-reader-window")
         .flex_1()
@@ -209,8 +198,12 @@ fn window_body(reader: Rc<Reader>, images: Signal<Vec<(String, ImageSrc)>>) -> A
                         section_heading(format!("Comments ({})", data.comments.len()))
                             .tabular_nums(),
                     )
-                    .child(render_comments(Rc::new(data.comments.clone()), images))
-                    .child(render_gallery(images, labels)),
+                    .child(render_comments(
+                        Rc::new(data.comments.clone()),
+                        images,
+                        None,
+                    ))
+                    .child(render_gallery(images, reader.image_labels.clone())),
             ),
         )
         .into_element()

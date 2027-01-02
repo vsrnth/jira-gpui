@@ -20,8 +20,8 @@ pub enum JiraCodecError {
 }
 
 /// Encodes Jira's comment-create body as plain text in a minimal ADF document.
-pub fn comment_create_request_body(text: &str) -> Value {
-    json!({
+pub fn comment_create_request_body(text: &str, parent_id: Option<u64>) -> Value {
+    let mut document = json!({
         "body": {
             "type": "doc",
             "version": 1,
@@ -33,7 +33,11 @@ pub fn comment_create_request_body(text: &str) -> Value {
                 }]
             }]
         }
-    })
+    });
+    if let Some(parent_id) = parent_id {
+        document["parentId"] = parent_id.into();
+    }
+    document
 }
 
 /// Encodes Jira's assignee body. `null` explicitly clears the assignee and must not be omitted.
@@ -158,7 +162,7 @@ mod tests {
 
     #[test]
     fn comment_create_codec_preserves_plain_text_and_exact_adf_shape() {
-        let body = comment_create_request_body("<b>hello & goodbye</b>\nsecond \"line\"");
+        let body = comment_create_request_body("<b>hello & goodbye</b>\nsecond \"line\"", None);
         assert_eq!(
             body,
             json!({
@@ -179,6 +183,13 @@ mod tests {
         assert!(serialized.contains("\\\"line\\\""));
         assert!(!serialized.contains("visibility"));
         assert!(!serialized.contains("properties"));
+    }
+
+    #[test]
+    fn reply_adds_only_a_numeric_parent_id_to_the_comment_document() {
+        let mut expected = comment_create_request_body("Reply", None);
+        expected["parentId"] = json!(20001);
+        assert_eq!(comment_create_request_body("Reply", Some(20001)), expected);
     }
 
     #[test]
@@ -208,12 +219,14 @@ mod tests {
     fn created_comment_codec_decodes_adf_into_the_public_domain_comment() {
         let body = br#"{
             "id": "20001",
+            "parentId": 10001,
             "author": {"accountId": "557058:commenter", "displayName": "Asha", "active": true},
             "body": {"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Created & approved"}]}]},
             "created": "2026-08-16T10:00:00.000+0000"
         }"#;
         let comment = decode_created_comment_response(body).expect("created comment");
         assert_eq!(comment.id.as_str(), "20001");
+        assert_eq!(comment.parent_id.as_deref(), Some("10001"));
         assert_eq!(comment.body, "Created & approved");
         assert_eq!(
             comment

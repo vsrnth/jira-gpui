@@ -64,6 +64,9 @@ impl IssueCommentAuthor {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueComment {
     pub id: String,
+    /// Jira's parent comment, when available. Older snapshots contain flat comments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub author: Option<IssueCommentAuthor>,
     pub body: String,
     /// Structured comment body; old cached comments may only contain `body`.
@@ -123,6 +126,7 @@ impl IssueComment {
     ) -> Result<Self, DomainError> {
         Ok(Self {
             id: validate_text(id.into(), "comment id", 255)?,
+            parent_id: None,
             author,
             body: validate_text(body.into(), "comment body", MAX_DETAIL_TEXT)?,
             rich_body: None,
@@ -178,6 +182,32 @@ mod tests {
     use super::*;
     use crate::{Issue, IssueId, JiraSiteId};
     use time::macros::datetime;
+
+    #[test]
+    fn old_comment_snapshots_are_flat_and_replies_round_trip() {
+        let mut comment = IssueComment::new(
+            "2",
+            None,
+            "Reply",
+            datetime!(2026-01-02 00:00 UTC),
+            None,
+            Vec::new(),
+        )
+        .expect("comment");
+        let old = serde_json::to_value(&comment).expect("flat comment");
+        assert!(old.get("parent_id").is_none());
+        assert_eq!(
+            serde_json::from_value::<IssueComment>(old).expect("legacy comment"),
+            comment
+        );
+
+        comment.parent_id = Some("1".into());
+        let snapshot = serde_json::to_value(&comment).expect("reply");
+        assert_eq!(
+            serde_json::from_value::<IssueComment>(snapshot).expect("restored reply"),
+            comment
+        );
+    }
 
     #[test]
     fn builds_validated_issue_detail_with_comments_and_attachment_metadata() {

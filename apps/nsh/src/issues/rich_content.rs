@@ -4,11 +4,13 @@ mod find;
 mod reader;
 mod viewer;
 
-use std::{rc::Rc, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use jira_domain::{RichBlock, RichInline, RichMark, RichTextDocument};
 use nsh_base::text_view::{MarkdownOptions, TextViewLinkPressEvent, TextViewLinks, text_view};
+use nsh_core::desktop::MenuRole;
 use nsh_core::element::ImageSrc;
+use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
 use url::Url;
 
@@ -20,6 +22,7 @@ pub(super) fn reader_tools(
     generation: Signal<u64>,
     site_label: Signal<String>,
     detail_view: &crate::presentation::IssueDetailViewModel,
+    image_labels: &HashMap<String, String>,
 ) -> AnyElement {
     let issue = &detail.core.issue;
     let url = reader::browse_url(&site_label.get(), issue.key.as_str());
@@ -28,6 +31,7 @@ pub(super) fn reader_tools(
             key: issue.key.to_string(),
             summary: issue.summary.clone(),
             data: detail_view.clone(),
+            image_labels: image_labels.clone(),
             url,
         }),
         Some(reader::Launcher { images, generation }),
@@ -51,13 +55,28 @@ fn tool_button(label: &'static str, id: &'static str, action: impl Fn() + 'stati
         .into_element()
 }
 
-pub(super) fn copy_comment(body: String) -> AnyElement {
-    tool_button("Copy comment", "issue-copy-comment", move || {
-        drop(set_clipboard_text(body.clone()))
-    })
-}
-
-fn comment_row(comment: &CommentViewModel, images: Signal<Vec<(String, ImageSrc)>>) -> AnyElement {
+fn comment_row(
+    comment: &CommentViewModel,
+    images: Signal<Vec<(String, ImageSrc)>>,
+    on_reply: Option<&Rc<dyn Fn(String)>>,
+) -> AnyElement {
+    let reply = on_reply.filter(|_| comment.can_reply()).map(|callback| {
+        let callback = callback.clone();
+        let id = comment.id.clone();
+        nsh_base::button()
+            .test_id(&format!("issue-comment-reply-{id}"))
+            .accessibility_label(format!("Reply to {}", comment.author))
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .app_class("hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary")
+            .on_press(move || callback(id.clone()))
+            .child(
+                text("Reply")
+                    .text_size(px(12.0))
+                    .text_color(move || nsh_base::theme().primary),
+            )
+    });
     let body = comment
         .rich_body
         .as_ref()
@@ -70,7 +89,28 @@ fn comment_row(comment: &CommentViewModel, images: Signal<Vec<(String, ImageSrc)
                 .line_height(nsh_core::LineHeight::Multiple(1.5))
                 .into_element()
         });
-    view()
+    let plain_text = comment.body.clone();
+    let copy_comment = MenuItem::new("Copy comment")
+        .on_select(move || drop(set_clipboard_text(plain_text.clone())));
+    let row = view()
+        .test_id(&format!("issue-comment-row-{}", comment.id))
+        .role(AccessibilityRole::Group)
+        .label(match &comment.reply_context {
+            Some(context) => format!("{} · {context}", comment.author),
+            None => format!("Comment by {}", comment.author),
+        })
+        .on_context_menu(move |event: &ContextMenuEvent| {
+            // A row menu replaces the desktop's selection menu. Keep its native commands.
+            drop(popup_menu_at(
+                vec![
+                    MenuItem::role(MenuRole::Copy),
+                    MenuItem::role(MenuRole::SelectAll),
+                    MenuItem::separator(),
+                    copy_comment.clone(),
+                ],
+                event.page_position,
+            ));
+        })
         .flex_col()
         .w_full()
         .min_w(px(0.0))
@@ -85,14 +125,24 @@ fn comment_row(comment: &CommentViewModel, images: Signal<Vec<(String, ImageSrc)
                 .items_center()
                 .gap_1()
                 .child(
-                    text(comment.author.clone())
-                        .font_weight(FontWeight(600))
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
                         .flex_1()
-                        .min_w(px(0.0)),
+                        .min_w(px(120.0))
+                        .gap_1()
+                        .child(text(comment.author.clone()).font_weight(FontWeight(600)))
+                        .child(text(comment.created.clone()).text_size(px(12.0))),
                 )
-                .child(text(comment.created.clone()).text_size(px(12.0)))
-                .child(copy_comment(comment.body.clone())),
+                .child(reply),
         )
+        .child(comment.reply_context.as_ref().map(|context| {
+            text(context.clone())
+                .text_size(px(12.0))
+                .text_color(crate::layout::SECONDARY_TEXT)
+        }))
         .child(body)
         .child(
             comment
@@ -100,12 +150,29 @@ fn comment_row(comment: &CommentViewModel, images: Signal<Vec<(String, ImageSrc)
                 .as_ref()
                 .map(|updated| text(format!("Edited {updated}")).text_size(px(12.0))),
         )
-        .into_element()
+        .into_element();
+    if comment.is_attached_reply {
+        view()
+            .pl_3()
+            .min_w(px(0.0))
+            .w_full()
+            .child(
+                view()
+                    .border_l(px(2.0))
+                    .border_color(move || nsh_base::theme().border)
+                    .pl_1()
+                    .child(row),
+            )
+            .into_element()
+    } else {
+        row
+    }
 }
 
 pub(super) fn render_comments(
     comments: Rc<Vec<CommentViewModel>>,
     images: Signal<Vec<(String, ImageSrc)>>,
+    on_reply: Option<Rc<dyn Fn(String)>>,
 ) -> AnyElement {
     // Keep small threads mounted for native selection across the entire thread.
     // Larger snapshots use the enclosing issue scroll view, never a nested scroller.
@@ -113,13 +180,18 @@ pub(super) fn render_comments(
         return view()
             .flex_col()
             .gap_2()
-            .children(comments.iter().map(|comment| comment_row(comment, images)))
+            .children(
+                comments
+                    .iter()
+                    .map(|comment| comment_row(comment, images, on_reply.as_ref())),
+            )
             .into_element();
     }
     let count = comments.len();
     list(count, move |position| {
         let comments = comments.clone();
-        dynamic(move || comment_row(&comments[position.index()], images))
+        let on_reply = on_reply.clone();
+        dynamic(move || comment_row(&comments[position.index()], images, on_reply.as_ref()))
     })
     .test_id("issue-comment-thread")
     .keys(move || 0..count)
@@ -226,6 +298,24 @@ pub(super) fn image_ids(
         }
     }
     output
+}
+
+/// Use the same source order as the bounded image loader, even when replies move.
+pub(super) fn image_labels(detail: &jira_domain::IssueDetail) -> HashMap<String, String> {
+    let docs = detail
+        .core
+        .issue
+        .rich_description
+        .iter()
+        .chain(detail.comments.iter().filter_map(|c| c.rich_body.as_ref()))
+        .collect::<Vec<_>>();
+    image_ids(&docs)
+        .into_iter()
+        .map(|(id, filename, alt, ..)| {
+            let name = image_accessible_name(alt.as_deref(), &filename, &id);
+            (id, name)
+        })
+        .collect()
 }
 
 pub(super) fn render_gallery(

@@ -1227,6 +1227,31 @@ fn maps_comment_page_and_calculates_next_start_without_exposing_visibility_json(
 }
 
 #[test]
+fn comment_page_preserves_numeric_and_string_parent_ids_and_ignores_broken_links() {
+    use serde_json::json;
+    let mut fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/comments-page.json"))
+            .expect("fixture");
+    for (parent, expected) in [
+        (json!(20001), Some("20001")),
+        (json!("20001"), Some("20001")),
+        (json!(null), None),
+        (json!(0), None),
+        (json!(-1), None),
+        (json!(2.5), None),
+        (json!(""), None),
+        (json!({"id": 20001}), None),
+    ] {
+        fixture["comments"][1]["parentId"] = parent;
+        let page = serde_json::from_value(fixture.clone()).expect("comment page");
+        let mapped = IssueMapper.map_comment_page(page).expect("mapped comments");
+        assert_eq!(mapped.comments[0].parent_id, None);
+        assert_eq!(mapped.comments[1].parent_id.as_deref(), expected);
+        assert_eq!(mapped.comments[1].body, "Second");
+    }
+}
+
+#[test]
 fn maps_comment_media_only_against_the_detail_attachment_catalog() {
     let attachment = AttachmentMetadata::new("10001", "comment-image.png", 2048, Some("image/png"))
         .expect("attachment metadata");

@@ -1588,13 +1588,13 @@ fn issue_section_trigger(
 fn comment_options_row(
     label: impl Fn() -> &'static str + Copy + 'static,
     id: &'static str,
-    enabled: bool,
+    enabled: impl Fn() -> bool + Copy + 'static,
     action: impl Fn() + 'static,
 ) -> AnyElement {
     nsh_base::menu_item()
         .test_id(id)
         .accessibility_label(move || Some(label().into()))
-        .disabled(!enabled)
+        .disabled(move || !enabled())
         .w_full()
         .min_h(px(36.0))
         .px_3()
@@ -1603,7 +1603,7 @@ fn comment_options_row(
         .items_start()
         .justify_center()
         .text_color(move || {
-            if enabled {
+            if enabled() {
                 nsh_base::theme().foreground
             } else {
                 nsh_base::theme().muted_foreground
@@ -1613,14 +1613,19 @@ fn comment_options_row(
             "hover:bg-muted active:bg-border focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60",
         )
         .child(text(label))
-        .on_select(action)
+        .on_select(move || {
+            if enabled() {
+                action();
+            }
+        })
         .into_element()
 }
 
 fn comment_options_menu(
     open: Signal<bool>,
     comments_open: Signal<bool>,
-    write_enabled: bool,
+    write_enabled: Memo<bool>,
+    reply_target: Memo<Option<String>>,
     view_action: impl Fn() + 'static,
     write_action: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -1634,7 +1639,8 @@ fn comment_options_menu(
         .align(Align::End)
         .margin(px(8.0))
         .offset(px(4.0))
-        .popup_class(Some("rounded-md border border-border bg-background shadow-lg".into()))
+        // Concentric with the 6pt menu rows, 4pt padding and 1pt border.
+        .popup_class(Some("rounded-[11px] border border-border bg-background shadow-lg".into()))
         .trigger(
             view()
                 .test_id("issue-comment-options-toggle")
@@ -1665,13 +1671,13 @@ fn comment_options_menu(
                         "Show comments and attachments"
                     },
                     "issue-comment-view",
-                    true,
+                    || true,
                     view_action,
                 ))
                 .child(comment_options_row(
-                    || "Write comment",
+                    move || if reply_target.get().is_some() { "Resume reply" } else { "Write comment" },
                     "issue-comment-write",
-                    write_enabled,
+                    move || write_enabled.get(),
                     write_action,
                 )),
         )
@@ -1925,34 +1931,7 @@ fn detail_panel(
                     } else {
                         view().into_element()
                     };
-                    let image_docs = std::iter::once(issue.rich_description.as_ref())
-                        .chain(
-                            detail_view
-                                .comments
-                                .iter()
-                                .map(|comment| comment.rich_body.as_ref()),
-                        )
-                        .flatten()
-                        .collect::<Vec<_>>();
-                    let image_labels = rich_content::image_ids(&image_docs)
-                        .into_iter()
-                        .map(|(id, filename, alt_text, _, _)| {
-                            let label = alt_text
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|alt| !alt.is_empty())
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| {
-                                    let filename = filename.trim();
-                                    if filename.is_empty() {
-                                        format!("Jira image {id}")
-                                    } else {
-                                        filename.to_owned()
-                                    }
-                                });
-                            (id, label)
-                        })
-                        .collect();
+                    let image_labels = rich_content::image_labels(&issue_detail);
                     let rich_description = issue.rich_description.clone();
                     let fallback_description = issue.description_text.clone();
                     let description_section = move || {
@@ -2040,6 +2019,13 @@ fn detail_panel(
                         }
                     });
                     let editor_focus = comments::EditorFocus::new();
+                    let comment_issue_id = issue.id.clone();
+                    let can_write = computed(move || {
+                        (workspace.get().is_some() || cfg!(feature = "ui-automation"))
+                            && issue_state.post_state(&comment_issue_id) == CommentPostState::Idle
+                    });
+                    let reply_target = issue_state.reply_target(issue.id.clone());
+                    let comments = std::rc::Rc::new(detail_view.comments.clone());
                     let content = view()
                         .selectable(true)
                         .flex_col()
@@ -2074,6 +2060,7 @@ fn detail_panel(
                                             session_generation,
                                             context.site_label,
                                             &detail_view,
+                                            &image_labels,
                                         )),
                                 )
                                 .child(
@@ -2134,7 +2121,8 @@ fn detail_panel(
                                 .child(comment_options_menu(
                                     comment_options_open,
                                     comments_open,
-                                    workspace.get().is_some() || cfg!(feature = "ui-automation"),
+                                    can_write,
+                                    reply_target,
                                     move || {
                                         let open = !comments_open.get();
                                         comments_open.set(open);
@@ -2160,15 +2148,19 @@ fn detail_panel(
                             issue.key.to_string(),
                             state.complete,
                             editor_focus,
+                            comments.clone(),
+                            reply_target,
                         ))
                         .child(dynamic({
-                            let comments = std::rc::Rc::new(detail_view.comments.clone());
+                            let reply =
+                                comments::reply_action(issue_state, issue.id.clone(), editor_focus);
                             move || {
                                 (state.complete && comments_open.get() && !comments.is_empty())
                                     .then(|| {
                                         rich_content::render_comments(
                                             comments.clone(),
                                             preview_images,
+                                            can_write.get().then(|| reply.clone()),
                                         )
                                     })
                             }
@@ -2915,7 +2907,95 @@ mod accessibility_fixture_tests {
 
     #[component]
     fn CommentOptionsFixture() -> impl IntoElement {
-        comment_options_menu(signal(false), signal(false), false, || {}, || {})
+        comment_options_menu(
+            signal(false),
+            signal(false),
+            computed(|| false),
+            computed(|| None),
+            || {},
+            || {},
+        )
+    }
+
+    #[component]
+    fn ReplyMenuFixture() -> impl IntoElement {
+        let context = WorkspaceContext::new();
+        let state = context.issue_state;
+        let issue = crate::sample_data::sample_issues().remove(1);
+        let id = issue.id.clone();
+        let snapshot = IssueDetail::new(
+            jira_domain::IssueDetailCore::new(issue, vec![]),
+            crate::sample_data::package_comments(),
+        );
+        state.edit_draft(&id, |draft| {
+            draft.parent_id = Some("10001".into());
+            draft.body = "Draft reply".into();
+        });
+        publish_lookup(
+            state,
+            initial_issue_detail_state(id.clone(), Some((snapshot, true)), None).0,
+        );
+        // Drive the receipt states with the fixture clock while the menu stays open.
+        spawn(async move {
+            let error = |unknown| CommentPostState::Error {
+                issue_id: id.clone(),
+                message: "Posting failed".into(),
+                unknown,
+            };
+            for post in [
+                CommentPostState::Posting {
+                    issue_id: id.clone(),
+                },
+                error(false),
+                error(true),
+                CommentPostState::Idle,
+            ] {
+                timer(std::time::Duration::from_secs(1)).await;
+                state.set_post(&id, post);
+            }
+        });
+        detail_panel(
+            context,
+            computed(|| false),
+            signal(false),
+            signal(false),
+            signal(String::new()),
+        )
+    }
+
+    #[test]
+    fn comment_options_track_reply_availability_while_open() -> Result<(), String> {
+        for os in [nsh_core::platform::Os::MacOs, nsh_core::platform::Os::Linux] {
+            let mut config = EngineConfig::new(windowed_root::<ReplyMenuFixture>());
+            config.environment.os = os;
+            config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+            config.viewport = Size::new(px(720.), px(1100.));
+            config.environment.window = config.viewport;
+            let mut app = crate::ui_test::start(config).expect("local reply fixture");
+            app.wait_for("label:Comment options")?;
+            app.press("label:Comment options")?;
+            app.wait_for("label:Resume reply")?;
+            assert!(app.screen().enabled("label:Resume reply")?);
+            for status in [
+                "text:Posting comment…",
+                "label:Edit comment after failure",
+                "id:issue-comment-refresh",
+            ] {
+                app.wait_for(status)?;
+                assert!(!app.screen().enabled("label:Resume reply")?);
+                assert!(app.press("label:Resume reply").is_err());
+                assert!(app.screen().enabled("id:issue-comment-view")?);
+                assert!(!app.screen().matches("id:issue-comment-reply-10001")?);
+            }
+            app.wait_for("id:issue-comment-reply-10001")?;
+            assert!(app.screen().enabled("label:Resume reply")?);
+            app.press("label:Resume reply")?;
+            assert_eq!(
+                app.screen().input_text("label:Comment text")?,
+                Some("Draft reply")
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -3237,6 +3317,13 @@ mod accessibility_fixture_tests {
             .expect("menu has a stable layout node");
         assert!(menu.bounds.origin.x.0 >= 0.0);
         assert!(menu.bounds.origin.x.0 + menu.bounds.size.width.0 <= 320.0);
+        let popup = app
+            .screen()
+            .view_style("role:menu")
+            .expect("menu style")
+            .expect("popup");
+        assert_eq!(popup.border_widths, [px(1.0); 4]);
+        assert_eq!(popup.corner_radii, [px(11.0); 4]);
         for id in ["issue-comment-view", "issue-comment-write"] {
             let row = app
                 .screen()
@@ -3244,6 +3331,8 @@ mod accessibility_fixture_tests {
                 .into_iter()
                 .find(|node| node.test_id.as_deref() == Some(id))
                 .expect("menu action row has a stable layout node");
+            assert_eq!(row.corners, [px(6.0); 4]);
+            assert_eq!(row.bounds.left() - menu.bounds.left(), px(4.0));
             assert!(row.bounds.origin.y.0 >= menu.bounds.origin.y.0);
             assert!(
                 row.bounds.origin.y.0 + row.bounds.size.height.0

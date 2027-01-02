@@ -122,6 +122,81 @@ fn review_draft(app: &mut Headless) -> Result<(), String> {
 }
 
 #[test]
+fn reply_keeps_its_parent_through_navigation_and_confirm_cancel() -> Result<(), String> {
+    both_desktop_profiles(|os| workspace(os, review_reply))
+}
+
+fn review_reply(app: &mut Headless) -> Result<(), String> {
+    const DRAFT: &str = "I can test this on Fedora.";
+    const TARGET: &str = "id:issue-reply-context >> text:Replying to Devon Park";
+    app.press(PACKAGE)?;
+    app.scroll("id:issue-detail-heading", px(5000.0))?;
+    app.press("label:Reply to Devon Park")?;
+    app.wait_for(TARGET)?;
+    inside(app, "issue-reply-context", WIDTH, HEIGHT);
+    assert!(!app.screen().enabled("label:Review reply")?);
+    app.type_text("label:Comment text", DRAFT)?;
+    app.press(FEED)?;
+    assert!(!app.screen().matches("id:issue-comment-editor")?);
+    app.press(PACKAGE)?;
+    app.wait_for(TARGET)?;
+    app.press("id:nav-updates")?;
+    app.wait_for("id:updates-toolbar")?;
+    app.press("id:nav-issues")?;
+    app.wait_for(TARGET)?;
+    assert_eq!(app.screen().input_text("label:Comment text")?, Some(DRAFT));
+    app.press("label:Review reply")?;
+    app.wait_for("id:issue-confirmation")?;
+    assert!(app.screen().matches("label:Post reply to Devon Park on DESK-179?\n“Can we test the AppImage on a clean Wayland session?”")?);
+    assert!(
+        app.screen()
+            .matches(&format!("id:issue-confirmation >> text:{DRAFT}"))?
+    );
+    inside(app, "issue-confirmation", WIDTH, HEIGHT);
+    inside(app, "issue-confirm-accept", WIDTH, HEIGHT);
+    app.press("id:issue-confirm-cancel")?;
+    app.wait_for(TARGET)?;
+    app.press("label:Cancel reply")?;
+    assert!(!app.screen().matches("id:issue-reply-context")?);
+    assert_eq!(app.screen().input_text("label:Comment text")?, Some(DRAFT));
+    app.press("label:Review comment")?;
+    app.wait_for("label:Post this comment to DESK-179?")?;
+    app.press("id:issue-confirm-cancel")?;
+    Ok(())
+}
+
+#[test]
+fn reply_targets_remain_clear_when_switching_threads_in_a_narrow_reader() -> Result<(), String> {
+    both_desktop_profiles(|os| {
+        let mut app = start(windowed_root::<CompactRoot>(), 320.0, HEIGHT, os);
+        app.wait_for(PACKAGE)?;
+        app.press(PACKAGE)?;
+        for (author, key, draft) in [("Devon Park", "x", "x"), ("Amina Yusuf", "y", "xy")] {
+            app.scroll("id:issue-detail-heading", px(5000.0))?;
+            app.press(&format!("label:Reply to {author}"))?;
+            app.wait_for(&format!(
+                "id:issue-reply-context >> text:Replying to {author}"
+            ))?;
+            app.press_key(key)?;
+            assert_eq!(app.screen().input_text("label:Comment text")?, Some(draft));
+            inside(&app, "issue-reply-context", 320.0, HEIGHT);
+            inside(&app, "issue-comment-actions", 320.0, HEIGHT);
+            assert_comment_actions_visible(&app);
+        }
+        app.press("label:Review reply")?;
+        app.wait_for("label:Post reply to Amina Yusuf on DESK-179?\n“I added the build steps to the release notes.”")?;
+        inside(&app, "issue-confirm-accept", 320.0, HEIGHT);
+        app.press_key("escape")?;
+        app.press("label:Discard draft")?;
+        app.press("id:issue-confirm-accept")?;
+        assert!(!app.screen().matches("id:issue-comment-editor")?);
+        app.press("id:issue-comment-options-toggle")?;
+        app.wait_for("label:Write comment")?;
+        Ok(())
+    })
+}
+
+#[test]
 fn command_palette_opens_cached_issue_from_activity() -> Result<(), String> {
     both_desktop_profiles(|os| workspace(os, open_cached_issue))
 }
