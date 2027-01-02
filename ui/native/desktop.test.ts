@@ -9,8 +9,9 @@ const sizes = [
   [1020, 800],
   [720, 900],
 ] as const;
-const scenarios = ["issues", "epic", "wide", "comments", "threads", "reply-menu", "activity", "team", "settings"] as const;
+const scenarios = ["issues", "epic", "wide", "comments", "threads", "inline-reply", "reply-menu", "activity", "team", "settings"] as const;
 const draft = "Local fixture draft. Check wrapping and keep this text while resizing.";
+const reply = "Thanks, Marco. Which Ubuntu version did you test?";
 
 for (const scenario of scenarios) {
   test(scenario, async () => {
@@ -35,8 +36,17 @@ for (const scenario of scenarios) {
         ready = "text:Reply · Original comment unavailable";
         break;
       case "threads":
+      case "inline-reply":
         await app.press("id:issue-row-DESK-179");
         ready = "text:Can we test the AppImage on a clean Wayland session?";
+        if (scenario === "inline-reply") {
+          await app.waitFor(ready);
+          await app.scroll("id:issue-detail-heading", 5000);
+          await app.press("label:Reply to Marco Silva");
+          await app.type("label:Comment text", reply);
+          await app.keyboard.press("tab");
+          ready = "id:issue-reply-context >> text:Replying to Marco Silva";
+        }
         break;
       case "activity":
         await app.press("id:nav-updates");
@@ -77,7 +87,7 @@ for (const scenario of scenarios) {
         if (scenario === "team") {
           await app.waitFor("id:team-issue-detail >> text:/^Last updated 1d ago · /");
         }
-        if (scenario === "threads" || scenario === "reply-menu" || (scenario === "comments" && width <= 1020)) {
+        if (scenario === "threads" || scenario === "inline-reply" || scenario === "reply-menu" || (scenario === "comments" && width <= 1020)) {
           // Reveal the entire conversation, or the draft below stacked metadata.
           await app.scroll("id:issue-detail-heading", scenario === "comments" ? height : 5000);
           // NSH's 700 ms hold + 300 ms scrollbar fade use real display time.
@@ -85,6 +95,9 @@ for (const scenario of scenarios) {
         }
         if (scenario === "comments") {
           expect(app.value("label:Comment text")).toBe(draft);
+        }
+        if (scenario === "inline-reply") {
+          expect(app.value("label:Comment text")).toBe(reply);
         }
         if (scenario === "reply-menu") {
           await app.press("id:issue-comment-options-toggle");
