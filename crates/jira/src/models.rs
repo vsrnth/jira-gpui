@@ -225,6 +225,8 @@ pub struct JiraCommentPage {
 pub struct JiraComment {
     #[serde(deserialize_with = "deserialize_string_or_number")]
     pub id: String,
+    #[serde(default, deserialize_with = "deserialize_comment_parent")]
+    pub parent_id: Option<String>,
     #[serde(default)]
     pub author: Option<JiraUser>,
     #[serde(default)]
@@ -235,6 +237,20 @@ pub struct JiraComment {
     /// Jira visibility is deliberately not carried into the domain until a policy is defined.
     #[serde(default)]
     pub visibility: Option<Value>,
+}
+
+// A missing or unusable optional thread link must not hide the comment or
+// invalidate an entire page. Jira can send a number even when `id` is a string.
+fn deserialize_comment_parent<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let id = match Value::deserialize(deserializer)? {
+        Value::String(id) => jira_application::parse_comment_parent_id(&id),
+        Value::Number(number) => number.as_u64().filter(|id| *id > 0),
+        _ => None,
+    };
+    Ok(id.map(|id| id.to_string()))
 }
 
 fn deserialize_string_or_number<'de, D>(deserializer: D) -> Result<String, D::Error>

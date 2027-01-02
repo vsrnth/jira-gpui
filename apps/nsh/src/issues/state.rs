@@ -4,6 +4,12 @@ use std::collections::{HashMap, HashSet};
 
 use super::*;
 
+#[derive(Clone, Default, Eq, PartialEq)]
+pub(super) struct CommentDraft {
+    pub(super) body: String,
+    pub(super) parent_id: Option<String>,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct IssueState {
     pub(super) owner: Owner,
@@ -22,7 +28,7 @@ pub(crate) struct IssueState {
     pub(super) composer: Signal<bool>,
     pub(super) comment_options: Signal<bool>,
     pub(super) comments_open: Signal<bool>,
-    pub(super) drafts: Signal<HashMap<IssueId, String>>,
+    pub(super) drafts: Signal<HashMap<IssueId, CommentDraft>>,
     pub(super) posts: Signal<HashMap<IssueId, CommentPostState>>,
     pub(super) pending_watch: Signal<HashSet<IssueId>>,
 }
@@ -53,7 +59,8 @@ impl IssueState {
     }
 
     pub(crate) fn has_drafts(&self) -> bool {
-        self.drafts.with_untracked(|drafts| !drafts.is_empty())
+        self.drafts
+            .with_untracked(|drafts| drafts.values().any(|draft| !draft.body.is_empty()))
     }
 
     pub(crate) fn clear(&self) {
@@ -96,13 +103,26 @@ impl IssueState {
         self.selected.set(id);
     }
 
-    pub(super) fn update_draft(self, id: &IssueId, body: &str) {
+    pub(super) fn reply_target(self, id: IssueId) -> Memo<Option<String>> {
+        computed(move || {
+            self.drafts
+                .with(|drafts| drafts.get(&id).and_then(|draft| draft.parent_id.clone()))
+        })
+    }
+
+    pub(super) fn edit_draft(self, id: &IssueId, edit: impl FnOnce(&mut CommentDraft)) {
         self.drafts.update(|drafts| {
-            if body.is_empty() {
+            let draft = drafts.entry(id.clone()).or_default();
+            edit(draft);
+            if draft.body.is_empty() && draft.parent_id.is_none() {
                 drafts.remove(id);
-            } else {
-                drafts.insert(id.clone(), body.to_owned());
             }
+        });
+    }
+
+    pub(super) fn clear_draft(self, id: &IssueId) {
+        self.drafts.update(|drafts| {
+            drafts.remove(id);
         });
     }
 

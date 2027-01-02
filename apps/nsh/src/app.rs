@@ -1282,9 +1282,16 @@ fn load_workspace_fixture(context: WorkspaceContext, data: sample_data::FixtureD
                 } else {
                     Vec::new()
                 };
+                let comments = match (data, issue.key.as_str()) {
+                    (sample_data::FixtureData::Demo, "DESK-179") => sample_data::package_comments(),
+                    (sample_data::FixtureData::Demo, "DESK-176") => {
+                        sample_data::reconciliation_comments()
+                    }
+                    _ => Vec::new(),
+                };
                 let detail = jira_domain::IssueDetail::new(
                     jira_domain::IssueDetailCore::new(issue, attachments),
-                    Vec::new(),
+                    comments,
                 );
                 (id, detail)
             })

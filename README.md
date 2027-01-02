@@ -30,7 +30,8 @@ Wayland compositors control window placement. X11 and Windows are unsupported.
 - Tracks teammates' in-progress issues separately. Team and assignee searches
   query Jira, so typing can find people beyond the initial assignee list.
 - Loads selected-issue descriptions, paginated comments, and attachment
-  metadata lazily; issue comments are shown newest first. Rich Jira text is
+  metadata lazily. The most recently active threads appear first, with replies
+  in chronological order under each original comment. Rich Jira text is
   displayed through a safe subset. A
   description image is fetched only when its attachment reference resolves
   unambiguously (a unique alt/filename, or the one-media/one-image case), as a
@@ -57,9 +58,10 @@ transition or watch/unwatch an issue as the signed-in account. Jira Desk
 sends each confirmed change once and requires a refresh after an uncertain
 result. Other edits, issue deletion and attachment mutations are unsupported.
 
-Comment drafts stay in memory per issue when you switch views. If a post's
-outcome is unclear, refresh the issue and check whether your comment appeared
-before confirming another attempt.
+Choose **Reply** on the original comment to join a thread. Check the target
+and text before confirming. Drafts stay in memory per issue when you switch
+views. If a post's outcome is unclear, refresh the issue and check whether
+your comment appeared before confirming another attempt.
 
 ## Desktop controls
 

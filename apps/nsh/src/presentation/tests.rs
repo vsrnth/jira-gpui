@@ -798,6 +798,80 @@ fn normalizes_only_strict_issue_keys_for_future_remote_lookup() {
 }
 
 #[test]
+fn comment_threads_use_recent_activity_then_chronological_replies() {
+    let mut comments = crate::sample_data::package_comments();
+    // The second reply points to the first, while the other root was posted
+    // in between. Keep the actual parent identity without adding more indent.
+    comments[0].parent_id = Some("10002".into());
+    comments.swap(1, 3);
+    let detail = IssueDetail::new(
+        IssueDetailCore::new(sample_issues().remove(1), vec![]),
+        comments,
+    );
+    let rows = IssueDetailViewModel::from_domain(&detail, &sample_users()).comments;
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["10001", "10002", "10004", "10003"]
+    );
+    assert!(rows[0].can_reply() && rows[3].can_reply());
+    assert!(!rows[1].can_reply() && !rows[2].can_reply());
+    assert!(rows[1].is_attached_reply && rows[2].is_attached_reply);
+    assert_eq!(
+        rows[1].reply_context.as_deref(),
+        Some("In reply to Devon Park")
+    );
+    assert_eq!(
+        rows[2].reply_context.as_deref(),
+        Some("In reply to Marco Silva")
+    );
+}
+
+#[test]
+fn comment_threads_keep_unresolved_rows_and_reject_ambiguous_targets() {
+    let mut comments = Vec::new();
+    for (id, parent) in [
+        ("1", Some("2")),
+        ("2", Some("1")),
+        ("3", Some("3")),
+        ("4", Some("9")),
+        ("5", None),
+        ("5", None),
+        ("6", Some("5")),
+        ("not-a-number", None),
+    ] {
+        let mut comment = IssueComment::new(
+            id,
+            None,
+            format!("body-{}", comments.len()),
+            datetime!(2026-01-03 00:00 UTC),
+            None,
+            vec![],
+        )
+        .expect("comment");
+        comment.parent_id = parent.map(str::to_owned);
+        comments.push(comment);
+    }
+    let detail = IssueDetail::new(
+        IssueDetailCore::new(sample_issues().remove(1), vec![]),
+        comments,
+    );
+    let rows = IssueDetailViewModel::from_domain(&detail, &[]).comments;
+    assert_eq!(rows.len(), detail.comments.len());
+    let mut seen = std::collections::HashSet::new();
+    for row in &rows {
+        assert!(seen.insert(&row.body));
+        assert!(!row.can_reply());
+        assert!(!row.is_attached_reply);
+        if !matches!(row.id.as_str(), "5" | "not-a-number") {
+            assert_eq!(
+                row.reply_context.as_deref(),
+                Some("Reply · Original comment unavailable")
+            );
+        }
+    }
+}
+
+#[test]
 fn maps_issue_detail_comments_and_attachment_metadata_for_display() {
     let issue = sample_issues().into_iter().next().expect("sample issue");
     let detail = IssueDetail::new(

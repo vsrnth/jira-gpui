@@ -195,11 +195,13 @@ fn comment(id: &str) -> IssueComment {
 
 #[test]
 fn fetches_core_and_all_comment_pages_in_start_at_order() {
+    let mut reply = comment("1");
+    reply.parent_id = Some("2".into());
     let jira = Arc::new(FakeJira {
         core: Mutex::new(VecDeque::from([Ok(core())])),
         pages: Mutex::new(VecDeque::from([
             Ok(IssueCommentsPage {
-                comments: vec![comment("1")],
+                comments: vec![reply],
                 start_at: 0,
                 next_start_at: Some(1),
                 next_cursor: None,
@@ -221,6 +223,10 @@ fn fetches_core_and_all_comment_pages_in_start_at_order() {
         block_on(service.fetch(request(), &CancellationToken::new())).expect("issue detail");
 
     assert_eq!(detail.core.issue.id.as_str(), "100");
+    assert_eq!(
+        detail.comments[0].parent_id.as_ref(),
+        Some(&detail.comments[1].id)
+    );
     assert_eq!(
         detail
             .comments

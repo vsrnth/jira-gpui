@@ -1,4 +1,8 @@
-use jira_domain::{Issue, IssueDetail, IssueKey, LinkedIssue, ParentIssue, RichTextDocument, User};
+use std::{cmp::Reverse, collections::HashMap};
+
+use jira_domain::{
+    Issue, IssueComment, IssueDetail, IssueKey, LinkedIssue, ParentIssue, RichTextDocument, User,
+};
 
 use super::{format, identity::IdentityDirectory};
 
@@ -209,11 +213,109 @@ pub struct IssueDetailViewModel {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommentViewModel {
+    pub id: String,
+    pub reply_context: Option<String>,
+    /// Unresolved replies retain context but occupy a standalone row.
+    pub is_attached_reply: bool,
+    pub(crate) can_reply: bool,
     pub author: String,
     pub body: String,
     pub rich_body: Option<RichTextDocument>,
     pub created: String,
     pub updated: Option<String>,
+}
+
+impl CommentViewModel {
+    pub fn can_reply(&self) -> bool {
+        self.can_reply
+    }
+}
+
+/// Resolve the full snapshot once, before either reader virtualizes its rows.
+/// Do not guess a relationship when two comments have the same ID.
+fn thread_comments(
+    comments: &[IssueComment],
+    identities: &IdentityDirectory,
+    offset: Option<time::UtcOffset>,
+) -> Vec<CommentViewModel> {
+    let mut by_id = HashMap::with_capacity(comments.len());
+    for (index, comment) in comments.iter().enumerate() {
+        by_id
+            .entry(comment.id.as_str())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(index));
+    }
+    let mut children = vec![Vec::new(); comments.len()];
+    for (index, comment) in comments.iter().enumerate() {
+        if let Some(parent) = comment
+            .parent_id
+            .as_deref()
+            .and_then(|id| by_id.get(id).copied().flatten())
+        {
+            children[parent].push(index);
+        }
+    }
+
+    // Each row has at most one parent. Walking only from roots cannot enter a
+    // cycle, and the explicit queue keeps even long chains off the call stack.
+    let mut threads = Vec::new();
+    let mut attached = vec![false; comments.len()];
+    for (root, comment) in comments.iter().enumerate() {
+        if comment.parent_id.is_some() {
+            continue;
+        }
+        let mut rows = vec![root];
+        let mut latest = comment.created_at;
+        let mut cursor = 0;
+        while cursor < rows.len() {
+            let index = rows[cursor];
+            attached[index] = true;
+            latest = latest.max(comments[index].created_at);
+            rows.extend_from_slice(&children[index]);
+            cursor += 1;
+        }
+        rows[1..].sort_by_key(|&index| comments[index].created_at);
+        threads.push((latest, rows));
+    }
+    // Missing parents, ambiguous references and cycles remain readable once.
+    for (index, comment) in comments.iter().enumerate() {
+        if !attached[index] {
+            threads.push((comment.created_at, vec![index]));
+        }
+    }
+    threads.sort_by_key(|(latest, _)| Reverse(*latest));
+    threads
+        .into_iter()
+        .flat_map(|(_, rows)| rows)
+        .map(|index| {
+            let comment = &comments[index];
+            let reply_context = comment.parent_id.as_deref().map(|id| {
+                if attached[index]
+                    && let Some(&Some(parent)) = by_id.get(id)
+                {
+                    let author = identities.display_author(comments[parent].author.as_ref());
+                    format!("In reply to {author}")
+                } else {
+                    "Reply · Original comment unavailable".to_owned()
+                }
+            });
+            CommentViewModel {
+                id: comment.id.clone(),
+                reply_context,
+                is_attached_reply: attached[index] && comment.parent_id.is_some(),
+                can_reply: comment.parent_id.is_none()
+                    && by_id[comment.id.as_str()].is_some()
+                    && jira_application::parse_comment_parent_id(&comment.id).is_some(),
+                author: identities.display_author(comment.author.as_ref()),
+                body: comment.body.clone(),
+                rich_body: comment.rich_body.clone(),
+                created: format::format_timestamp_for(comment.created_at, offset),
+                updated: comment
+                    .updated_at
+                    .map(|value| format::format_timestamp_for(value, offset)),
+            }
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -240,19 +342,7 @@ impl IssueDetailViewModel {
         for comment in &detail.comments {
             identities.include_comment_author(comment.author.as_ref());
         }
-        let comments = detail
-            .comments
-            .iter()
-            .map(|comment| CommentViewModel {
-                author: identities.display_author(comment.author.as_ref()),
-                body: comment.body.clone(),
-                rich_body: comment.rich_body.clone(),
-                created: format::format_timestamp_for(comment.created_at, offset),
-                updated: comment
-                    .updated_at
-                    .map(|value| format::format_timestamp_for(value, offset)),
-            })
-            .collect();
+        let comments = thread_comments(&detail.comments, &identities, offset);
         let attachments = detail
             .core
             .attachments

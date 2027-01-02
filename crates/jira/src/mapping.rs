@@ -327,6 +327,7 @@ fn map_comment_with_attachments(
     let mut mapped =
         IssueComment::new(comment.id, author, body, created_at, updated_at, Vec::new())
             .map_err(MappingError::InvalidDomainValue)?;
+    mapped.parent_id = comment.parent_id;
     mapped.rich_body = rich_body;
     Ok(mapped)
 }

@@ -38,7 +38,8 @@ The current milestone is an internal/local build, not a public release. See
   each is dispatched once with no automatic retry.
 - The remote sync uses the configured scope and returns the authenticated
   user's assigned-or-watched issues across projects, ordered by Jira
-  `updated_at` newest first; issue-detail comments render newest first.
+  `updated_at` newest first. Issue details show the most recently active
+  comment threads first and replies oldest first within each thread.
 - Scope changes use a fingerprinted user-set/cache identity and begin with a
   quiet baseline; on Linux, ordinary desktop alerts remain assigned-only.
   Direct ADF mentions of the authenticated account are local comment updates
